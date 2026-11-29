@@ -117,6 +117,7 @@ column the viewer follows:
 ```yaml fragment
 pipeline_folders: [pipelines]
 runs_folder: output_files/runs
+time_zone: America/New_York     # the zone today() reads the date in
 pipelines:
   sales:
     rules: {status: PAID}

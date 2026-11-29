@@ -41,6 +41,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].header.size` | number | optional |  | The headings' font size in points: at least 1, at most 409. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
+| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Needs exactly one sheet entry. Left out, one workbook. |
+| `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
 More on some settings:
 
@@ -89,6 +91,11 @@ More on some settings:
 - A table on a port with no rows covers the headings and one empty row, the smallest table a spreadsheet accepts.
 - Two tables with the same name, ignoring case, are refused. So is a table name the template already uses on a tab this step does not replace. A replaced tab loses its old table.
 - 'header' makes the headings bold, a given size, or both. Anything it does not set keeps the cell's own font.
+- file_name_from writes one workbook per value of a text column, such as one per partner, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet entry names, laid out the same way. The column names the file and is not written.
+- Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
+- A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
+- A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
+- With file_name_from, a port with no rows writes no workbook, and needs allow_empty on its sheet entry.
 
 ## Example 1
 
@@ -205,6 +212,37 @@ Rows in:
 Rows out:
 
 The Figures tab becomes a table called 'Figures', with filter dropdowns on bold headings, and each column fits its heading or its longest figure as shown. The Notes tab has one column 100 characters wide, a bold 14-point heading as its title, and wrapped paragraphs. The values and number formats are the same as without these settings.
+
+## Example 4
+
+write one workbook per partner, each with the same tab
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/deductions_*.xlsx'
+  file_name_from: partner
+  sheets:
+  - port: rows
+    sheet: Deductions
+    formats:
+    - type: Float64
+      format: '#,##0.00'
+```
+
+Rows in:
+
+`rows`
+
+| partner | amount |
+|---|---|
+| Acme | 120.0 |
+| Birch | 290.0 |
+| Acme | 15.5 |
+
+Rows out:
+
+Two partners give two workbooks, deductions_Acme.xlsx and deductions_Birch.xlsx, each with one tab named Deductions holding that partner's rows in the order they came. The 'partner' column names the file and is not written into it.
 
 ---
 

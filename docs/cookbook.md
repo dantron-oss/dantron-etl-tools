@@ -305,8 +305,64 @@ steps:
     inputs: {rows: regions.rows}
 ```
 
-To stack two different files with the same columns, read each and use `union`, which matches
-columns by name and keeps every row, duplicates included.
+To stack every file in a folder that follows a pattern, such as one bank file a week, give
+`read_csv` or `read_excel` `paths_matching: inbox/bank_*.csv` in place of `path`, and a
+`file_column` to say which file each row came from. Every file must have the same columns. To stack
+two files with different names, read each and use `union`, which matches columns by name and keeps
+every row, duplicates included.
+
+## Split a cell holding several values into rows
+
+A cell such as `A; B;C` holds several codes. `regex_extract_groups` with `all_matches` gives each
+code its own row, the rest of the row repeated beside it. There is no split tool: a pattern that
+matches one value says the same thing, and says exactly what a value is.
+
+```yaml
+name: One row per code
+
+steps:
+  - id: orders
+    tool: read_csv
+    config:
+      path: data/orders.csv
+      column_types:
+        - {column: codes, type: String}
+
+  - id: one_row_per_code
+    tool: regex_extract_groups
+    why: The codes cell holds several codes between semicolons. Each becomes its own row.
+    config:
+      source: "[codes]"
+      pattern: "\\s*(?P<code>[^;]*[^;\\s])\\s*"
+      all_matches: true
+      match_number_column: code_number
+    inputs: {rows: orders.rows}
+
+  - id: save
+    tool: write_csv
+    config: {path: output/order_codes.csv, overwrite: true}
+    inputs: {rows: one_row_per_code.rows}
+```
+
+| order_id | codes | code | code_number |
+|---|---|---|---|
+| O1 | `A; B;C` | A | 1 |
+| O1 | `A; B;C` | B | 2 |
+| O1 | `A; B;C` | C | 3 |
+| O2 | `D` | D | 1 |
+| O3 | (blank) | (blank) | (blank) |
+| O4 | `E;;F` | E | 1 |
+| O4 | `E;;F` | F | 2 |
+
+- The pattern reads "spaces, then a code that does not end in a space, then spaces". So the spaces
+  around each code are left out, and a piece holding only spaces gives no row.
+- A blank cell keeps its row once, with a blank code, so no order is lost. Drop it with `filter` if
+  it should not count.
+- Two semicolons together (`E;;F`) give no empty code between them. If an empty piece must count as
+  a value, this recipe is the wrong one: say so, and it becomes a question for the library.
+- For another separator, put it where `;` is, in both places. A `|` must be written `\\|`.
+- `code_number` counts the codes in each cell from 1, so the first code of each order can be
+  picked with `filter` on `[code_number] = 1`.
 
 ## Remove duplicates, keeping the latest
 

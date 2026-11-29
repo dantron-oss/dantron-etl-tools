@@ -326,6 +326,11 @@ null that failed to read looks like a null that was always there. Given only the
 cannot tell a figure the run destroyed from text that was never a figure. The status frame has one
 row per data row, in the same order, and is never worked out again afterwards.
 
+**Files read** say which files a step read, for a step that reads several by a pattern: each one's
+name, rows and SHA-256 hash. They travel in `Ports.files_read` and end on the step's event, the run
+page and `run.json`. Like a note, nothing downstream reads them; unlike a note, they do not make the
+step a warning. See tools.md#paths-matching.
+
 ### Beside the frame, never inside it
 
 **Rejected.** A `status` column in the frame. A column flows into the next join, survives a

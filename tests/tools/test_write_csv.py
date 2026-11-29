@@ -587,7 +587,7 @@ class TestWriteCsvInTheCatalog:
         """
         template = WriteCsv().config_template()
 
-        assert set(template) == {"path", "delimiter", "overwrite", "allow_empty"}
+        assert set(template) == {"path", "delimiter", "overwrite", "allow_empty", "file_name_from", "clear_matching_files"}
         assert template["allow_empty"].default is False
         assert template["path"].type == "string"
         assert template["path"].required is True

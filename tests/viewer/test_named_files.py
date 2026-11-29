@@ -97,7 +97,7 @@ def project(tmp_path: Path) -> Path:
 
 
 def test_file_settings_are_read_from_the_marker_in_each_template() -> None:
-    assert file_settings(REGISTRY.get("read_csv").config_template()) == ("path",)
+    assert file_settings(REGISTRY.get("read_csv").config_template()) == ("path", "paths_matching")
     assert file_settings(REGISTRY.get("write_excel").config_template()) == ("path", "template")
     assert file_settings(REGISTRY.get("filter").config_template()) == ()
     made_up = {"source": ConfigField(type="string", description="x", file_path=True), "sep": ConfigField("string", "y")}

@@ -32,6 +32,7 @@ from .dates import MAX_YEAR, MIN_YEAR, count_between, date_or_null, days_in_mont
 from .errors import Refusal
 from .families import Family
 from .formatting import rounded_half_away, written_as_text
+from .today import TODAY, date_for_today
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,11 @@ class Function:
     #: How the function works when one of its values is an exact decimal: given each value and its
     #: type, it gives the exact answer. None means the function treats an exact value as any other.
     on_exact: Callable[..., exact.Exact] | None = None
+
+
+def _today() -> pl.Expr:
+    """The run's date, the same on every row and in every step. Why: docs/design/expressions.md#today"""
+    return pl.lit(date_for_today(), dtype=pl.Date)
 
 
 def _coalesce(*parts: pl.Expr) -> pl.Expr:
@@ -506,6 +512,16 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
         summary="A number rounded to some decimal places, halves away from zero like a spreadsheet: 2.5 gives 3.",
         example="round([amount], 2)",
         on_exact=exact.round_to,
+    ),
+    Function(
+        TODAY,
+        params=(),
+        result=Family.DATE,
+        result_dtype=pl.Date(),
+        to_polars=_today,
+        summary="The date the run was given: taken once when the run starts, in the project's time zone, "
+        "or set with --as-of.",
+        example="today()",
     ),
     Function(
         "year",

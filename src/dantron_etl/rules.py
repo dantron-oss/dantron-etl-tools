@@ -151,7 +151,8 @@ def _as_expression(value: Any, *, inside_literal: bool, rule: str, step_id: str)
     Inside the author's quotes (``'${rules.code}'``) the value is written as escaped text; a list,
     a truth value or a null is refused there. Outside quotes: text is quoted, a number written as
     is, ``true``/``false``/``null``, a date as ``date'YYYY-MM-DD'``, a list as ``(a, b)``. An empty
-    list, a nested list and a mapping are refused.
+    list is written ``()``: ``in`` then keeps no row and ``not in`` every row that has a value. A
+    nested list and a mapping are refused.
     """
     if inside_literal:
         if isinstance(value, (list, tuple)):
@@ -173,11 +174,6 @@ def _as_expression(value: Any, *, inside_literal: bool, rule: str, step_id: str)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (list, tuple)):
-        if not value:
-            raise PipelineError(
-                f"step {step_id!r} writes rule {rule!r}, which is an empty list, so 'in' would match "
-                f"nothing and 'not in' everything. Give the rule at least one value"
-            )
         if any(isinstance(item, (list, tuple, Mapping)) for item in value):
             raise PipelineError(
                 f"step {step_id!r} writes rule {rule!r}, a list holding another list or a mapping; a list "

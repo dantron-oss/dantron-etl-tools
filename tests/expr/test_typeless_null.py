@@ -70,6 +70,7 @@ CALLS: dict[str, list[str]] = {
     "concat": ["[t]", "'x'"],
     "format_number": ["[x]", "2", "','", "'.'"],
     "uuid5": ["'6ba7b810-9dad-11d1-80b4-00c04fd430c8'", "[t]"],
+    "today": [],  # no argument to make null
 }
 
 # A null is skipped by these, so the answer is the other value; or (nullif's second) compared with nothing.

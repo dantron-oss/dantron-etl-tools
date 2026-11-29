@@ -397,6 +397,13 @@ class _Compiler:
             )
         for part in parts:
             self._refuse_timestamp_against_date(left, part, None)
+        if not values:
+            # Built by hand: polars drops the null test from `~is_in([])` inside a filter, so a null
+            # row would pass 'not in ()' there and fail it everywhere else.
+            # Why: docs/design/expressions.md#an-empty-list
+            answer = pl.lit(negated, dtype=pl.Boolean)
+            built = pl.when(left.expr.is_null()).then(pl.lit(None, dtype=pl.Boolean)).otherwise(answer)
+            return Typed(built, Family.BOOLEAN, node, "gives a truth value")
         if self._schema is not None and isinstance(left.dtype, pl.Decimal):
             numbers = [part.constant for part in parts]
             for part in parts:
@@ -499,7 +506,7 @@ class _Compiler:
             arity = len(function.params)
             raise error(
                 self._text,
-                f"{name}() takes exactly {arity} argument{'s' if arity > 1 else ''}, but was given {len(arguments)}",
+                f"{name}() takes exactly {arity} argument{'s' if arity != 1 else ''}, but was given {len(arguments)}",
             )
         try:
             return self._apply(function, node)

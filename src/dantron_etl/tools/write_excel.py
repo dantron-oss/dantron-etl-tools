@@ -35,6 +35,7 @@ from ._spreadsheet import (
     unsupported_dtype_reason,
 )
 from ._files import refuse_to_overwrite, require_output_folder
+from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits, split
 from ._workbook_cells import write_tab
 from ._workbook_checks import (
     names_the_same_file,
@@ -45,7 +46,12 @@ from ._workbook_checks import (
     validate_tab_name,
     validate_table_names,
 )
-from ._workbook_examples import laid_out_example, plain_write_example, template_example
+from ._workbook_examples import (
+    laid_out_example,
+    one_workbook_per_value_example,
+    plain_write_example,
+    template_example,
+)
 from ._workbook_file import empty_tab, opened_once, refuse_names_in_use
 from ._workbook_layout import lay_out_tab
 from ._workbook_rules import format_rules
@@ -249,6 +255,19 @@ class WriteExcel:
                 "tab that a sheet entry names.",
                 default=False,
             ),
+            FILE_NAME_FROM: ConfigField(
+                type="string",
+                description="Write one workbook per value of this column: each value takes the place of "
+                "the '*' in 'path'. Needs exactly one sheet entry. Left out, one workbook.",
+                required=False,
+                default=None,
+            ),
+            CLEAR_MATCHING_FILES: ConfigField(
+                type="boolean",
+                description="With 'file_name_from': remove every file matching 'path' before writing. Left "
+                "out, a matching file this run does not write stops the run.",
+                default=False,
+            ),
         }
 
     def help(self) -> ToolHelp:
@@ -260,7 +279,7 @@ class WriteExcel:
                 "charts, notes and formatting; the other tabs come through as they were. The "
                 "workbook is saved to 'path'. This step has no output ports: a flow ends here."
             ),
-            examples=(plain_write_example(), template_example(), laid_out_example()),
+            examples=(plain_write_example(), template_example(), laid_out_example(), one_workbook_per_value_example()),
             notes=(
                 "The template is only read. A 'path' naming the same file as the template is refused.",
                 "The file already at 'path' is never read. Each run builds the workbook again from "
@@ -330,6 +349,22 @@ class WriteExcel:
                 "old table.",
                 "'header' makes the headings bold, a given size, or both. Anything it does not set "
                 "keeps the cell's own font.",
+                "file_name_from writes one workbook per value of a text column, such as one per "
+                "partner, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
+                "'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet "
+                "entry names, laid out the same way. The column names the file and is not written.",
+                "Every workbook is checked before any is written: each value as a file name, each "
+                "workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.",
+                "A value that cannot name a file safely is refused: a blank, '/', '\\', '..', a "
+                "character Windows refuses, a space at either end or a full stop at the end, a device "
+                "name such as CON, or more than 200 characters. So are two values that differ only in "
+                "capitals, which Windows and macOS treat as one file.",
+                "A file in the folder matching 'path' that this run does not write stops the run, since "
+                "it would look like part of this run. clear_matching_files: true removes every matching "
+                "file first. A workbook this run writes again needs overwrite: true. A spreadsheet's "
+                "lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.",
+                "With file_name_from, a port with no rows writes no workbook, and needs allow_empty on "
+                "its sheet entry.",
             ),
             field_help={
                 "path": "For example 'output/monthly_report.xlsx'. The folder must already exist.",
@@ -376,8 +411,26 @@ class WriteExcel:
             validate_layout(entry)
         validate_table_names(config["sheets"])
 
+        column = config.get(FILE_NAME_FROM)
+        check_path("write_excel", path, column)
         require_output_folder("write_excel", path)
         template = config["template"]
+        if column is not None:
+            if len(config["sheets"]) != 1:
+                raise ConfigError(
+                    f"with '{FILE_NAME_FROM}', write_excel writes one tab per workbook, so 'sheets' needs exactly "
+                    f"one entry; it has {len(config['sheets'])}. Write the other tabs with their own step"
+                )
+            if template is not None and fits(path, template):
+                raise ConfigError(
+                    f"write_excel refuses a template that fits its own path: '{template}' matches '{path}', so "
+                    f"it would be taken for one of this run's workbooks, and removed or overwritten"
+                )
+            if template is not None and not Path(template).exists():
+                raise ConfigError(f"write_excel cannot find the template '{template}'; check the path")
+            return
+        if config.get(CLEAR_MATCHING_FILES):
+            raise ConfigError(f"config field '{CLEAR_MATCHING_FILES}' is only used with '{FILE_NAME_FROM}'")
         if template is None:
             refuse_to_overwrite("write_excel", path, "overwrite", config["overwrite"])
             return
@@ -403,12 +456,21 @@ class WriteExcel:
         Every frame is checked first, so a refusal about the last tab leaves no file and an untouched
         template. A rule naming a missing column is refused here, the first point the columns are known.
         """
-        for entry in config["sheets"]:
-            validate_formatted_columns(entry, inputs[entry["port"]])
-            validate_layout_columns(entry, inputs[entry["port"]])
+        frames = {entry["port"]: inputs[entry["port"]] for entry in config["sheets"]}
+        column = config.get(FILE_NAME_FROM)
+        files: list[tuple[str, Path, pl.DataFrame]] | None = None
+        if column is not None:
+            (entry,) = config["sheets"]
+            files = split("write_excel", frames[entry["port"]], column, config["path"], entry["port"])
+            # The column names the file and is not written, so the rules are checked without it.
+            frames[entry["port"]] = frames[entry["port"]].drop(column)
 
         for entry in config["sheets"]:
-            frame = inputs[entry["port"]]
+            validate_formatted_columns(entry, frames[entry["port"]])
+            validate_layout_columns(entry, frames[entry["port"]])
+
+        for entry in config["sheets"]:
+            frame = frames[entry["port"]]
             if frame.height == 0 and not entry.get("allow_empty", False):
                 raise DataError(
                     f"write_excel refuses port {entry['port']!r}, bound for tab {entry['sheet']!r}: it has "
@@ -419,9 +481,18 @@ class WriteExcel:
                 )
 
         for port, sheet in _entries(config):
-            frame = inputs[port]
+            frame = frames[port]
 
-            if frame.height > MAX_DATA_ROWS:
+            for _, file, rows in files or ():
+                if rows.height > MAX_DATA_ROWS:
+                    raise DataError(
+                        f"write_excel refuses the {rows.height:,} row(s) bound for '{file.name}', tab {sheet!r}; "
+                        f"a tab's header takes one row, leaving {MAX_DATA_ROWS:,} row(s) for data (a worksheet "
+                        f"holds at most {MAX_SHEET_ROWS:,} rows in total). No workbook was written",
+                        offending=rows.head(0),
+                        total=rows.height,
+                    )
+            if files is None and frame.height > MAX_DATA_ROWS:
                 raise DataError(
                     f"write_excel refuses the {frame.height:,} row(s) on port {port!r}, bound "
                     f"for tab {sheet!r}; a tab's header takes one row, leaving {MAX_DATA_ROWS:,} "
@@ -499,24 +570,45 @@ class WriteExcel:
                         total=frame.height,
                     )
 
+        if files is not None:
+            check_folder(
+                "write_excel", config["path"], [file for _, file, _ in files], config["overwrite"], config[CLEAR_MATCHING_FILES]
+            )
+
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        """Open the workbook once, write every tab, and save it once.
+        """Open the workbook once, write every tab, and save it once; with file_name_from, once per value.
 
         One refusal happens here: a template tab named by a sheet entry without `overwrite`. Only the open
         workbook can answer it, and it comes before the save, so a refused run leaves nothing behind.
+        With file_name_from it is asked of the template before any file is removed or written.
         """
-        path = config["path"]
-        with opened_once(path, config["template"]) as book:
+        column = config.get(FILE_NAME_FROM)
+        if column is None:
+            _write_workbook(config["path"], config, {entry["port"]: inputs[entry["port"]] for entry in config["sheets"]})
+            return Ports()
+        (entry,) = config["sheets"]
+        files = split("write_excel", inputs[entry["port"]], column, config["path"], entry["port"])
+        with opened_once(config["path"], config["template"]) as book:
             refuse_names_in_use(book, config["sheets"])
-            for entry in config["sheets"]:
-                worksheet = empty_tab(book, entry["sheet"], replace=config["overwrite"])
-                frame = inputs[entry["port"]]
-                # Values and number formats first; then layout, which must never change either.
-                write_tab(worksheet, frame, format_rules(entry))
-                lay_out_tab(worksheet, frame, entry)
-            book.save(path)
-
+            empty_tab(book, entry["sheet"], replace=config["overwrite"])
+        if config[CLEAR_MATCHING_FILES]:
+            clear(config["path"])
+        for _, file, rows in files:
+            _write_workbook(str(file), config, {entry["port"]: rows})
         return Ports()
+
+
+def _write_workbook(path: str, config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> None:
+    """Build one workbook from the template, or from nothing, write every tab, and save it to ``path``."""
+    with opened_once(path, config["template"]) as book:
+        refuse_names_in_use(book, config["sheets"])
+        for entry in config["sheets"]:
+            worksheet = empty_tab(book, entry["sheet"], replace=config["overwrite"])
+            frame = frames[entry["port"]]
+            # Values and number formats first; then layout, which must never change either.
+            write_tab(worksheet, frame, format_rules(entry))
+            lay_out_tab(worksheet, frame, entry)
+        book.save(path)
 
 
 def _entries(config: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:

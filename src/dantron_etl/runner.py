@@ -11,6 +11,7 @@ Why: docs/design/loading-and-running.md#the-runner
 import logging
 import time
 from collections.abc import Callable, Collection, Mapping
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -23,7 +24,8 @@ from .boundary import run_tool
 from .config import with_base_dir
 from .contract import Tool, call_tool_code, input_ports_for
 from .errors import RunError, ToolError
-from .ports import Ports
+from .expr import run_date
+from .ports import FileRead, Ports
 from .registry import REGISTRY, ToolRegistry
 from .spec import Pipeline, PortRef
 from .trace import CachedFrame, ColumnCheckError, FrameShape, Level, PipelineTrace, StepEvent, StepFailedError
@@ -145,6 +147,15 @@ def run_pipeline(
                 f"a run must not start on a configuration the loader was meant to have finished resolving"
             )
 
+    # Why: docs/design/expressions.md#today
+    dated = spec.today_steps()
+    if dated and spec.as_of is None:
+        raise RunError(
+            f"step {dated[0]!r} calls today(), which gives the date the run was given, and this run was given "
+            f"none. Load the pipeline with as_of=..., or run it with the command, which takes the date in the "
+            f"project's time_zone or from --as-of"
+        )
+
     supplied_frames = resolve_sources(spec, tools_by_step, sources or {})
     cached_frames = resolve_cached(spec, tools_by_step, cached or {})
     cached_steps = {ref.step for ref in cached_frames}
@@ -186,6 +197,7 @@ def run_pipeline(
             until=requested,
             cached=tuple(resumed_from),
             run_id=run_id,
+            as_of=spec.as_of if dated else None,
         )
 
     for step_id in order:
@@ -238,6 +250,7 @@ def run_pipeline(
             PortRef(step_id, port) for port in tool.output_ports if PortRef(step_id, port) in supplied_frames
         ]
 
+        files_read: tuple[FileRead, ...] = ()
         if from_cache:
             origin: _Origin = "cached"
             reported: tuple[str, ...] = ()
@@ -253,7 +266,9 @@ def run_pipeline(
                 config = dict(step.config)
                 if folder is not None:
                     config = with_base_dir(call_tool_code(tool, "config_template", tool.config_template), config, folder)
-                result = run_tool(tool, Ports(input_frames), config)
+                # Every today() compiled while the step runs gives the run's date.
+                with run_date(spec.as_of) if spec.as_of is not None else nullcontext():
+                    result = run_tool(tool, Ports(input_frames), config)
             except ToolError as failure:
                 message = f"step {step_id!r} ({tool.name}) failed: {failure}"
                 event = StepEvent(
@@ -274,6 +289,7 @@ def run_pipeline(
                 emit(event)
                 raise StepFailedError(step_id, event, snapshot()) from failure
             reported = result.notes
+            files_read = result.files_read
             output_frames = {port: result[port] for port in tool.output_ports}
             # Only what this step marked; status never carries over from upstream.
             # Why: docs/design/loading-and-running.md#per-row-status-stays-with-the-step-that-made-it
@@ -325,6 +341,7 @@ def run_pipeline(
             released=released,
             notes=tuple(notes),
             run_id=run_id,
+            files_read=files_read,
         )
         emit(event)
 

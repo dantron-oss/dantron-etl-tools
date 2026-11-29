@@ -115,9 +115,23 @@ Five capabilities that each replace a shape you would otherwise build badly:
   adds up. No set, two sets, or a part two wholes both need: those rows are set aside with a reason.
   Amounts must be whole numbers or `Decimal`; convert a `Float64` amount with `cast_columns` first.
 - **Every match in a text, one row each** — `regex_extract_groups` with `all_matches`. Not a fixed
-  number of single-match steps, which caps the count.
+  number of single-match steps, which caps the count. A cell holding several values between
+  separators (`A; B;C`) is split into rows the same way; docs/cookbook.md has the pattern.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
+- **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
+  `read_excel` with `paths_matching: inbox/bank_*.csv` and a `file_column`. Files are read in name
+  order and must have the same columns; no match is refused, and the saved run records each file's
+  hash. Not one read step per file and a `union`, which has to be edited every week.
+- **One file per partner, or per any value** — `write_excel` or `write_csv` with
+  `file_name_from: file_name` and a `*` in `path` (`output/partners/*.xlsx`). Each value of the
+  column is a whole file name; make it in a `formula` step first. Every file is checked before any
+  is written, and a matching file this run does not write stops the run unless
+  `clear_matching_files: true`. Not one write step per partner, which goes stale the week a partner
+  is added.
+- **A header under a title block whose height changes** — `read_excel` with
+  `header_row_containing: [Client Name, Deduction Amount]`: the header is the first row holding
+  every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.
 - **A value that reads the row above or below** (the change from the last row, a fill-down, a
   running balance) — `multi_row_formula`, Alteryx's Multi-Row Formula. `[Row-1:amount]` is the
   amount one row up, within each group of `group_by`. Not a self-join on a row number, which pairs
@@ -252,7 +266,16 @@ Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `da
 `parse_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`.
+`format_number`, `uuid5`, `today`.
+
+**The run's date.** `today()` gives the date the run was given, the same in every row and every
+step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
+starts, in the time zone `etl-project.yaml` states (`time_zone: America/New_York`), and saves it with
+the run; `--as-of 2026-11-30` gives a date instead, to repeat a past run. A pipeline calling
+`today()` with neither is refused. A chain reads one date for all its pipelines. When the rules also
+hold `as_of` (as a chain's parameter often does), the two must be the same date or the run is
+refused. A cached frame from a step that calls `today()` carries the date, so a resumed run on
+another date is refused. In Python, give the date to `load_pipeline(..., as_of=date(2026, 11, 30))`.
 
 **Dates.** `months_between(start, end, counting)` and `days_between(start, end, counting)` count
 whole months or days between two dates, signed, with `counting` either `'inclusive'` (both ends
@@ -520,6 +543,10 @@ Each of these has caught a real pipeline.
   the boolean before the loader saw it. That is refused by name at load rather than resolved to the
   five characters `False`, which would match nothing while reporting success. Quote the value in
   the rules file.
+- **A list rule is written as a list after `in`.** `[partner] in ${rules.partners}` with
+  `partners: [A, B]` becomes `[partner] in ('A', 'B')`. An empty list is allowed and becomes
+  `in ()`, which keeps no row; `not in ()` keeps every row with a value. A chain parameter holding a
+  list takes `--set partners="A;B"` for one run, and `--set partners=` for none.
 - **A reference that is the whole field takes the rule's value and its type, in any field.** A list
   stays a list, a number stays a number, and a string arrives exactly as written — including a
   string that is itself an expression, which is how a whole predicate can be stated as a rule.

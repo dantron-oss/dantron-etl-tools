@@ -11,9 +11,10 @@ import copy
 from collections.abc import Mapping
 from typing import Any
 
-from .config import apply_defaults, validate_against_template
+from .config import apply_defaults, expression_values, validate_against_template
 from .contract import Tool, call_tool_code, input_ports_for
-from .errors import PortError
+from .errors import ConfigError, PortError
+from .expr import calls_today, the_run_date
 from .ports import Ports
 from .status import STATUS_LEVELS, STATUS_SCHEMA
 
@@ -63,6 +64,7 @@ def run_tool(tool: Tool, inputs: Ports, config: Mapping[str, Any]) -> Ports:
     validate_against_template(template, config)
     filled_config = apply_defaults(template, config)
     call_tool_code(tool, "validate_config", lambda: tool.validate_config(filled_config))
+    _refuse_today_without_a_date(tool, template, filled_config)
 
     # A polars clone shares the data and costs almost nothing.
     # Why: docs/design/core.md#tools-get-a-copy-of-their-inputs
@@ -116,11 +118,12 @@ def run_tool(tool: Tool, inputs: Ports, config: Mapping[str, Any]) -> Ports:
 
     _check_status(tool, result, declared_outputs)
 
-    # Rebuilt in declared order. The notes and status must be carried across.
+    # Rebuilt in declared order. The notes, status and files read must be carried across.
     return Ports(
         {name: result[name] for name in declared_outputs},
         notes=result.notes,
         status=result.status,
+        files_read=result.files_read,
     )
 
 
@@ -164,4 +167,20 @@ def _check_status(tool: Tool, result: Ports, declared_outputs: tuple[str, ...]) 
                 f"{tool.name!r} reported a per-row status for port {name!r} saying only that every "
                 f"row is fine; a status says what a step degraded, and one that degraded nothing "
                 f"reports no status at all"
+            )
+
+
+def _refuse_today_without_a_date(tool: Tool, template: Mapping[str, Any], config: Mapping[str, Any]) -> None:
+    """Refuse a step whose expressions call ``today()`` when no run has given a date.
+
+    While a file is only being checked, ``today()`` gives a stand-in date. This keeps that date from
+    ever reaching a figure. Why: docs/design/expressions.md#today
+    """
+    if the_run_date() is not None:
+        return
+    for field, text in expression_values(template, config):
+        if calls_today(text):
+            raise ConfigError(
+                f"{tool.name!r} config field {field!r} calls today(), which gives the date a run was given, and "
+                f"no run has given one. Run the step in a pipeline given a date, or inside run_date(...)"
             )

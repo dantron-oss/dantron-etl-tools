@@ -221,6 +221,7 @@ YAML is forgiving in ways that change what you wrote. These are the ones that bi
 | `chain_folders` | Folders holding chain files, which run several pipelines in order. Default `[chains]`. |
 | `runs_folder` | Where runs are saved for the viewer. Default `output_files/runs`. |
 | `save_rows` | At the top, or under a pipeline to override the top: `false` saves no rows of a run, only its steps, counts and columns. Default `true`. |
+| `time_zone` | The time zone `today()` reads the date in, such as `America/New_York`. The date is read once when a run starts and saved with it. A pipeline calling `today()` needs this or `--as-of`. |
 | `pipelines` | Settings for each pipeline, under its name (the file name without `.yaml`). |
 | `rules` | Under a pipeline: the values its `${rules.name}` references take. |
 | `rules_file` | Under a pipeline: a YAML file of rule values, relative to the project folder. |

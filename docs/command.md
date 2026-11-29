@@ -139,7 +139,7 @@ Example:
 
 ```text
 usage: dantron-etl run [-h] [--write] [--yes] [--set NAME=VALUE] [--from PIPELINE]
-                       [--until PIPELINE]
+                       [--until PIPELINE] [--as-of YYYY-MM-DD]
                        pipeline
 
 Run a pipeline, or a chain of pipelines.
@@ -154,15 +154,17 @@ every pipeline in it will write, asks you to type the chain's name, and runs the
 side by side where the order allows. --set, --from and --until are for chains only.
 
 positional arguments:
-  pipeline          the pipeline's or chain's name, or the path to a pipeline's .yaml file
+  pipeline            the pipeline's or chain's name, or the path to a pipeline's .yaml file
 
 options:
-  -h, --help        show this help message and exit
-  --write           run every step, including the ones that write
-  --yes             with --write, do not ask for the name
-  --set NAME=VALUE  a chain: change a parameter for this run
-  --from PIPELINE   a chain: run this pipeline and every one after it
-  --until PIPELINE  a chain: run this pipeline and every one before it
+  -h, --help          show this help message and exit
+  --write             run every step, including the ones that write
+  --yes               with --write, do not ask for the name
+  --set NAME=VALUE    a chain: change a parameter for this run
+  --from PIPELINE     a chain: run this pipeline and every one after it
+  --until PIPELINE    a chain: run this pipeline and every one before it
+  --as-of YYYY-MM-DD  the date today() gives, to repeat a past run; left out, today in the
+                      project's time_zone
 
 Example:
   dantron-etl run month_end --write --set period=2026-12

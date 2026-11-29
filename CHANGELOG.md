@@ -7,6 +7,69 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
+Six smaller requests from a client: list parameters, reading files by pattern, finding a header row,
+writing one file per value, `today()`, and a recipe for splitting a cell. Nothing an existing pipeline
+does changes, and no figure moves, except that a chain parameter's number is now read in base 10.
+
+### Added
+
+- **`read_excel` can find the header row by what it holds.** `header_row_containing: [Client Name,
+  Deduction Amount]` makes the header the first row holding every heading listed, in any column. It
+  is for a client file whose title block is a different height each time, where `skip_rows` would
+  read the wrong row. A sheet with no such row is refused, and a near miss in capitals or spaces is
+  named.
+
+- **A list parameter takes several values in one run, written `A;B`.** `--set partners="A;B"` gives
+  a chain parameter whose default is a list the two values, used in a pipeline as
+  `[partner] in ${rules.partners}`. `[A, B]` still works. Each value is read as the kind the
+  default's values are.
+
+- **`read_csv` and `read_excel` can read every file a pattern matches.** `paths_matching:
+  inbox/bank_*.csv`, in place of `path`, reads each matching file with the same settings and stacks
+  the rows, with `file_column` saying which file each row came from. Files are read in name order. A
+  pattern matching no file is refused, so is a file whose columns differ (naming it), and so is a
+  spreadsheet's lock file (`~$name.xlsx`) left beside an open workbook. The saved run records each
+  file's name, rows and SHA-256 hash, on the step's page and in `run.json`. A chain treats the
+  pattern as every file it could match when it checks the order.
+
+- **`write_excel` and `write_csv` can write one file per value of a column.** `file_name_from:
+  file_name` with `path: output/partners/*.xlsx` writes one workbook per value, the value taking the
+  place of the `*`; the column is not written into the files. `write_excel` writes the one tab its
+  sheet entry names, from the template if there is one. Before any file is written, every value is
+  checked as a safe file name (no `/`, `..`, blank, or names that differ only in capitals), every
+  workbook against the 1,048,575 rows a tab holds, and the folder for files this run would leave
+  behind: those stop the run unless `clear_matching_files: true` removes every matching file first.
+  Names are compared ignoring capitals, as Windows and macOS do. A folder or link where a file would
+  go, a lock file left by an open workbook, and another step in the pipeline writing a file the
+  pattern fits are refused.
+
+- **`today()` gives the run's date.** `[due_on] < today()`. The date is read once when a run starts,
+  in the time zone `etl-project.yaml` states (`time_zone: America/New_York`), saved with the run and
+  shown on its page. `dantron-etl run ... --as-of 2026-11-30` gives a date instead, to repeat a past
+  run. A chain reads one date for all its pipelines. When the rules also hold `as_of`, the two must be
+  equal or the run is refused. A cached frame from a step calling `today()` carries the date, so a
+  resumed run on another date is refused. In Python, `load_pipeline(..., as_of=...)` gives the date,
+  and a flow calling `today()` without one is refused before any step runs.
+
+### Documentation
+
+- **A cookbook recipe splits a cell holding several values into rows**, such as `A; B;C` into three
+  rows, with `regex_extract_groups` and `all_matches`. No new tool was needed.
+
+### Fixed
+
+- **A chain parameter's number is read in base 10.** `--set id=0100` was read as YAML reads it, the
+  octal 64; `1:30` became 90 and `0x10` 16. Now `0100` is 100 and the other two are refused. A list
+  written `[0100, 0200]` is read the same way, value by value.
+
+### Changed
+
+- **A list rule may be empty.** `--set partners=`, or `partners: []` in a rules file, used to be
+  refused. It is now written `in ()`, which keeps no row, while `not in ()` keeps every row with a
+  value. A week with no partners to catch up is a normal week. `read_table`'s `where` accepts it too.
+
 ## [0.9.0] - 2026-11-29
 
 `read_table` can read only the rows for keys an earlier step holds, for a table with no date to cut
@@ -430,7 +493,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...v0.7.1

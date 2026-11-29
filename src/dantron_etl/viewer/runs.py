@@ -18,7 +18,7 @@ import shutil
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +32,7 @@ from ..preview import MANIFEST, PAGE_NAME, persist_panels, persist_trace
 from ..runner import run_pipeline
 from ..spec import Pipeline
 from ..trace import PipelineTrace, StepEvent, StepFailedError
-from .project import Project, PipelineEntry, ProjectError, load_entry
+from .project import SETTINGS_FILE, Project, PipelineEntry, ProjectError, load_entry, today_in
 from .project_settings import parse_focus
 from .render import build, build_panels
 
@@ -466,7 +466,8 @@ def _write_record(directory: Path, record: Mapping[str, Any]) -> None:
 
 
 def _record(directory: Path, data: Mapping[str, Any]) -> RunRecord:
-    fields = {key: value for key, value in data.items() if key != "chain"}
+    # Kept in run.json for a reader, not on the record: the chain's values and the files each step read.
+    fields = {key: value for key, value in data.items() if key not in ("chain", "files_read", "as_of")}
     fields.update(held_back=tuple(data["held_back"]), directory=directory)
     fields["rows_saved"] = data.get("rows_saved", True) is not False
     fields["focus"] = _saved_focus(data, str(data["pipeline"]))
@@ -523,6 +524,8 @@ def execute(
     confirm_digest: str | None = None,
     given: Mapping[str, Any] | None = None,
     chain: str | None = None,
+    as_of: date | None = None,
+    as_of_zone: str | None = None,
 ) -> RunRecord:
     """Run one pipeline as a preview or for real, save the run, and return its record.
 
@@ -531,6 +534,10 @@ def execute(
 
     ``given`` holds rule values a chain hands this run, which replace the pipeline's own; ``chain``
     names that chain. Both are saved with the run, so its record says where its values came from.
+
+    ``as_of`` is the date today() gives. Left out, it is today in the project's time_zone. A pipeline
+    that calls today() with neither is refused. The date, its zone and where it came from are saved;
+    ``as_of_zone`` names the zone a chain read its date in, for a date that was not given by hand.
     """
     import yaml
 
@@ -554,10 +561,21 @@ def execute(
     if chain is not None:
         data["chain"] = {"name": chain, "values": json.loads(_compact(dict(given or {})))}
     try:
-        spec = load_entry(project, entry, given)
+        day, zone = (as_of, as_of_zone) if as_of is not None else today_in(project)
+        spec = load_entry(project, entry, given, day)
     except (ToolError, ExpressionError, yaml.YAMLError, OSError) as refusal:
         return _refuse(project, entry, data, str(refusal))
     data["steps_total"] = len(spec.steps)
+    dated = spec.today_steps()
+    if dated:
+        if day is None:
+            return _refuse(
+                project, entry, data,
+                f"step '{dated[0]}' calls today(), and the project states no time zone to read today's date in. "
+                f"Add a line such as 'time_zone: America/New_York' to {SETTINGS_FILE}, or give the date with "
+                f"--as-of 2026-11-30.",
+            )
+        data["as_of"] = {"date": day.isoformat(), "time_zone": zone, "given": zone is None}
 
     until: tuple[str, ...] | None = None
     if kind == "real":
@@ -603,6 +621,13 @@ def _save_trace(
         data.update(outcome="failed", failed_step=failure.step_id, message=_failure_text(failure, rows))
     data["steps_ran"] = sum(1 for event in trace.events if event.step_id != data["failed_step"])
     data["focus"] = _focus_data(focus)
+    read = {
+        event.step_id: [{"file": one.name, "rows": one.rows, "sha256": one.sha256} for one in event.files_read]
+        for event in trace.events
+        if event.files_read
+    }
+    if read:
+        data["files_read"] = read
 
     def fill(into: Path) -> None:
         persist_trace(trace, into, rows=rows)
@@ -669,4 +694,7 @@ def save_run(
         "focus": None,
         "rows_saved": entry.save_rows,
     }
+    if trace.as_of is not None:
+        # The script gave the date when it loaded the pipeline, so no zone is known.
+        data["as_of"] = {"date": trace.as_of.isoformat(), "time_zone": None, "given": True}
     return _save_trace(project, spec, trace=trace, data=data, focus=focus or entry.focus, failure=failure)

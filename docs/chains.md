@@ -87,6 +87,7 @@ table it reads and writes. The chain is refused, naming the pipeline, the file a
 - a pipeline is not in the project or does not load.
 
 Every disagreement is listed at once. A file is matched by its full path, after rules are filled in.
+A pattern read (`paths_matching: stage/bank_*.csv`) is matched with every file it could take in.
 A table is matched by its connection's environment variable name, its schema and its name, without
 regard to capitals; a table written without a schema matches the same table in any schema. Two
 different variable names that point at the same database are not seen as the same database.
@@ -103,6 +104,14 @@ give, and only for that run.
 - Change one for a run: `dantron-etl run month_end --set period=2026-12`.
 - The value given is read as the same kind as the default: a date where the default is a date, a
   number where it is a number, text where it is text. A value of another kind is refused.
+- A parameter whose default is a list holds several values in one run. Give them between
+  semicolons, `--set partners="A;B"`, or as `--set partners="[A, B]"`. A pipeline uses them as
+  `[partner] in ${rules.partners}`. Each value is read as the kind the default's values are, and
+  stays text where the default is empty.
+- A number is read in base 10 as typed: `0100` is one hundred, never the octal 64 YAML would read,
+  and `1:30` or `0x10` is refused rather than read as 90 or 16.
+- `--set partners=` gives the list no values. That is allowed: `in` then keeps no row, and `not in`
+  keeps every row that has a value. A blank value between two semicolons (`A;;B`) is refused.
 - A parameter no pipeline uses is refused, so a misspelt name cannot quietly do nothing.
 - The plan says which pipelines use each value, and which own setting it replaces.
 - Each pipeline's saved run records the chain and the values it was given.

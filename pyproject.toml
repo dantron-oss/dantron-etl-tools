@@ -32,6 +32,8 @@ dependencies = [
     # 1.38 is the lowest version tested. Below 2 because polars 2 stopped casting text to a date,
     # which cast_columns relies on. Moving to 2 is a change to make on purpose.
     "polars>=1.38,<2",
+    # today() reads the date in the project's time zone; Windows has no time zone database of its own.
+    "tzdata; sys_platform == 'win32'",
     "xlsxwriter>=3.2.0",
     "fastexcel>=0.21.0",
     # write_excel fills a template workbook without flattening it, which needs openpyxl.

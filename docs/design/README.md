@@ -68,6 +68,8 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Types and widths](expressions.md#types-and-widths)
 - [Exact decimals](expressions.md#exact-decimals)
 - [Quoting and literals](expressions.md#quoting-and-literals)
+- [today()](expressions.md#today)
+- [An empty list](expressions.md#an-empty-list)
 - [Refusals](expressions.md#refusals)
 - [A condition sent to a database](expressions.md#a-condition-sent-to-a-database)
 
@@ -107,6 +109,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Text](sql-target.md#text)
 - [Which columns a condition may test](sql-target.md#which-columns-a-condition-may-test)
 - [Null in a list](sql-target.md#null-in-a-list)
+- [An empty list](sql-target.md#an-empty-list)
 - [Every row is tested again](sql-target.md#every-row-is-tested-again)
 - [Types of a narrow read](sql-target.md#types-of-a-narrow-read)
 - [Keys from an earlier step](sql-target.md#keys-from-an-earlier-step)
@@ -144,6 +147,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [read_excel](tools.md#read_excel)
 - [write_csv](tools.md#write_csv)
 - [read_table](tools.md#read_table)
+- [One file per value (write_csv and write_excel)](tools.md#one-file-per-value-write_csv-and-write_excel)
 - [write_table](tools.md#write_table)
 - [publish_tables](tools.md#publish_tables)
 

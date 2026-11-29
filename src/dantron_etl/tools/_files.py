@@ -1,9 +1,14 @@
 """Checks about files on disk, shared by the tools that read and write them."""
 
-from pathlib import Path
+import glob
+import hashlib
+from collections.abc import Mapping, Sequence
+from pathlib import Path, PurePath
 from typing import Final
 
-from ..authoring import SCRATCH_TOKEN, ConfigError
+import polars as pl
+
+from ..authoring import SCRATCH_TOKEN, ConfigError, DataError, FileRead, check_output_column
 
 _QUOTE_CHAR: Final[str] = '"'
 _FORBIDDEN_DELIMITERS: Final[frozenset[str]] = frozenset({_QUOTE_CHAR, "\n", "\r"})
@@ -49,3 +54,184 @@ def refuse_to_overwrite(tool: str, path: str, field: str, allowed: bool) -> None
             f"writes the same file again, so to replace it on every run, add '{field}: true' to "
             f"this step's config"
         )
+
+
+# ---------------------------------------------------------------------------
+# Several files read by a pattern
+# ---------------------------------------------------------------------------
+
+#: The characters that make a path a pattern.
+_WILDCARDS: Final[frozenset[str]] = frozenset("*?[")
+#: The start of the lock file a spreadsheet program leaves beside a workbook someone has open.
+LOCK_FILE_START: Final[str] = "~$"
+
+
+def is_pattern(path: str) -> bool:
+    """Whether ``path`` holds a wildcard, so it names files by a pattern."""
+    return any(character in _WILDCARDS for character in path)
+
+
+def check_pattern(tool: str, field: str, pattern: str, endings: Sequence[str]) -> None:
+    """Refuse a pattern with no wildcard, or one whose files cannot end as this tool reads them."""
+    if not is_pattern(pattern):
+        raise ConfigError(
+            f"config field '{field}' is '{pattern}', which has no '*' or '?', so it names one file. Use "
+            f"'path' for one file, or put a '*' where the names differ, as in 'in/deductions_*.xlsx'"
+        )
+    if not pattern.lower().endswith(tuple(endings)):
+        raise ConfigError(
+            f"{tool} reads only {' or '.join(endings)} files, so config field '{field}' must end in one of "
+            f"those; got '{pattern}'"
+        )
+
+
+def matching_files(tool: str, field: str, pattern: str) -> list[tuple[str, Path]]:
+    """The files ``pattern`` matches, each with the name it is shown by, in name order. Refuses none.
+
+    The name is the file's path from the pattern's fixed folder, so ``in/*.csv`` shows ``june.csv`` and
+    ``in/*/report.csv`` shows ``june/report.csv``. Names are put in order character by character, so the
+    order is the same on every computer. A spreadsheet's lock file (``~$name.xlsx``), left beside a
+    workbook someone has open, is refused: it is not data, and reading round it would hide that the
+    workbook may be mid-edit.
+    """
+    found = sorted(
+        (_shown(pattern, Path(hit)), Path(hit)) for hit in glob.glob(pattern) if Path(hit).is_file()
+    )
+    if not found:
+        raise ConfigError(
+            f"{tool} found no file matching config field '{field}' pattern '{pattern}'. A pattern that "
+            f"matches nothing is refused, never read as no rows"
+        )
+    locked = [name for name, path in found if path.name.startswith(LOCK_FILE_START)]
+    # The lock file of an open workbook is '~$' and its name, or its name less the first two letters.
+    for name, path in found:
+        for lock in (LOCK_FILE_START + path.name, LOCK_FILE_START + path.name[2:]):
+            if (path.parent / lock).exists() and lock not in locked:
+                locked.append(lock)
+    if locked:
+        raise ConfigError(
+            f"{tool} found {', '.join(repr(name) for name in locked)} beside the files '{pattern}' matches. A name "
+            f"starting '{LOCK_FILE_START}' is the lock file a spreadsheet program leaves while someone has the "
+            f"workbook open. Close the workbook and run again"
+        )
+    return found
+
+
+def _shown(pattern: str, path: Path) -> str:
+    """``path`` from the pattern's fixed folder: the folders before the first part holding a wildcard."""
+    parts = PurePath(pattern).parts
+    fixed = next((index for index, part in enumerate(parts) if is_pattern(part)), len(parts) - 1)
+    return path.relative_to(Path(*parts[:fixed])).as_posix() if fixed else path.as_posix()
+
+
+def file_read(name: str, data: bytes, rows: int) -> FileRead:
+    """What a saved run records about one file read: its name, the SHA-256 of its bytes, and its rows."""
+    return FileRead(name=name, sha256=hashlib.sha256(data).hexdigest(), rows=rows)
+
+
+def stacked_files(tool: str, frames: Sequence[tuple[str, pl.DataFrame]], column: str) -> pl.DataFrame:
+    """The frames read from several files, one under the other in the order given, with ``column`` naming each file.
+
+    Every file must have the same columns as the first; a file that differs is refused, naming it and
+    the columns. A column takes one type: a file where it is empty takes the others' type, whole and
+    decimal figures become decimal, and any other difference is refused, naming the two files.
+    """
+    first_name, first = frames[0]
+    for name, frame in frames[1:]:
+        missing = [item for item in first.columns if item not in frame.columns]
+        extra = [item for item in frame.columns if item not in first.columns]
+        if missing or extra:
+            said = "; ".join(
+                part
+                for part in (
+                    f"it lacks {', '.join(map(repr, missing))}" if missing else "",
+                    f"it has {', '.join(map(repr, extra))} as well" if extra else "",
+                )
+                if part
+            )
+            raise DataError(
+                f"{tool} refuses file {name!r}: its columns differ from those of {first_name!r}, the first file "
+                f"matched; {said}. Files read by one pattern must all have the same columns",
+                offending=pl.DataFrame({"file": [first_name, name], "columns": [", ".join(first.columns), ", ".join(frame.columns)]}),
+                total=len(frames),
+            )
+    types = {item: stacked_type(tool, item, frames, "file") for item in first.columns}
+    for item, dtype in types.items():
+        if dtype.is_float():
+            _refuse_whole_numbers_a_float_would_change(tool, item, frames)
+    return pl.concat(
+        [
+            frame.select(*[pl.col(item).cast(types[item]) for item in first.columns], pl.lit(name, dtype=pl.String).alias(column))
+            for name, frame in frames
+        ],
+        how="vertical",
+    )
+
+
+def stacked_type(tool: str, column: str, frames: Sequence[tuple[str, pl.DataFrame]], what: str) -> pl.DataType:
+    """The one type ``column`` takes once every frame is stacked, or a refusal naming two that disagree.
+
+    ``what`` says what each frame is read from, "sheet" or "file". A frame where the column holds no
+    values says nothing about its type, so it is left out. Whole and fractional figures together become
+    fractional figures. Anything else that differs is refused.
+    """
+    present = [(name, frame[column]) for name, frame in frames if column in frame.columns]
+    typed = [(name, values.dtype) for name, values in present if values.null_count() < values.len()]
+    if not typed:
+        return present[0][1].dtype
+    first_name, first_type = typed[0]
+    if all(dtype == first_type for _, dtype in typed):
+        return first_type
+    if all(dtype.is_numeric() and not isinstance(dtype, pl.Decimal) for _, dtype in typed):
+        return pl.Float64 if any(dtype.is_float() for _, dtype in typed) else pl.Int64
+    other_name, other_type = next((name, dtype) for name, dtype in typed if dtype != first_type)
+    raise ConfigError(
+        f"{tool} cannot stack column {column!r}: {what} {first_name!r} holds it as {first_type} and "
+        f"{what} {other_name!r} holds it as {other_type}; converting one to the other would change what "
+        f"every later step compares it with"
+    )
+
+
+def _refuse_whole_numbers_a_float_would_change(tool: str, column: str, frames: Sequence[tuple[str, pl.DataFrame]]) -> None:
+    """Refuse stacking whole numbers with decimals when a whole number is past what a float holds exactly."""
+    for name, frame in frames:
+        values = frame[column]
+        if not values.dtype.is_integer():
+            continue
+        past = frame.filter(values.abs() > 2**53)
+        if past.height:
+            raise DataError(
+                f"{tool} refuses column {column!r}: it holds whole numbers in file {name!r} and decimals in "
+                f"another, so it would become decimal, and {past[column][0]} is too large for a decimal to "
+                f"hold exactly. Read the column as String or Decimal with column_types",
+                offending=past,
+                total=frame.height,
+            )
+
+
+def check_source_fields(tool: str, config: Mapping[str, object], endings: Sequence[str]) -> str | None:
+    """Refuse a reader's settings that name neither or both of 'path' and 'paths_matching', or a misplaced 'file_column'.
+
+    Returns the pattern, or None when the step reads the one file at 'path'.
+    """
+    path, pattern, column = config.get("path"), config.get("paths_matching"), config.get("file_column")
+    if (path is None) == (pattern is None):
+        given = "both" if path is not None else "neither"
+        raise ConfigError(
+            f"{tool} needs exactly one of config fields 'path' and 'paths_matching', but {given} was given"
+        )
+    if pattern is None:
+        if column is not None:
+            raise ConfigError(
+                f"config field 'file_column' names {column!r}, but it is only used with 'paths_matching'; "
+                f"one file needs no column saying which file it is"
+            )
+        return None
+    check_pattern(tool, "paths_matching", pattern, endings)
+    if column is None:
+        raise ConfigError(
+            "config field 'file_column' is required with 'paths_matching': without it, rows from different "
+            "files cannot be told apart"
+        )
+    check_output_column(pl.DataFrame(), column, "file_column", replace=None)
+    return pattern

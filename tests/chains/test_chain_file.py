@@ -157,6 +157,23 @@ class TestValueFor:
             (1.5, 2, 2.0),
             (False, "true", True),
             (["A"], "[A, B]", ["A", "B"]),
+            (["A"], "A;B", ["A", "B"]),
+            (["A"], " A ; B ", ["A", "B"]),
+            (["A"], "A", ["A"]),
+            (["A"], "", []),
+            (["A"], "  ", []),
+            (["A"], "[]", []),
+            ([], "A;B", ["A", "B"]),
+            ([], "no;007", ["no", "007"]),  # text stays as typed, never read as YAML
+            (["A"], "A;yes", ["A", "yes"]),
+            ([date(2026, 1, 1)], "2026-11-30;2026-12-31", [date(2026, 11, 30), date(2026, 12, 31)]),
+            ([1, 2], "3;4", [3, 4]),
+            ([], [], []),
+            ([100, 200], "0100;0200", [100, 200]),  # base 10, never YAML's octal
+            ([100], "[0100, 0200]", [100, 200]),
+            (3, "0100", 100),
+            (3, " 7 ", 7),
+            ([], "[A, no]", ["A", "no"]),
         ],
     )
     def test_a_value_is_read_as_the_kind_of_its_default(self, default: Any, given: Any, expected: Any) -> None:
@@ -172,7 +189,13 @@ class TestValueFor:
             (3, "true"),
             (False, "maybe"),
             ("2026-11", 202611),
-            (["A"], "A"),
+            (["A"], "A;;B"),
+            (3, "1:30"),
+            (3, "0x10"),
+            (["A"], "[[A], B]"),
+            (["A"], "A;"),
+            ([1, 2], "3;x"),
+            ([date(2026, 1, 1)], "2026-11-30;soon"),
         ],
     )
     def test_a_value_of_another_kind_is_refused_naming_both(self, default: Any, given: Any) -> None:

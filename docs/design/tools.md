@@ -852,6 +852,34 @@ order mark is dropped; invalid bytes are refused, never read lossily.
 **Parsing.** A file with no quote character is split directly; otherwise Python's csv reader handles
 quoted fields that contain the delimiter or a line break.
 
+<a id="paths-matching"></a>
+**`paths_matching` reads every file a pattern matches** (read_excel takes the same setting). A weekly
+folder of bank files, one per week, is otherwise one read step per file and a `union` that has to be
+edited each week. The rules the client agreed:
+
+- *No match is refused.* A pattern that matches nothing would otherwise give no rows and look like a
+  quiet week.
+- *Every file has the same columns.* A file that differs is refused, naming it, rather than stacked
+  with nulls the way `sheets_matching` stacks sheets. Sheets of one workbook are made together;
+  files arriving week by week are not, and a column renamed upstream must stop the run. Order does
+  not matter: columns are lined up by name.
+- *Name order, character by character.* `glob` returns files in whatever order the disk keeps them,
+  which differs between computers. `b10` comes before `b2`.
+- *A spreadsheet's lock file is refused.* `~$name.xlsx` sits beside a workbook while someone has it
+  open, and `*.xlsx` picks it up. Skipping it quietly would read a workbook that may be mid-edit.
+- *Each file's name, rows and SHA-256 are recorded.* A pattern read's figures depend on which files
+  were there, and on their versions, which the settings no longer say. The hash is of the bytes the
+  CSV reader parsed; a workbook is hashed from its bytes just before the engine opens it. They travel
+  as `Ports.files_read`, onto the step's event, the page and `run.json`.
+- *The file column names each file from the pattern's fixed folder* (`june/bank.csv` for
+  `in/*/bank.csv`), so two files of the same name in different folders stay apart, and the value is
+  the same on every computer.
+- *Whole numbers and decimals stack as decimals,* as sheets do, except that a whole number past 2^53,
+  which a decimal cannot hold exactly, is refused.
+
+The chain check treats a pattern as every file it could match: a pipeline reading `stage/bank_*.csv`
+must run after one writing `stage/bank_w1.csv`.
+
 ## read_excel
 
 **A sheet is named, never an index.** "The first tab" is a guess dressed as a default: a delivered pack
@@ -872,6 +900,16 @@ names (`key_1`, `__UNNAMED__1`) would leak into column names the moment a later 
 
 **No cell range.** `skip_rows` reaches a header below a title block; narrowing columns or rows is
 select_columns or filter after this step.
+
+**`header_row_containing` finds the header by what it holds.** A client's export puts a title block
+above the header whose height changes from file to file, so a fixed `skip_rows` reads the wrong row.
+The header is the first row holding every heading listed, in any column, because the client's
+column order is not promised either. The match is exact, like a sheet name, and a near miss in
+capitals or spaces is named in the refusal rather than taken. The sheet is read once as text from
+its very first row (`skip_rows=0` stated): left out, fastexcel starts at the first row holding
+anything, and the row found would no longer be the row `skip_rows` then reads. Everything below the
+header is read; there is no stop rule, because a total row is a filter's job and a stop rule would
+be a second guess about the layout.
 
 **`.xls` is read by the same rules, and that is measured.** An .xls file stores dates as days from 1900
 or 1904 (its header says which), text in a table of its own, and errors and merged cells in records of
@@ -964,6 +1002,57 @@ type and is read as before.
 
 **Rows come in no particular order.** A database promises none without ORDER BY; a step that needs
 order sorts first.
+
+<a id="one-file-per-value"></a>
+## One file per value (write_csv and write_excel)
+
+**A setting on the writers, not a tool.** `file_name_from` names a text column, and each of its
+values takes the place of the one `*` in `path`: `out/partners/*.xlsx` and `Acme_2026-06` give
+`out/partners/Acme_2026-06.xlsx`. The client computes the whole name in a step (partner, window
+dates, debit date), so one setting covers every naming scheme, and the column itself is not written
+into the files. `write_excel` takes exactly one sheet entry with it: every partner gets the same tab,
+from the same template.
+
+**Every file is checked before any file is touched.** A refusal half way would leave some partners
+with this week's file and some with last week's. So the names, the rows of each workbook, the files
+in the folder and a template tab that needs `overwrite` are all settled first; only then are
+matching files removed (when asked) and the files written.
+
+**A value must be a safe file name.** The column's value becomes part of a path, so `/`, `\`, `..`,
+the characters Windows refuses, control characters, a space at either end, a full stop at the end,
+Windows' device names (CON, LPT1 ...) and names past 200 characters are refused, as is a blank. A
+value starting `~$` is refused too: it would look like a lock file. Two values that differ only in
+capitals are refused, because Windows and macOS treat them as one file and the second write would
+replace the first.
+
+**Excel's row limit is per workbook.** All the partners together may hold more than 1,048,575 rows;
+each workbook may not. Every workbook is measured before any is written.
+
+**Files left from an earlier run stop the run.** A file in the folder that fits the path's pattern
+but that this run does not write (a partner with nothing this week) would sit beside this run's
+files as if it were one of them. The client's ruling: never delete silently, refuse by default, and
+offer `clear_matching_files: true` to remove every matching file first. A file this run writes again
+needs `overwrite`, as a single file does. A file differing from one of this run's only in capitals is
+treated as left over, since on Linux both would stay. A spreadsheet's lock file stops the run even
+with `clear_matching_files`, because someone has that workbook open. A template that fits the
+pattern is refused, so clearing can never remove it.
+
+**Names are compared as Windows and macOS compare them**, ignoring capitals and accent forms, both
+between values and against what is in the folder: on those systems `OUT_C.csv` is a file
+`out_*.csv` fits. A name starting with a full stop is refused too, since a hidden file is skipped by
+a later pattern read and its rows would drop out unseen.
+
+**A folder, a link or another step's file where this step writes is refused before anything is
+touched.** A folder named like a target made the write fail after other files were written and
+removed; a link sent the write to a file outside the folder. Both are refused with the leftovers.
+The lock file of an open workbook is looked for by name (`~$` and the name, or the name less its
+first two letters, as Excel shortens it), so `report_*.xlsx` sees it too. And a pipeline in which
+another step names a file the pattern fits is refused when it loads: the per-value step would take
+that file for its own and refuse it, or remove it with `clear_matching_files`. A failure the disk
+raises while writing (a full disk) can still stop the run part way; nothing checkable is left to it.
+
+**No rows writes no file.** With `allow_empty`, an empty frame writes nothing, and the folder check
+still applies, so last week's files are not left behind looking current.
 
 ## write_table
 

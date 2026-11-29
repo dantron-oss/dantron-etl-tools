@@ -227,6 +227,21 @@ def _rows_out(spec: Pipeline, event: Any) -> str:
     )
 
 
+def _files_read(event: Any) -> str:
+    """For a step that read several files: each file's name, its rows and the SHA-256 of its bytes."""
+    if event is None or not event.files_read:
+        return ""
+    rows = "".join(
+        f"<tr><td><code>{_e(read.name)}</code></td><td class=n>{read.rows:,}</td>"
+        f'<td><code class="hash" title="{_e(read.sha256)}">{_e(read.sha256[:12])}&hellip;</code></td></tr>'
+        for read in event.files_read
+    )
+    return (
+        f'<h5 class="caps">Files read</h5><table class="filesread"><thead><tr><th>file</th><th>rows</th>'
+        f"<th>SHA-256</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
 def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str) -> str:
     """What this step is: why it exists, how it is configured, what feeds it, what it cost."""
     step = spec.step(step_id)
@@ -255,7 +270,7 @@ def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str
         f'<p class="where">{where}</p></div></header>'
         f"{f'<p class=why>{_e(step.why)}</p>' if step.why else ''}{notes}"
         f'<h5 class="caps">Settings</h5>{_config(step.config, _files(spec, step_id))}{fed_by}'
-        f"{_rows_out(spec, event)}"
+        f"{_rows_out(spec, event)}{_files_read(event)}"
         f"</section>"
     )
 
@@ -375,6 +390,11 @@ def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) 
     started = (run or {}).get("started")
     if started:
         figures.append(("Last run", str(started)[:16].replace("T", " ")))
+    dated = (run or {}).get("as_of") or ({"date": trace.as_of.isoformat()} if trace.as_of is not None else None)
+    if dated:
+        # The date every today() in the run gave, and where it came from.
+        where = dated.get("time_zone") or ("given with --as-of" if dated.get("given") else None)
+        figures.append(("today() is", f"{dated['date']}" + (f" ({where})" if where else "")))
     return "".join(f'<div class="stat"><span>{_e(label)}</span><b>{value}</b></div>' for label, value in figures)
 
 

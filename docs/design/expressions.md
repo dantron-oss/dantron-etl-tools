@@ -303,6 +303,40 @@ works out itself.
 - **Words from other languages** (`AND`, `<>`, `&&`, `like`, `if(`) get a hint, but only after the parser
   has refused the text, matched as whole words outside quotes and brackets.
 
+## today()
+
+`today()` gives the run's date. A clock read inside a flow would give the same file different figures
+on different days and leave nothing to say why, so the date is a fact of the run, not of the step.
+
+- **Taken once, before any step.** The command reads it in the project's `time_zone`, so a run near
+  midnight gets the same date on every computer. A chain reads it once for all its pipelines, so a
+  chain running across midnight still has one date. `--as-of` gives it instead, to repeat a past run.
+- **Recorded.** The date, the zone and whether it was given are saved in `run.json` and shown on the
+  page, so the run says which day it was cut on. `PipelineTrace.as_of` holds it.
+- **Part of the resume check.** A step calling `today()`, and every step after it, is fingerprinted
+  with the date, so a frame cut yesterday is refused today. A flow that never calls `today()` keeps
+  the fingerprint it had before the function existed.
+- **Never a stand-in in a figure.** The pipeline carries the date (`Pipeline.as_of`); the runner puts
+  it in a context variable while each step runs, and the function builds a constant from it. While a
+  file is only checked, `today()` builds a stand-in date so its types can be checked. The boundary
+  refuses a step calling `today()` with no run date set, and the runner refuses a flow calling it with
+  none, so the stand-in cannot reach a figure.
+- **One date with `as_of`.** A chain that already passes an `as_of` parameter would otherwise cut two
+  windows in one run if the two differed. They must be equal, checked when the pipeline loads and when
+  the chain starts, or nothing runs.
+- **In `read_table`'s `where`**, `today()` is sent to the database as the date it gives, like a date
+  written out. The recheck in memory uses the same date.
+
+## An empty list
+
+`[code] in ()` is allowed. It is what a list parameter with no values gives, such as no partners to
+catch up this week. `in ()` is false and `not in ()` true, and both are null on a null, as `in` is
+with any list. So a `filter` drops a null row either way, as it does for `not in ('A')`.
+
+It is built by hand, not with polars' `is_in([])`. Inside a filter, polars 1.44 drops the null test
+from `~is_in([])` and keeps the null rows that the same expression marks null everywhere else. A
+test in `test_rule_values.py` runs both through `filter` and fails if they part.
+
 ## Refusals
 
 There is one error, `ExpressionError`, a `ValueError` subclass so callers that already treat bad input

@@ -19,12 +19,16 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 | `delimiter` | string | default `,` |  | The character between fields. Left out, a comma. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path'. |
 | `allow_empty` | boolean | default `false` |  | Set true to write a table with no rows as a file with only the header. |
+| `file_name_from` | string | optional |  | Write one file per value of this column: each value takes the place of the '*' in 'path'. Left out, one file. |
+| `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
 More on some settings:
 
 - `path`: For example 'output/orders.csv'.
 - `allow_empty`: Set it when a file may legitimately be empty, such as no refunds this month.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
+- `file_name_from`: For example 'file_name', a column made in a formula step, with 'path' set to 'output/partners/*.csv'.
+- `clear_matching_files`: Set it when the folder is reused from run to run and a value can drop out, such as a partner with nothing this week.
 
 ## Notes
 
@@ -37,6 +41,11 @@ More on some settings:
 - A table with no rows stops the run unless 'allow_empty' is true, because an empty file caused by a failure upstream looks like a quiet month.
 - Allowed, an empty table is written as a header-only file, so the delivery is visibly empty, not missing.
 - The folder must already exist. All checks happen before the file is opened, so a refusal leaves no half-written file.
+- file_name_from writes one file per value of a text column, the value taking the place of the '*' in 'path': 'out/partners/*.csv' and the value 'Acme_2026-06' give 'out/partners/Acme_2026-06.csv'. The column names the file and is not written into it.
+- Each file holds its value's rows in the order they arrived. A value that cannot name a file safely is refused before anything is written: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters.
+- Two values that differ only in capitals are refused: on Windows and macOS they are one file, and the second would overwrite the first.
+- A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A file this run writes again needs overwrite: true.
+- With file_name_from, a table with no rows writes no file, and needs allow_empty.
 
 ## Example 1
 
@@ -98,6 +107,39 @@ Rows out:
 | r2 | -5.5 |
 
 A file is already at the path, so 'overwrite: true' is needed to replace it. The same two rows pass on through 'rows'.
+
+## Example 3
+
+write one file per partner, named from a column
+
+```yaml fragment
+tool: write_csv
+config:
+  path: '{scratch}/partner_*.csv'
+  file_name_from: file
+```
+
+Rows in:
+
+`rows`
+
+| file | key | amount |
+|---|---|---|
+| Acme_2026-06 | r1 | 10.25 |
+| Birch_2026-06 | r2 | 4.0 |
+| Acme_2026-06 | r3 | -5.5 |
+
+Rows out:
+
+`rows`
+
+| file | key | amount |
+|---|---|---|
+| Acme_2026-06 | r1 | 10.25 |
+| Birch_2026-06 | r2 | 4.0 |
+| Acme_2026-06 | r3 | -5.5 |
+
+Two values in 'file' give two files: partner_Acme_2026-06.csv with rows r1 and r3, and partner_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into it. All the rows pass on through 'rows'.
 
 ---
 

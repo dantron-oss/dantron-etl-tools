@@ -325,6 +325,49 @@ def test_sqlite_keeps_exactly_the_rows_this_library_keeps(connection: str, condi
     assert 0 < len(kept) < total, f"`{condition}` must keep some rows and leave out others to measure anything"
 
 
+# An empty list, which a list parameter with no values gives. SQL cannot write one, so it is sent as a
+# constant that is null on a null, as 'in' is in memory.
+_EMPTY_LIST_CONDITIONS = (
+    "[s] in ()",
+    "[s] not in ()",
+    "not ([s] in ())",
+    "[i] in ()",
+    "[i] not in ()",
+    "[f] not in () and [i] > 0",
+    "[s] in () or [i] < 0",
+)
+
+
+@pytest.mark.parametrize("condition", _EMPTY_LIST_CONDITIONS)
+def test_sqlite_agrees_on_an_empty_list(connection: str, condition: str) -> None:
+    kept, total = _agrees(connection, condition, table="things")
+
+    assert len(kept) < total, "the row holding nulls is never kept by an empty list"
+
+
+def test_an_empty_list_from_a_rule_reads_no_rows_and_keeps_the_types(connection: str) -> None:
+    resolved = load_pipeline(
+        {
+            "name": "partners",
+            "steps": [
+                {
+                    "id": "read",
+                    "tool": "read_table",
+                    "config": {"connection": connection, "table": "things", "where": "[s] in ${rules.codes}"},
+                },
+                {"id": "write", "tool": "write_csv", "config": {"path": "x.csv"}, "inputs": {"rows": "read.rows"}},
+            ],
+        },
+        rules={"codes": []},
+    ).step("read").config
+
+    frame = run_tool(ReadTable(), Ports({}), resolved)["rows"]
+
+    assert resolved["where"] == "[s] in ()"
+    assert frame.height == 0
+    assert frame.schema == _read(connection).schema
+
+
 # ---------------------------------------------------------------------------
 # Postgres
 # ---------------------------------------------------------------------------
@@ -406,6 +449,16 @@ def test_postgres_keeps_exactly_the_rows_this_library_keeps(postgres: Any, condi
     kept, total = _agrees(_VARIABLE, condition, schema=_SCHEMA, table="things")
 
     assert 0 < len(kept) < total, f"`{condition}` must keep some rows and leave out others to measure anything"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [*_EMPTY_LIST_CONDITIONS, "[d] not in ()", "[n] in ()", "[n] not in ()", "[b] not in ()", "[v] not in ()"],
+)
+def test_postgres_agrees_on_an_empty_list(postgres: Any, condition: str) -> None:
+    kept, total = _agrees(_VARIABLE, condition, schema=_SCHEMA, table="things")
+
+    assert len(kept) < total, "the row holding nulls is never kept by an empty list"
 
 
 class TestOnPostgres:

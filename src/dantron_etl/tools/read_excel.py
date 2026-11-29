@@ -19,19 +19,29 @@ from ..authoring import (
     ConfigError,
     ConfigField,
     DataError,
+    FileRead,
     Ports,
     ToolHelp,
     WorkedExample,
     check_output_column,
     scratch_path,
 )
-from ._files import require_file_to_read
+from ._files import (
+    check_source_fields,
+    file_read,
+    matching_files,
+    require_file_to_read,
+    stacked_files,
+    stacked_type,
+)
 
 _EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/rows.xlsx"
 _MONTHS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/months.xlsx"
 _TEXT_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/mixed.xlsx"
+_TITLED_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/titled.xlsx"
 
 AS_TEXT: Final[str] = "as_text"
+HEADER_ROW_CONTAINING: Final[str] = "header_row_containing"
 
 #: The endings of the files this tool reads: Excel's workbook and its older format.
 _FORMATS: Final[tuple[str, ...]] = (".xlsx", ".xls")
@@ -57,10 +67,26 @@ class ReadExcel:
         return {
             "path": ConfigField(
                 type="string",
-                description="The workbook to read. It must end in .xlsx or .xls.",
-                required=True,
+                description="The workbook to read. It must end in .xlsx or .xls. Give this or 'paths_matching'.",
+                required=False,
+                default=None,
                 non_empty=True,
                 file_path=True,
+            ),
+            "paths_matching": ConfigField(
+                type="string",
+                description="A pattern instead of one workbook, such as 'in/deductions_*.xlsx': every "
+                "workbook it matches is read, in name order, and the rows are stacked.",
+                required=False,
+                default=None,
+                non_empty=True,
+                file_path=True,
+            ),
+            "file_column": ConfigField(
+                type="string",
+                description="With 'paths_matching': the name of a column saying which workbook each row came from.",
+                required=False,
+                default=None,
             ),
             "sheet": ConfigField(
                 type="string",
@@ -95,6 +121,15 @@ class ReadExcel:
                 description="How many rows to skip before the header, such as a title block above the table.",
                 default=0,
             ),
+            HEADER_ROW_CONTAINING: ConfigField(
+                type="array",
+                description="Find the header instead of counting rows to it: the header is the first row "
+                "holding every one of these headings, in any column.",
+                required=False,
+                default=None,
+                non_empty=True,
+                items=ConfigField(type="string", description="One heading, exactly as the sheet shows it.", non_empty=True),
+            ),
             AS_TEXT: ConfigField(
                 type="boolean",
                 description="Set true to read every cell as text, then convert columns with cast_columns.",
@@ -110,7 +145,12 @@ class ReadExcel:
                 "month. The rows go to `rows` with the types the sheet holds: whole figures come back "
                 "whole, and blank cells come back null. A row blank in every column is dropped."
             ),
-            examples=(_reads_a_sheet_example(), _reads_matching_sheets_example(), _reads_as_text_example()),
+            examples=(
+                _reads_a_sheet_example(),
+                _reads_matching_sheets_example(),
+                _reads_as_text_example(),
+                _finds_the_header_example(),
+            ),
             notes=(
                 "A sheet is always named or matched, never picked by position, so a cover sheet added "
                 "in front does not change what is read.",
@@ -133,6 +173,14 @@ class ReadExcel:
                 "A heading that is a date or true/false is refused, because it cannot name a column.",
                 "There is no cell range. skip_rows reaches a header below a title block; to narrow "
                 "columns or rows, use select_columns or filter afterwards.",
+                "When the title block above the header is a different height from file to file, use "
+                "header_row_containing instead of skip_rows. The header is the first row that holds "
+                "every heading listed, in any column and any order. Rows above it are never read.",
+                "A heading in header_row_containing must match a cell exactly, capitals and spaces "
+                "included. A sheet with no such row is refused; if a row holds the headings once "
+                "capitals and spaces are ignored, the refusal names it.",
+                "Rows below the header are all read, a total row included. Drop one with filter, for "
+                "example on a column the total row leaves blank.",
                 "sheets_matching reads every sheet whose name contains a match, the same test as "
                 "regex_match(); anchor with ^ and $ for whole names. Matching is case sensitive.",
                 "A pattern that matches no sheet is refused, listing the sheets. Each matched sheet is "
@@ -151,6 +199,14 @@ class ReadExcel:
                 "reads as a date, and a cell holding only a time reads as that time on 31 December 1899 "
                 "(14:05 reads 1899-12-31T14:05:00), or on 1 January 1904 in a workbook whose dates are "
                 "counted from 1904.",
+                "paths_matching reads every workbook a pattern matches, such as 'in/deductions_*.xlsx', "
+                "each exactly as naming it in 'path' would: the same sheet or sheets, the same header.",
+                "A pattern that matches no workbook is refused. So is a lock file ('~$name.xlsx'), which "
+                "a spreadsheet program leaves while someone has the workbook open. Workbooks are read in "
+                "name order, character by character.",
+                "Every workbook must give the same columns, in any order; one that differs is refused, "
+                "naming it. file_column holds each workbook's name, and the saved run records each "
+                "one's name, rows and SHA-256 hash.",
                 "as_text reads the sheet four times (as text, figures, true/false and dates) and takes "
                 "each cell from the right reading, so a large sheet takes a few times longer.",
                 "The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes "
@@ -158,8 +214,12 @@ class ReadExcel:
             ),
             field_help={
                 "path": "For example 'data/sales.xlsx' or 'data/sales.xls'.",
+                "paths_matching": "For example 'inbox/deductions_*.xlsx'.",
+                "file_column": "For example 'file'. It is added after the other columns.",
                 "sheet": "For example 'Sales'. It must match exactly.",
                 "skip_rows": "For example 3, to skip a title block. Not negative.",
+                HEADER_ROW_CONTAINING: "For example ['Client Name', 'Deduction Amount']. Two or three "
+                "headings that only the header row holds are enough.",
                 "sheets_matching": "For example '^[A-Z][a-z]{2} \\d{4}$' for sheets named like 'Jan 2026'.",
                 "sheet_column": "For example 'sheet'. It is added after the other columns and holds the "
                 "sheet's name.",
@@ -170,16 +230,18 @@ class ReadExcel:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a path that is not .xlsx or .xls, a negative skip, and a sheet setting that is missing, doubled or misplaced."""
-        path = config["path"]
-        if not path.lower().endswith(_FORMATS):
-            raise ConfigError(
-                f"read_excel reads only .xlsx and .xls workbooks; got path '{path}'. Read a delimited "
-                f"text file with read_csv, or save another kind of workbook as .xlsx"
-            )
+        if check_source_fields("read_excel", config, _FORMATS) is None:
+            path = config["path"]
+            if not path.lower().endswith(_FORMATS):
+                raise ConfigError(
+                    f"read_excel reads only .xlsx and .xls workbooks; got path '{path}'. Read a delimited "
+                    f"text file with read_csv, or save another kind of workbook as .xlsx"
+                )
         if not isinstance(config.get(AS_TEXT, False), bool):
             raise ConfigError(f"config field '{AS_TEXT}' must be true or false, got {config[AS_TEXT]!r}")
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
+        _check_header_row_containing(config)
 
         sheet = config.get("sheet")
         pattern = config.get("sheets_matching")
@@ -211,32 +273,52 @@ class ReadExcel:
             ) from error
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        """Refuse a workbook that is not there, before the run starts."""
+        """Refuse a workbook that is not there, or a pattern matching none, before the run starts."""
+        if config.get("paths_matching") is not None:
+            matching_files("read_excel", "paths_matching", config["paths_matching"])
+            return
         require_file_to_read("read_excel", config["path"])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        path = config["path"]
-        sheet = config.get("sheet")
-        has_header = config["has_header"]
-        skip_rows = config["skip_rows"]
+        pattern = config.get("paths_matching")
+        if pattern is None:
+            return Ports({"rows": _read_workbook(config["path"], config)})
+        frames: list[tuple[str, pl.DataFrame]] = []
+        files: list[FileRead] = []
+        for name, path in matching_files("read_excel", "paths_matching", pattern):
+            data = path.read_bytes()
+            frame = _read_workbook(str(path), config)
+            check_output_column(frame, config["file_column"], "file_column", replace=None)
+            frames.append((name, frame))
+            files.append(file_read(name, data, frame.height))
+        return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files)
 
-        fastexcel = _import_fastexcel()
-        try:
-            reader = fastexcel.read_excel(path)
-        except Exception as error:
-            mismatch = _what_the_file_holds(path)
-            reason = mismatch if mismatch is not None else str(error)
-            raise ConfigError(f"read_excel could not open '{path}' as an Excel workbook: {reason}") from error
 
-        sheet_names = reader.sheet_names
-        if sheet is None:
-            return Ports({"rows": _read_matching(reader, config)})
-        if sheet not in sheet_names:
-            raise ConfigError(
-                f"read_excel found no sheet named {sheet!r} in '{path}'; the sheets present are: "
-                f"{', '.join(sheet_names)}"
-            )
-        return Ports({"rows": _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT])})
+def _read_workbook(path: str, config: Mapping[str, Any]) -> pl.DataFrame:
+    """One workbook read as the settings say: its one sheet, or its matching sheets stacked."""
+    sheet = config.get("sheet")
+    has_header = config["has_header"]
+    skip_rows = config["skip_rows"]
+
+    fastexcel = _import_fastexcel()
+    try:
+        reader = fastexcel.read_excel(path)
+    except Exception as error:
+        mismatch = _what_the_file_holds(path)
+        reason = mismatch if mismatch is not None else str(error)
+        raise ConfigError(f"read_excel could not open '{path}' as an Excel workbook: {reason}") from error
+
+    sheet_names = reader.sheet_names
+    if sheet is None:
+        return _read_matching(reader, path, config)
+    if sheet not in sheet_names:
+        raise ConfigError(
+            f"read_excel found no sheet named {sheet!r} in '{path}'; the sheets present are: "
+            f"{', '.join(sheet_names)}"
+        )
+    if config[HEADER_ROW_CONTAINING] is not None:
+        skip_rows = _header_row(reader, path, sheet, config[HEADER_ROW_CONTAINING])
+    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT])
 
 
 def _import_fastexcel() -> Any:
@@ -289,9 +371,8 @@ def _xlsxwriter() -> Any:
     return xlsxwriter
 
 
-def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
+def _read_matching(reader: Any, path: str, config: Mapping[str, Any]) -> pl.DataFrame:
     """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order."""
-    path = config["path"]
     pattern = config["sheets_matching"]
     column = config["sheet_column"]
     sheet_names: list[str] = list(reader.sheet_names)
@@ -305,14 +386,17 @@ def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
 
     frames: list[tuple[str, pl.DataFrame]] = []
     for name in matched:
-        frame = _read_sheet(reader, path, name, config["has_header"], config["skip_rows"], config[AS_TEXT])
+        skip_rows = config["skip_rows"]
+        if config[HEADER_ROW_CONTAINING] is not None:
+            skip_rows = _header_row(reader, path, name, config[HEADER_ROW_CONTAINING])
+        frame = _read_sheet(reader, path, name, config["has_header"], skip_rows, config[AS_TEXT])
         check_output_column(frame, column, "sheet_column", replace=None)
         frames.append((name, frame))
 
     order: list[str] = []
     for _, frame in frames:
         order.extend(item for item in frame.columns if item not in order)
-    types = {item: _stacked_type(item, frames) for item in order}
+    types = {item: stacked_type("read_excel", item, frames, "sheet") for item in order}
 
     stacked = [
         frame.select(
@@ -327,26 +411,71 @@ def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
     return pl.concat(stacked, how="vertical")
 
 
-def _stacked_type(column: str, frames: Sequence[tuple[str, pl.DataFrame]]) -> pl.DataType:
-    """The one type ``column`` takes once every sheet is stacked, or a refusal naming two sheets that disagree.
+def _check_header_row_containing(config: Mapping[str, Any]) -> None:
+    """Refuse header_row_containing beside another way of placing the header, or a heading listed twice."""
+    wanted = config.get(HEADER_ROW_CONTAINING)
+    if wanted is None:
+        return
+    if config["skip_rows"]:
+        raise ConfigError(
+            f"config fields '{HEADER_ROW_CONTAINING}' and 'skip_rows' both say where the header is; give "
+            f"one. '{HEADER_ROW_CONTAINING}' finds the header wherever the title block ends"
+        )
+    if not config["has_header"]:
+        raise ConfigError(
+            f"config field '{HEADER_ROW_CONTAINING}' finds the header row, but 'has_header' is false; "
+            f"leave 'has_header' out, or leave '{HEADER_ROW_CONTAINING}' out"
+        )
+    repeated = sorted({heading for heading in wanted if wanted.count(heading) > 1})
+    if repeated:
+        raise ConfigError(
+            f"config field '{HEADER_ROW_CONTAINING}' lists {', '.join(map(repr, repeated))} more than once; "
+            f"list each heading once"
+        )
 
-    A sheet where the column holds no values says nothing about its type, so it is left out. Whole
-    and fractional figures together become fractional figures. Anything else that differs is refused.
+
+def _header_row(reader: Any, path: str, sheet: str, wanted: Sequence[str]) -> int:
+    """The row the header is on, counted from the top of the sheet from 0: the first row holding every heading.
+
+    The sheet is read as text with ``skip_rows=0``. Without it, the engine starts at the first row that
+    holds anything, and its rows would no longer line up with the ``skip_rows`` the read then uses.
     """
-    present = [(name, frame[column]) for name, frame in frames if column in frame.columns]
-    typed = [(name, values.dtype) for name, values in present if values.null_count() < values.len()]
-    if not typed:
-        return present[0][1].dtype
-    first_name, first_type = typed[0]
-    if all(dtype == first_type for _, dtype in typed):
-        return first_type
-    if all(dtype.is_numeric() for _, dtype in typed):
-        return pl.Float64 if any(dtype.is_float() for _, dtype in typed) else pl.Int64
-    other_name, other_type = next((name, dtype) for name, dtype in typed if dtype != first_type)
+    try:
+        grid = reader.load_sheet_by_name(sheet, header_row=None, skip_rows=0, dtypes="string").to_polars()
+    except Exception as error:
+        raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{path}': {error}") from error
+    listed = ", ".join(repr(heading) for heading in wanted)
+    if grid.width == 0:
+        raise ConfigError(f"read_excel found nothing on sheet {sheet!r} in '{path}', so no row holds {listed}")
+
+    holds_every_heading = pl.all_horizontal(
+        [pl.any_horizontal([pl.col(column) == heading for column in grid.columns]) for heading in wanted]
+    )
+    found = grid.select(holds_every_heading.fill_null(False).alias("found"))["found"].arg_true()
+    if found.len():
+        return int(found[0])
+    loose = grid.select(
+        pl.all_horizontal(
+            [
+                pl.any_horizontal(
+                    [pl.col(column).str.strip_chars().str.to_lowercase() == heading.strip().lower() for column in grid.columns]
+                )
+                for heading in wanted
+            ]
+        )
+        .fill_null(False)
+        .alias("found")
+    )["found"].arg_true()
+    near = (
+        f" Row {int(loose[0]) + 1} holds them once capitals and spaces are ignored: "
+        f"{', '.join(repr(cell) for cell in grid.row(int(loose[0])) if cell is not None)}. Write each heading "
+        f"exactly as the sheet shows it."
+        if loose.len()
+        else ""
+    )
     raise ConfigError(
-        f"read_excel cannot stack column {column!r}: sheet {first_name!r} holds it as {first_type} and "
-        f"sheet {other_name!r} holds it as {other_type}; converting one to the other would change what "
-        f"every later step compares it with"
+        f"read_excel found no row on sheet {sheet!r} in '{path}' holding every one of {listed}, so it cannot "
+        f"tell where the header is. Each heading must match a cell exactly, capitals and spaces included.{near}"
     )
 
 
@@ -679,6 +808,50 @@ def _reads_as_text_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=outputs,
         setup=_mixed_workbook,
+    )
+
+
+@contextmanager
+def _titled_workbook() -> Iterator[None]:
+    """A report with a title block above its header, and a total row under its figures."""
+    target = scratch_path(_TITLED_EXAMPLE_PATH)
+    with _xlsxwriter().Workbook(str(target)) as workbook:
+        worksheet = workbook.add_worksheet("Report")
+        worksheet.write(0, 0, "DEDUCTION REPORT")
+        worksheet.write(2, 0, "Pay dates 1 June to 30 June")
+        worksheet.write_row(4, 0, ["Client ID", "Client Name", "Amount"])
+        worksheet.write_row(5, 0, ["C001", "First client", 120])
+        worksheet.write_row(6, 0, ["C002", "Second client", 290])
+        worksheet.write(8, 2, 410)
+    yield
+
+
+def _finds_the_header_example() -> WorkedExample:
+    outputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {
+                    "Client ID": ["C001", "C002", None],
+                    "Client Name": ["First client", "Second client", None],
+                    "Amount": [120, 290, 410],
+                }
+            )
+        }
+    )
+    return WorkedExample(
+        scenario="find the header under a title block whose height changes from file to file",
+        configuration={
+            "path": _TITLED_EXAMPLE_PATH,
+            "sheet": "Report",
+            HEADER_ROW_CONTAINING: ["Client Name", "Amount"],
+        },
+        explanation="Row 5 is the first row holding both headings, so it is the header and the title rows "
+        "above it are never read. The total row under the figures comes through with blank names: a "
+        "filter on 'Client Name' drops it.",
+        inputs=Ports({}),
+        outputs=outputs,
+        setup=_titled_workbook,
+        check_row_order=True,
     )
 
 

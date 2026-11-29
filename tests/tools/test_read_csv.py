@@ -954,9 +954,18 @@ class TestReadCsvInTheCatalog:
         """
         template = ReadCsv().config_template()
 
-        assert set(template) == {"path", "delimiter", "encoding", "has_header", "skip_rows", "column_types"}
+        assert set(template) == {
+            "path",
+            "paths_matching",
+            "file_column",
+            "delimiter",
+            "encoding",
+            "has_header",
+            "skip_rows",
+            "column_types",
+        }
         assert template["path"].type == "string"
-        assert template["path"].required is True
+        assert template["path"].required is False, "'path' or 'paths_matching', and naming neither is refused"
         assert template["path"].non_empty is True, "an empty path is a value, and not one to act on"
         assert template["delimiter"].default == ","
         assert template["encoding"].default == "utf8"

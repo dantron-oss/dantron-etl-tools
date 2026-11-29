@@ -51,6 +51,7 @@
     "split_part": 3,
     "starts_with": 2,
     "substr": "2 or 3",
+    "today": 0,
     "trim": 1,
     "upper": 1,
     "uuid5": 2,
@@ -1426,6 +1427,15 @@
           "required": false,
           "type": "string"
         },
+        "file_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "has_header": {
           "default": true,
           "enum": null,
@@ -1441,7 +1451,16 @@
           "fields": null,
           "items": null,
           "non_empty": true,
-          "required": true,
+          "required": false,
+          "type": "string"
+        },
+        "paths_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
           "type": "string"
         },
         "skip_rows": {
@@ -1471,6 +1490,15 @@
           "required": false,
           "type": "boolean"
         },
+        "file_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "has_header": {
           "default": true,
           "enum": null,
@@ -1480,13 +1508,39 @@
           "required": false,
           "type": "boolean"
         },
+        "header_row_containing": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "path": {
           "default": null,
           "enum": null,
           "fields": null,
           "items": null,
           "non_empty": true,
-          "required": true,
+          "required": false,
+          "type": "string"
+        },
+        "paths_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
           "type": "string"
         },
         "sheet": {
@@ -2077,12 +2131,30 @@
           "required": false,
           "type": "boolean"
         },
+        "clear_matching_files": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
         "delimiter": {
           "default": ",",
           "enum": null,
           "fields": null,
           "items": null,
           "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "file_name_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
           "required": false,
           "type": "string"
         },
@@ -2115,6 +2187,24 @@
     "write_excel": {
       "category": "output",
       "config": {
+        "clear_matching_files": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
+        "file_name_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "overwrite": {
           "default": false,
           "enum": null,

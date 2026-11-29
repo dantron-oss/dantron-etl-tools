@@ -8,13 +8,14 @@ that stopped part way.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from types import MappingProxyType
 from typing import Any, Literal
 
 import polars as pl
 
 from .errors import RunError, name_choices
+from .ports import FileRead
 from .spec import PortRef
 
 __all__ = [
@@ -73,6 +74,7 @@ class StepEvent:
     - ``cached``: the step's frames came from an earlier run. Its ``inputs`` is empty, because it
       read nothing in this run. ``supplied`` and ``cached`` are never both true.
     - ``released``: ports whose frames were freed after this step under ``retain="live"``.
+    - ``files_read``: each file the step read, with its hash, for a step reading several files.
     """
 
     pipeline: str
@@ -92,6 +94,7 @@ class StepEvent:
     notes: tuple[str, ...] = ()
     error: str | None = None
     run_id: str | None = None
+    files_read: tuple[FileRead, ...] = ()
 
 
 class StepFailedError(RunError):
@@ -150,6 +153,7 @@ class PipelineTrace:
       whole run.
     - ``cached``: the ports this run took from a cache instead of computing. Empty when the run
       computed everything. Check it before publishing a resumed run's figures.
+    - ``as_of``: the date ``today()`` gave in this run, or None when no step calls it.
 
     The mappings are read-only.
 
@@ -165,6 +169,7 @@ class PipelineTrace:
     until: tuple[str, ...] = ()
     cached: tuple[PortRef, ...] = ()
     run_id: str | None = None
+    as_of: date | None = None
     # Each step's event by its id, built once so looking one up does not scan the run.
     _by_step: Mapping[str, StepEvent] = field(init=False, compare=False, repr=False)
 
@@ -188,6 +193,7 @@ class PipelineTrace:
                 self.until,
                 self.cached,
                 self.run_id,
+                self.as_of,
             ),
         )
 
@@ -249,6 +255,7 @@ def _rebuilt_trace(
     until: tuple[str, ...],
     cached: tuple[PortRef, ...],
     run_id: str | None,
+    as_of: date | None = None,
 ) -> PipelineTrace:
     """Rebuild a trace from its pickled parts. See :meth:`PipelineTrace.__reduce__`."""
     return PipelineTrace(
@@ -261,4 +268,5 @@ def _rebuilt_trace(
         until=until,
         cached=cached,
         run_id=run_id,
+        as_of=as_of,
     )

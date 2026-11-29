@@ -51,7 +51,7 @@ from .frame_checks import (
     rows_without_an_answer,
     sql_condition_for,
 )
-from .ports import Ports
+from .ports import FileRead, Ports
 from .registry import REGISTRY, ToolRegistry
 from .status import (
     STATUS_LEVELS,
@@ -71,6 +71,7 @@ __all__ = [
     "ConfigField",
     "DerivesColumnReferences",
     "DerivesInputPorts",
+    "FileRead",
     "Ports",
     "Tool",
     "ToolHelp",
