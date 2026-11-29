@@ -4,27 +4,36 @@
 <meta name="run-token" content="">
 <title>@@name@@</title>
 <style>@@css@@</style>
-<div class="wrap" data-first="@@first@@">
-  <header class="top"><button class="rail" title="show or hide the list of steps">&#9776;</button>
-    <h1>@@name@@</h1><p>@@summary@@</p>@@banner@@<div class="runbar"></div>@@picker@@
-    <div class="folds"><button data-fold="flow" aria-pressed="true">flow</button>
+<script>@@theme@@</script>
+<div class="wrap railed" data-first="@@first@@">
+  <header class="topbar top"><a class="brand" href="/"><span class="logo" aria-hidden="true"></span>Dantron</a>
+    <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Pipelines</a><span aria-hidden="true">/</span>
+      <h1>@@name@@</h1></nav>
+    <span class="grow"></span>@@notice@@<div class="runbar"></div><button class="themetoggle" type="button" title="switch between light and dark" aria-label="switch between light and dark"></button></header>
+  <div class="stats">@@summary@@<span class="grow"></span>@@picker@@
+    <button class="rail" title="show or hide the list of steps" aria-label="list of steps"></button>
+    <div class="folds" role="group" aria-label="panes"><button data-fold="flow" aria-pressed="true">flow</button>
       <button data-fold="detail" aria-pressed="true">config</button>
-      <button data-fold="data" aria-pressed="true">data</button></div></header>
+      <button data-fold="data" aria-pressed="true">data</button></div></div>
+  @@banner@@
   <div class="body">
   @@index@@
   <div class="panes">
     <div class="pane flowpane">
-      <div class="bar"><div class="zoom"><button data-zoom="out" title="zoom out">&minus;</button>
+      <div class="bar"><div class="zoom"><span class="zstep"><button data-zoom="out" title="zoom out">&minus;</button>
         <span class="level">100%</span>
-        <button data-zoom="in" title="zoom in">+</button>
-        <button data-zoom="fit" title="fit the whole flow">fit</button>
+        <button data-zoom="in" title="zoom in">+</button></span>
+        <button data-zoom="fit" title="fit the whole flow">Fit</button>
         <button data-zoom="reset" title="back to actual size">1:1</button></div>
         <button class="tclear" data-trace="clear"
-          title="clear the trace and light the whole flow again">&#9678;</button></div>
+          title="clear the trace and light the whole flow again">&#9678;</button>
+        <span class="grow"></span>
+        <span class="legend"><i class="k flow" aria-hidden="true"></i>continues<i class="k aside" aria-hidden="true"></i>set
+          aside<i class="k held" aria-hidden="true"></i>held back</span></div>
       @@canvas@@</div>
-    <div class="grip grip-v" title="drag to widen either side"></div>
+    <div class="grip grip-h" title="drag to raise or lower the flow"></div>
     <div class="pane detailpane">@@details@@</div>
-    <div class="grip grip-h" title="drag to raise or lower the data"></div>
+    <div class="grip grip-v" title="drag to widen either side"></div>
     <div class="pane datapane">@@panel@@</div>
   </div>
   </div>

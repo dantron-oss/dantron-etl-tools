@@ -218,9 +218,9 @@ its box; each connection names its container at both ends (as `""` when there is
 `undefined === undefined` in a browser would make every ordinary connection look internal) and its
 end coordinates, so re-opening puts it back without re-deriving geometry in JavaScript.
 
-**Following a connection.** A 1.4px line behind six other tools cannot be traced by eye on a flow of 900
+**Following a connection.** A thin line behind six other tools cannot be traced by eye on a flow of 900
 connections. Clicking a step lights its whole chain to the ends in both directions and fades everything
-else. Each connection has a transparent 14px twin along the same path to make it clickable. A container's
+else: the step's own lines in ink, the rest of its chain in charcoal. Each connection has a transparent 14px twin along the same path to make it clickable. A container's
 header strip has a hit area sized from the title's character count (the page is written without a
 browser to measure text); it does not cover the whole box, which would steal clicks from connections.
 
@@ -230,6 +230,76 @@ step, and fit is one click away.
 
 **Row counts on containers are grouped** (`11,834`), like every other count on the page; the tooltip
 carries the plain figures for copying.
+
+**Lines bend at right angles.** A line runs along from its port, turns up or down at the midpoint
+between the two columns, and runs along into the next port, with 10px rounded bends. Each port has its
+own height on the box, spread round the middle, so a filter's `true` and `false` leave from two places.
+`layout.py` and the page script both draw this line (`wire`); the script redraws it when a container
+closes, so the two must stay alike.
+
+**Rows set aside end in a box.** A port that no step reads, on a step that is not a writer or a check
+(`TERMINAL_CATEGORIES`), is drawn as a coral line into a dashed box in the next column: "5 rows set
+aside, nothing reads them further". A writer's or a check's unread port is not set aside: its rows went
+where the step sent them, and a coral box there would say the opposite. The box takes the lowest free
+slot in that column after every step is placed, so no step moves for it. A lane can grow taller, and the
+canvas one column wider, to make room. It is drawn inside its step's element, so it fades with the step
+and a click on it opens the step. The boxes need a run's row counts, so a canvas drawn from a run with
+none (the layout tests) has no boxes and is laid out exactly as before.
+
+**Count pills show on lit lines.** A pill ("true · 7") is wider than the 56px gap between two columns, so
+at rest it would sit half under a step. It shows when its line is lit, because a lit line is raised
+above the steps.
+
+**Long names are cut, not overflowed.** A step's name and its tool are cut with an ellipsis to fit the
+box, from a character-width estimate, since the page is written without a browser to measure text. The
+full name is in the box's tooltip, in the settings pane and in the steps list.
+
+## The look
+
+Light, mostly ink, gray and white. Colour means something or it is not used. Owner's design spec,
+2026-11-28 ("Jewel tones on charcoal").
+
+**Colour by meaning.** Each of the seven tool categories has a jewel colour, used only as a pale chip
+behind a dark icon or word: never a filled box, never a line. Lines carry rows: charcoal for rows that
+carry on, coral for rows set aside, gray and dashed for a line into or out of a step that did not run.
+The selected step is solid ink. Everything else is ink, gray and white.
+
+**The colours are tokens.** Every colour is a variable in `static/theme.css`, given once for light and
+again for dark (which follows the system setting, or `data-theme`). A page's stylesheet names tokens,
+never colours. A tool's category is a class, `cat-<category>`, which sets `--tint` and `--hue` for
+everything inside it. The category is read from the tool, so a new tool in an existing category is
+coloured with no style change. The icons are in `icons.py`, chosen by category, with a few tools that
+readers look for by shape (`filter`, `group_by`, `formula`, `read_table`) given their own.
+
+**Light or dark is the reader's choice.** A page follows the system setting until the reader presses the
+sun/moon button in the top bar. The choice is kept in the browser (`localStorage`) and set as `data-theme`
+on the page, which the dark tokens already answer to. `theme.js` runs in the page's head, so a page is
+drawn in the chosen theme from the start. If the browser refuses storage, the choice lasts for that page.
+
+**Every text colour passes 4.5:1** on the background it sits on, in both themes, including the 11px
+captions. Colour is never the only signal: a line that did not run is also dashed, rows set aside also
+end in a box that says so, a step that did not run also carries the words, and every pill names its port.
+
+**Nothing is downloaded.** System fonts only (`--sans`, `--mono`). Icons are inline SVG, and the few in the
+page chrome (the mark, the search glass, the play button) are drawn with CSS borders and shapes. Two
+reasons the chrome has no inline `<svg>`: a page opened offline must not ask another server for anything,
+and the page tests find the canvas as the first `<svg>` in the document.
+
+**The pipeline page, top to bottom.** The top bar (the mark, where the reader is, whether the run was a
+preview, the run buttons), the figures (steps, ports, rows in, ports nothing reads, when it ran) with the
+entity search and the pane switches, then the flow across the full width with the step's settings and its
+rows side by side underneath. The panes are one grid; the two grips change two variables, `--split-y`
+(the flow's height, 45% at first) and `--split-x` (the settings' width, 30%). The steps list starts shut,
+because every node carries its step number; the list button opens it. Step numbers follow the order of
+the pipeline file.
+
+**The rows pane keeps its out and in switch and its closed ports,** restyled as tabs and rows. A closed
+port is not laid out and fetches nothing, which is what keeps a page of wide tables cheap
+(see "Keeping the page small").
+
+**Node size.** The spec drew 180 by 68 boxes on a 280px column. The canvas keeps 176 by 62 on 232px,
+because a test pins the box width and a recorded layout of a 672-step flow pins every position. Changing
+either is a decision for the owner, with those tests changed in the same commit.
 
 ## The catalog page
 

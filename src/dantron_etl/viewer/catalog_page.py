@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..catalog import CATEGORY_ORDER, catalog, example_yaml
+from .icons import icon
 from .assets import escape as _e
 from .assets import page
 
@@ -111,7 +112,7 @@ def _tool_card(tool: dict[str, Any]) -> str:
         ins += '<span class="pill">ports come from the configuration</span>'
     outs = "".join(f'<span class="anchor out">{_e(p)}</span>' for p in tool["output_ports"])
     notes = (
-        '<ul class="notes">' + "".join(f"<li>{_e(n)}</li>" for n in tool["notes"]) + "</ul>" if tool["notes"] else ""
+        '<ol class="notes">' + "".join(f"<li>{_e(n)}</li>" for n in tool["notes"]) + "</ol>" if tool["notes"] else ""
     )
     examples = []
     for ex in tool["examples"]:
@@ -134,10 +135,10 @@ def _tool_card(tool: dict[str, Any]) -> str:
             f'<div class="side"><h6>out</h6>{ports_out}</div></div></article>'
         )
     return (
-        f'<section class="tool" id="tool-{_e(tool["name"])}" data-search="{_e(haystack)}">'
-        f'<header><div class="band"><div class="anchors left">{ins}</div>'
+        f'<section class="tool cat-{_e(tool["category"])}" id="tool-{_e(tool["name"])}" data-search="{_e(haystack)}">'
+        f'<header><div class="band"><span class="chip tchip">{icon(tool["name"], tool["category"], 22)}</span>'
         f'<div class="titles"><h2><code>{_e(tool["name"])}</code></h2>'
-        f'<span class="cat">{_e(tool["category"])}</span></div>'
+        f'<span class="cat">{_e(tool["category"])}</span></div><div class="anchors left">{ins}</div>'
         f'<div class="anchors right">{outs}</div></div>'
         f'<p class="lede">{_e(tool["description"])}</p></header>'
         f'<p class="detail">{_e(tool["detail"])}</p>{notes}'
@@ -154,9 +155,13 @@ def build_page(data: dict[str, Any]) -> str:
     order = [c for c in CATEGORY_ORDER if c in by_cat] + sorted(set(by_cat) - set(CATEGORY_ORDER))
 
     rail = "".join(
-        f"<h4>{_e(cat)}</h4><ul>"
-        + "".join(f'<li><a href="#tool-{_e(t["name"])}"><code>{_e(t["name"])}</code></a></li>' for t in by_cat[cat])
-        + "</ul>"
+        f'<div class="cat-{_e(cat)}"><h4><span class="chip">{icon("", cat, 13)}</span>'
+        f'{_e(cat)}<span class="count">{len(by_cat[cat])}</span></h4><ul>'
+        + "".join(
+            f'<li><a href="#tool-{_e(t["name"])}">{icon(t["name"], cat, 15)}<code>{_e(t["name"])}</code></a></li>'
+            for t in by_cat[cat]
+        )
+        + "</ul></div>"
         for cat in order
     )
     cards = "".join(_tool_card(t) for cat in order for t in by_cat[cat])

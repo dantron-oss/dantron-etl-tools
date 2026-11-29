@@ -1,19 +1,128 @@
 /* One palette for every page the viewer draws: light by default, dark when the system asks.
-   System fonts only, so a page opened offline looks the same and asks no other server for anything. */
+   Mostly ink, gray and white. Colour carries meaning only: a jewel colour per kind of tool, charcoal for
+   rows that carry on, coral for rows set aside. System fonts only, so a page opened offline looks the
+   same and asks no other server for anything. */
 :root {
-  --ground:#f4f4f1; --surface:#fff; --ink:#16181b; --muted:#5c6470; --line:#dfdfd9;
-  --accent:#0d6e70; --accent-soft:#e5f0f0; --warn:#8a4b1f; --warn-soft:#f6ece3;
-  --bad:#a3271f; --bad-soft:#f8e4e1; --good:#2f6b33; --good-soft:#e5f1e3;
+  --ground:#FFFFFF; --surface:#FFFFFF; --subtle:#F4F4F5; --ink:#18181B; --muted:#55555C;
+  --line:#E6E6E9; --line-strong:#D4D4D8; --accent:#18181B; --accent-soft:#F4F4F5;
+  --flow:#3F3F46; --flow-soft:#F4F4F5; --flow-text:#27272A;
+  --aside:#E5484D; --aside-soft:#FEEBEC; --aside-text:#B42318; --aside-line:#F5A3A6;
+  --held:#A1A1AA; --held-icon:#71717A; --dots:#E0E0E4;
+  --head:#FAFAFA; --rule:#F0F0F2; --prose:#3F3F46;
+  --on-ink:#FFFFFF; --on-ink-2:#C4C4CC; --on-ink-3:#A1A1AA;
+  --warn:#A15C00; --warn-soft:#FDF1DC; --bad:#B42318; --bad-soft:#FEEBEC; --good:#0B7A4B; --good-soft:#E2F6EC;
+  --cat-input-tint:#E6EEFF; --cat-input:#2550D9;
+  --cat-prep-tint:#E2F6EC; --cat-prep:#0B7A4B;
+  --cat-transform-tint:#F0EAFE; --cat-transform:#6E46C9;
+  --cat-combine-tint:#DFF5F6; --cat-combine:#0B737D;
+  --cat-text-tint:#FDF1DC; --cat-text:#A15C00;
+  --cat-assert-tint:#EEF0F3; --cat-assert:#475467;
+  --cat-output-tint:#FDE8F3; --cat-output:#B4246E;
   --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+  /* A tool of no known kind: a gray chip. Each kind below replaces these two. */
+  --tint:var(--subtle); --hue:var(--muted);
 }
 @media (prefers-color-scheme:dark) { :root:not([data-theme="light"]) {
-  --ground:#131618; --surface:#191d20; --ink:#e8eae6; --muted:#98a0a8; --line:#2a2f34;
-  --accent:#46b3b0; --accent-soft:#12312f; --warn:#c98a57; --warn-soft:#2a1f16;
-  --bad:#e07a70; --bad-soft:#3a1c19; --good:#7fbf84; --good-soft:#18301a; } }
+  --ground:#111113; --surface:#18181B; --subtle:#232327; --ink:#EDEDEF; --muted:#A1A1AA;
+  --line:#2A2A2F; --line-strong:#3A3A40; --accent:#EDEDEF; --accent-soft:#232327;
+  --flow:#A1A1AA; --flow-soft:#232327; --flow-text:#E4E4E7;
+  --aside:#F0656A; --aside-soft:#3A1A1C; --aside-text:#FF9C9F; --aside-line:#8C3A3D;
+  --held:#5A5A62; --held-icon:#8A8A93; --dots:#2A2A2F;
+  --head:#1C1C1F; --rule:#232327; --prose:#D4D4D8;
+  --on-ink:#18181B; --on-ink-2:#3F3F46; --on-ink-3:#55555C;
+  --warn:#E0A350; --warn-soft:#2E2312; --bad:#FF9C9F; --bad-soft:#3A1A1C; --good:#5FC59A; --good-soft:#12301F;
+  --cat-input-tint:#1C2A52; --cat-input:#8FB0FF;
+  --cat-prep-tint:#12352A; --cat-prep:#6FD3A6;
+  --cat-transform-tint:#2C2350; --cat-transform:#B9A2F5;
+  --cat-combine-tint:#10363A; --cat-combine:#6CCFD6;
+  --cat-text-tint:#3A2A10; --cat-text:#F0B860;
+  --cat-assert-tint:#262A31; --cat-assert:#AEB6C4;
+  --cat-output-tint:#3E1A2E; --cat-output:#F28AC0; } }
 :root[data-theme="dark"] {
-  --ground:#131618; --surface:#191d20; --ink:#e8eae6; --muted:#98a0a8; --line:#2a2f34;
-  --accent:#46b3b0; --accent-soft:#12312f; --warn:#c98a57; --warn-soft:#2a1f16;
-  --bad:#e07a70; --bad-soft:#3a1c19; --good:#7fbf84; --good-soft:#18301a; }
+  --ground:#111113; --surface:#18181B; --subtle:#232327; --ink:#EDEDEF; --muted:#A1A1AA;
+  --line:#2A2A2F; --line-strong:#3A3A40; --accent:#EDEDEF; --accent-soft:#232327;
+  --flow:#A1A1AA; --flow-soft:#232327; --flow-text:#E4E4E7;
+  --aside:#F0656A; --aside-soft:#3A1A1C; --aside-text:#FF9C9F; --aside-line:#8C3A3D;
+  --held:#5A5A62; --held-icon:#8A8A93; --dots:#2A2A2F;
+  --head:#1C1C1F; --rule:#232327; --prose:#D4D4D8;
+  --on-ink:#18181B; --on-ink-2:#3F3F46; --on-ink-3:#55555C;
+  --warn:#E0A350; --warn-soft:#2E2312; --bad:#FF9C9F; --bad-soft:#3A1A1C; --good:#5FC59A; --good-soft:#12301F;
+  --cat-input-tint:#1C2A52; --cat-input:#8FB0FF;
+  --cat-prep-tint:#12352A; --cat-prep:#6FD3A6;
+  --cat-transform-tint:#2C2350; --cat-transform:#B9A2F5;
+  --cat-combine-tint:#10363A; --cat-combine:#6CCFD6;
+  --cat-text-tint:#3A2A10; --cat-text:#F0B860;
+  --cat-assert-tint:#262A31; --cat-assert:#AEB6C4;
+  --cat-output-tint:#3E1A2E; --cat-output:#F28AC0; }
+
+/* A tool's kind, as the class `cat-<category>` on whatever is drawn for it. The category comes from the
+   tool itself, so a new tool in an existing category is coloured with no change here. */
+.cat-input { --tint:var(--cat-input-tint); --hue:var(--cat-input); }
+.cat-preparation { --tint:var(--cat-prep-tint); --hue:var(--cat-prep); }
+.cat-transform { --tint:var(--cat-transform-tint); --hue:var(--cat-transform); }
+.cat-combine { --tint:var(--cat-combine-tint); --hue:var(--cat-combine); }
+.cat-text { --tint:var(--cat-text-tint); --hue:var(--cat-text); }
+.cat-assert { --tint:var(--cat-assert-tint); --hue:var(--cat-assert); }
+.cat-output { --tint:var(--cat-output-tint); --hue:var(--cat-output); }
+/* The pale square a tool's icon sits on. Its size is set where it is used. */
+.chip { display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto;
+  background:var(--tint); color:var(--hue); }
+svg.ico { fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round;
+  flex:0 0 auto; }
+
 * { box-sizing:border-box; }
 body { background:var(--ground); color:var(--ink); font-family:var(--sans); line-height:1.55; }
+a { color:var(--ink); }
+:focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+
+/* The bar along the top of every page: the mark, where the reader is, and the page's own controls. */
+.topbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; min-height:56px;
+  padding:8px 20px; background:var(--surface); border-bottom:1px solid var(--line); }
+.brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:15px; color:var(--ink);
+  text-decoration:none; }
+.logo { width:26px; height:26px; border-radius:8px; background:var(--ink); position:relative; flex:0 0 auto; }
+/* Two overlapping rings, the join mark, drawn with borders so the page needs no picture. */
+.logo::before, .logo::after { content:''; position:absolute; top:7.5px; width:9px; height:9px;
+  border:1.8px solid var(--on-ink); border-radius:50%; }
+.logo::before { left:5px; }
+.logo::after { left:10px; }
+.crumbs { display:flex; align-items:center; gap:10px; font-size:14px; color:var(--muted); min-width:0; }
+.crumbs a { color:var(--muted); text-decoration:none; }
+.crumbs a:hover { color:var(--ink); }
+.crumbs h1, .crumbs b { margin:0; font-size:14px; font-weight:600; color:var(--ink); line-height:1.3;
+  overflow-wrap:anywhere; }
+.grow { flex:1 1 auto; }
+/* The light and dark switch: a moon while the page is light, a sun while it is dark. */
+.themetoggle { width:36px; height:36px; display:inline-flex; align-items:center; justify-content:center;
+  font:400 17px/1 var(--sans); color:var(--ink); background:var(--surface); border:1px solid var(--line-strong);
+  border-radius:8px; cursor:pointer; flex:0 0 auto; }
+.themetoggle:hover { background:var(--subtle); }
+.themetoggle::before { content:'\263E\FE0E'; }
+:root[data-theme="dark"] .themetoggle::before { content:'\2600\FE0E'; }
+@media (prefers-color-scheme:dark) { :root:not([data-theme="light"]) .themetoggle::before { content:'\2600\FE0E'; } }
+
+/* Buttons. Primary is ink; everything else is white with a gray border. A real write is never coloured:
+   what it does is said on the dialog before it does it. */
+.btn, [data-run] { display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 14px;
+  font:500 14px var(--sans); color:var(--ink); background:var(--surface); border:1px solid var(--line-strong);
+  border-radius:8px; cursor:pointer; text-decoration:none; white-space:nowrap; }
+.btn:hover, [data-run]:hover { background:var(--subtle); }
+[data-run="preview"], .btn.primary { font-weight:600; color:var(--on-ink); background:var(--ink); border-color:var(--ink); }
+[data-run="preview"]:hover, .btn.primary:hover { background:var(--ink); opacity:.88; }
+/* The play mark on a preview button, drawn as a mask so it takes the button's own text colour. */
+[data-run="preview"]::before { content:''; width:10px; height:12px; background:currentColor;
+  clip-path:polygon(0 0, 100% 50%, 0 100%); border-radius:1px; }
+[data-run]:disabled, .btn:disabled { opacity:.45; cursor:default; }
+
+/* A word in a rounded box: an outcome, a kind, a count. */
+.tag { display:inline-flex; align-items:center; gap:6px; font:500 13px var(--sans); padding:2px 10px;
+  border-radius:999px; background:var(--subtle); color:var(--ink); white-space:nowrap; }
+.tag.finished { background:var(--good-soft); color:var(--good); }
+.tag.finished::before { content:''; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.tag.failed, .tag.refused, .tag.stopped { background:var(--bad-soft); color:var(--bad); }
+.tag.not-started { background:var(--warn-soft); color:var(--warn); }
+.tag.never, .tag.not-in-this-run { background:transparent; color:var(--muted); padding-left:0; }
+
+/* The small capitals over a section. */
+.caps { font:600 11px var(--sans); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }

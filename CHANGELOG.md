@@ -7,6 +7,18 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Changed
+
+- **The viewer has a new look.** It is light and mostly black and white, and colour means something.
+  Each kind of tool has its own colour and icon, on a small chip in its box. Lines carrying rows on are
+  charcoal. Rows set aside are coral: a port nothing reads now ends in a box saying how many rows stop
+  there. Lines into or out of a step that did not run are gray and dashed. Steps are numbered in the order of the
+  pipeline file. On a pipeline's page the flow takes the full width, with the chosen step's settings and
+  its rows side by side underneath. A step's settings name the step that feeds it as a link. The home page,
+  the catalog and the chain pages use the same colours. Pages follow the system's light or dark
+  setting, and a sun/moon button in the top bar switches between them and remembers the choice in that browser. Nothing
+  the viewer does has changed, and pipelines and their figures are untouched.
+
 ## [0.6.0] - 2026-11-27
 
 Chains run several pipelines in order. A chain is a short file in `chains/` naming the pipelines and

@@ -61,12 +61,14 @@ def page(kind: str, /, *, scripts: Sequence[str] | None = None, **values: str) -
     """The page ``kind``: its template filled in, with the shared theme, its stylesheet and its script.
 
     ``scripts`` names the scripts the page runs, in order. Each one's stylesheet comes too, and each
-    runs as a script element of its own. Left out, the page runs only ``<kind>.js``.
+    runs as a script element of its own. Left out, the page runs only ``<kind>.js``. Every page also
+    runs ``theme.js`` in its head, for the light and dark switch.
     """
     names = [kind] if scripts is None else list(scripts)
     extra_css = "".join(read_asset(f"{name}.css") for name in names if name != kind)
     values = {
         "css": read_asset("theme.css") + read_asset(f"{kind}.css") + extra_css,
+        "theme": read_asset("theme.js"),
         "script": "</script>\n<script>".join(read_asset(f"{name}.js") for name in names),
         **values,
     }
