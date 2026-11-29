@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-29
+
+Six smaller requests from a client: list parameters, reading files by pattern, finding a header row,
+writing one file per value, `today()`, and a recipe for splitting a cell. Nothing an existing pipeline
+does changes, and no figure moves, except that a chain parameter's number is now read in base 10.
+
 ### Added
 
 - **`read_excel` can find the header row by what it holds.** `header_row_containing: [Client Name,
@@ -487,7 +493,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...v0.7.1
