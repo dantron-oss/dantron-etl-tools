@@ -21,6 +21,8 @@ Use read_excel to start a flow from an Excel workbook. Name the sheet in 'sheet'
 | `sheet_column` | string | optional |  | With 'sheets_matching': the name of a column saying which sheet each row came from. |
 | `has_header` | boolean | default `true` |  | Whether the first row (after skip_rows) holds the column names. |
 | `skip_rows` | integer | default `0` |  | How many rows to skip before the header, such as a title block above the table. |
+| `header_row_containing` | array | optional |  | Find the header instead of counting rows to it: the header is the first row holding every one of these headings, in any column. |
+| `header_row_containing[]` | string | optional |  | One heading, exactly as the sheet shows it. |
 | `as_text` | boolean | default `false` |  | Set true to read every cell as text, then convert columns with cast_columns. |
 
 More on some settings:
@@ -28,6 +30,7 @@ More on some settings:
 - `path`: For example 'data/sales.xlsx' or 'data/sales.xls'.
 - `sheet`: For example 'Sales'. It must match exactly.
 - `skip_rows`: For example 3, to skip a title block. Not negative.
+- `header_row_containing`: For example ['Client Name', 'Deduction Amount']. Two or three headings that only the header row holds are enough.
 - `sheets_matching`: For example '^[A-Z][a-z]{2} \d{4}$' for sheets named like 'Jan 2026'.
 - `sheet_column`: For example 'sheet'. It is added after the other columns and holds the sheet's name.
 - `as_text`: Use it when a column mixes figures and text, then say what each column is with cast_columns.
@@ -45,6 +48,9 @@ More on some settings:
 - The header row is refused, not repaired, if a heading is blank or repeated. The number 2026 and the text '2026' count as repeated.
 - A heading that is a date or true/false is refused, because it cannot name a column.
 - There is no cell range. skip_rows reaches a header below a title block; to narrow columns or rows, use select_columns or filter afterwards.
+- When the title block above the header is a different height from file to file, use header_row_containing instead of skip_rows. The header is the first row that holds every heading listed, in any column and any order. Rows above it are never read.
+- A heading in header_row_containing must match a cell exactly, capitals and spaces included. A sheet with no such row is refused; if a row holds the headings once capitals and spaces are ignored, the refusal names it.
+- Rows below the header are all read, a total row included. Drop one with filter, for example on a column the total row leaves blank.
 - sheets_matching reads every sheet whose name contains a match, the same test as regex_match(); anchor with ^ and $ for whole names. Matching is case sensitive.
 - A pattern that matches no sheet is refused, listing the sheets. Each matched sheet is read exactly as naming it in 'sheet' would, and unmatched sheets are never read.
 - Stacked sheets are lined up by column name. A column a sheet lacks is null on that sheet's rows, and columns come in the order they first appear.
@@ -131,6 +137,34 @@ Rows out:
 | d | 2026-01-31 |
 
 Every column comes in as text, each cell as the text of what it stores: the whole figure without a point, the date as YYYY-MM-DD. Use cast_columns afterwards to say what each column is.
+
+## Example 4
+
+find the header under a title block whose height changes from file to file
+
+```yaml fragment
+tool: read_excel
+config:
+  path: '{scratch}/titled.xlsx'
+  sheet: Report
+  header_row_containing:
+  - Client Name
+  - Amount
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| Client ID | Client Name | Amount |
+|---|---|---|
+| C001 | First client | 120 |
+| C002 | Second client | 290 |
+| null | null | 410 |
+
+Row 5 is the first row holding both headings, so it is the header and the title rows above it are never read. The total row under the figures comes through with blank names: a filter on 'Client Name' drops it.
 
 ---
 

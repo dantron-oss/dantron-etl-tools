@@ -30,8 +30,10 @@ from ._files import require_file_to_read
 _EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/rows.xlsx"
 _MONTHS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/months.xlsx"
 _TEXT_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/mixed.xlsx"
+_TITLED_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/titled.xlsx"
 
 AS_TEXT: Final[str] = "as_text"
+HEADER_ROW_CONTAINING: Final[str] = "header_row_containing"
 
 #: The endings of the files this tool reads: Excel's workbook and its older format.
 _FORMATS: Final[tuple[str, ...]] = (".xlsx", ".xls")
@@ -95,6 +97,15 @@ class ReadExcel:
                 description="How many rows to skip before the header, such as a title block above the table.",
                 default=0,
             ),
+            HEADER_ROW_CONTAINING: ConfigField(
+                type="array",
+                description="Find the header instead of counting rows to it: the header is the first row "
+                "holding every one of these headings, in any column.",
+                required=False,
+                default=None,
+                non_empty=True,
+                items=ConfigField(type="string", description="One heading, exactly as the sheet shows it.", non_empty=True),
+            ),
             AS_TEXT: ConfigField(
                 type="boolean",
                 description="Set true to read every cell as text, then convert columns with cast_columns.",
@@ -110,7 +121,12 @@ class ReadExcel:
                 "month. The rows go to `rows` with the types the sheet holds: whole figures come back "
                 "whole, and blank cells come back null. A row blank in every column is dropped."
             ),
-            examples=(_reads_a_sheet_example(), _reads_matching_sheets_example(), _reads_as_text_example()),
+            examples=(
+                _reads_a_sheet_example(),
+                _reads_matching_sheets_example(),
+                _reads_as_text_example(),
+                _finds_the_header_example(),
+            ),
             notes=(
                 "A sheet is always named or matched, never picked by position, so a cover sheet added "
                 "in front does not change what is read.",
@@ -133,6 +149,14 @@ class ReadExcel:
                 "A heading that is a date or true/false is refused, because it cannot name a column.",
                 "There is no cell range. skip_rows reaches a header below a title block; to narrow "
                 "columns or rows, use select_columns or filter afterwards.",
+                "When the title block above the header is a different height from file to file, use "
+                "header_row_containing instead of skip_rows. The header is the first row that holds "
+                "every heading listed, in any column and any order. Rows above it are never read.",
+                "A heading in header_row_containing must match a cell exactly, capitals and spaces "
+                "included. A sheet with no such row is refused; if a row holds the headings once "
+                "capitals and spaces are ignored, the refusal names it.",
+                "Rows below the header are all read, a total row included. Drop one with filter, for "
+                "example on a column the total row leaves blank.",
                 "sheets_matching reads every sheet whose name contains a match, the same test as "
                 "regex_match(); anchor with ^ and $ for whole names. Matching is case sensitive.",
                 "A pattern that matches no sheet is refused, listing the sheets. Each matched sheet is "
@@ -160,6 +184,8 @@ class ReadExcel:
                 "path": "For example 'data/sales.xlsx' or 'data/sales.xls'.",
                 "sheet": "For example 'Sales'. It must match exactly.",
                 "skip_rows": "For example 3, to skip a title block. Not negative.",
+                HEADER_ROW_CONTAINING: "For example ['Client Name', 'Deduction Amount']. Two or three "
+                "headings that only the header row holds are enough.",
                 "sheets_matching": "For example '^[A-Z][a-z]{2} \\d{4}$' for sheets named like 'Jan 2026'.",
                 "sheet_column": "For example 'sheet'. It is added after the other columns and holds the "
                 "sheet's name.",
@@ -180,6 +206,7 @@ class ReadExcel:
             raise ConfigError(f"config field '{AS_TEXT}' must be true or false, got {config[AS_TEXT]!r}")
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
+        _check_header_row_containing(config)
 
         sheet = config.get("sheet")
         pattern = config.get("sheets_matching")
@@ -236,6 +263,8 @@ class ReadExcel:
                 f"read_excel found no sheet named {sheet!r} in '{path}'; the sheets present are: "
                 f"{', '.join(sheet_names)}"
             )
+        if config[HEADER_ROW_CONTAINING] is not None:
+            skip_rows = _header_row(reader, path, sheet, config[HEADER_ROW_CONTAINING])
         return Ports({"rows": _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT])})
 
 
@@ -305,7 +334,10 @@ def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
 
     frames: list[tuple[str, pl.DataFrame]] = []
     for name in matched:
-        frame = _read_sheet(reader, path, name, config["has_header"], config["skip_rows"], config[AS_TEXT])
+        skip_rows = config["skip_rows"]
+        if config[HEADER_ROW_CONTAINING] is not None:
+            skip_rows = _header_row(reader, path, name, config[HEADER_ROW_CONTAINING])
+        frame = _read_sheet(reader, path, name, config["has_header"], skip_rows, config[AS_TEXT])
         check_output_column(frame, column, "sheet_column", replace=None)
         frames.append((name, frame))
 
@@ -325,6 +357,74 @@ def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
         for name, frame in frames
     ]
     return pl.concat(stacked, how="vertical")
+
+
+def _check_header_row_containing(config: Mapping[str, Any]) -> None:
+    """Refuse header_row_containing beside another way of placing the header, or a heading listed twice."""
+    wanted = config.get(HEADER_ROW_CONTAINING)
+    if wanted is None:
+        return
+    if config["skip_rows"]:
+        raise ConfigError(
+            f"config fields '{HEADER_ROW_CONTAINING}' and 'skip_rows' both say where the header is; give "
+            f"one. '{HEADER_ROW_CONTAINING}' finds the header wherever the title block ends"
+        )
+    if not config["has_header"]:
+        raise ConfigError(
+            f"config field '{HEADER_ROW_CONTAINING}' finds the header row, but 'has_header' is false; "
+            f"leave 'has_header' out, or leave '{HEADER_ROW_CONTAINING}' out"
+        )
+    repeated = sorted({heading for heading in wanted if wanted.count(heading) > 1})
+    if repeated:
+        raise ConfigError(
+            f"config field '{HEADER_ROW_CONTAINING}' lists {', '.join(map(repr, repeated))} more than once; "
+            f"list each heading once"
+        )
+
+
+def _header_row(reader: Any, path: str, sheet: str, wanted: Sequence[str]) -> int:
+    """The row the header is on, counted from the top of the sheet from 0: the first row holding every heading.
+
+    The sheet is read as text with ``skip_rows=0``. Without it, the engine starts at the first row that
+    holds anything, and its rows would no longer line up with the ``skip_rows`` the read then uses.
+    """
+    try:
+        grid = reader.load_sheet_by_name(sheet, header_row=None, skip_rows=0, dtypes="string").to_polars()
+    except Exception as error:
+        raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{path}': {error}") from error
+    listed = ", ".join(repr(heading) for heading in wanted)
+    if grid.width == 0:
+        raise ConfigError(f"read_excel found nothing on sheet {sheet!r} in '{path}', so no row holds {listed}")
+
+    holds_every_heading = pl.all_horizontal(
+        [pl.any_horizontal([pl.col(column) == heading for column in grid.columns]) for heading in wanted]
+    )
+    found = grid.select(holds_every_heading.fill_null(False).alias("found"))["found"].arg_true()
+    if found.len():
+        return int(found[0])
+    loose = grid.select(
+        pl.all_horizontal(
+            [
+                pl.any_horizontal(
+                    [pl.col(column).str.strip_chars().str.to_lowercase() == heading.strip().lower() for column in grid.columns]
+                )
+                for heading in wanted
+            ]
+        )
+        .fill_null(False)
+        .alias("found")
+    )["found"].arg_true()
+    near = (
+        f" Row {int(loose[0]) + 1} holds them once capitals and spaces are ignored: "
+        f"{', '.join(repr(cell) for cell in grid.row(int(loose[0])) if cell is not None)}. Write each heading "
+        f"exactly as the sheet shows it."
+        if loose.len()
+        else ""
+    )
+    raise ConfigError(
+        f"read_excel found no row on sheet {sheet!r} in '{path}' holding every one of {listed}, so it cannot "
+        f"tell where the header is. Each heading must match a cell exactly, capitals and spaces included.{near}"
+    )
 
 
 def _stacked_type(column: str, frames: Sequence[tuple[str, pl.DataFrame]]) -> pl.DataType:
@@ -679,6 +779,50 @@ def _reads_as_text_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=outputs,
         setup=_mixed_workbook,
+    )
+
+
+@contextmanager
+def _titled_workbook() -> Iterator[None]:
+    """A report with a title block above its header, and a total row under its figures."""
+    target = scratch_path(_TITLED_EXAMPLE_PATH)
+    with _xlsxwriter().Workbook(str(target)) as workbook:
+        worksheet = workbook.add_worksheet("Report")
+        worksheet.write(0, 0, "DEDUCTION REPORT")
+        worksheet.write(2, 0, "Pay dates 1 June to 30 June")
+        worksheet.write_row(4, 0, ["Client ID", "Client Name", "Amount"])
+        worksheet.write_row(5, 0, ["C001", "First client", 120])
+        worksheet.write_row(6, 0, ["C002", "Second client", 290])
+        worksheet.write(8, 2, 410)
+    yield
+
+
+def _finds_the_header_example() -> WorkedExample:
+    outputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {
+                    "Client ID": ["C001", "C002", None],
+                    "Client Name": ["First client", "Second client", None],
+                    "Amount": [120, 290, 410],
+                }
+            )
+        }
+    )
+    return WorkedExample(
+        scenario="find the header under a title block whose height changes from file to file",
+        configuration={
+            "path": _TITLED_EXAMPLE_PATH,
+            "sheet": "Report",
+            HEADER_ROW_CONTAINING: ["Client Name", "Amount"],
+        },
+        explanation="Row 5 is the first row holding both headings, so it is the header and the title rows "
+        "above it are never read. The total row under the figures comes through with blank names: a "
+        "filter on 'Client Name' drops it.",
+        inputs=Ports({}),
+        outputs=outputs,
+        setup=_titled_workbook,
+        check_row_order=True,
     )
 
 

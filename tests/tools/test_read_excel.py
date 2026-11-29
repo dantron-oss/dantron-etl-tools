@@ -667,6 +667,7 @@ class TestReadExcelInTheCatalog:
             "sheet_column",
             "has_header",
             "skip_rows",
+            "header_row_containing",
             "as_text",
         }
         assert template["path"].required is True

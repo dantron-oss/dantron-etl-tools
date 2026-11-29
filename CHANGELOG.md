@@ -9,6 +9,12 @@ things; each such release says how to upgrade.
 
 ### Added
 
+- **`read_excel` can find the header row by what it holds.** `header_row_containing: [Client Name,
+  Deduction Amount]` makes the header the first row holding every heading listed, in any column. It
+  is for a client file whose title block is a different height each time, where `skip_rows` would
+  read the wrong row. A sheet with no such row is refused, and a near miss in capitals or spaces is
+  named.
+
 - **A list parameter takes several values in one run, written `A;B`.** `--set partners="A;B"` gives
   a chain parameter whose default is a list the two values, used in a pipeline as
   `[partner] in ${rules.partners}`. `[A, B]` still works. Each value is read as the kind the
