@@ -873,6 +873,16 @@ names (`key_1`, `__UNNAMED__1`) would leak into column names the moment a later 
 **No cell range.** `skip_rows` reaches a header below a title block; narrowing columns or rows is
 select_columns or filter after this step.
 
+**`header_row_containing` finds the header by what it holds.** A client's export puts a title block
+above the header whose height changes from file to file, so a fixed `skip_rows` reads the wrong row.
+The header is the first row holding every heading listed, in any column, because the client's
+column order is not promised either. The match is exact, like a sheet name, and a near miss in
+capitals or spaces is named in the refusal rather than taken. The sheet is read once as text from
+its very first row (`skip_rows=0` stated): left out, fastexcel starts at the first row holding
+anything, and the row found would no longer be the row `skip_rows` then reads. Everything below the
+header is read; there is no stop rule, because a total row is a filter's job and a stop rule would
+be a second guess about the layout.
+
 **`.xls` is read by the same rules, and that is measured.** An .xls file stores dates as days from 1900
 or 1904 (its header says which), text in a table of its own, and errors and merged cells in records of
 their own. fastexcel reads both formats through calamine, and the test builds an .xlsx from the same

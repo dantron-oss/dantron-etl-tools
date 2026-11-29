@@ -118,6 +118,9 @@ Five capabilities that each replace a shape you would otherwise build badly:
   number of single-match steps, which caps the count.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
+- **A header under a title block whose height changes** — `read_excel` with
+  `header_row_containing: [Client Name, Deduction Amount]`: the header is the first row holding
+  every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.
 - **A value that reads the row above or below** (the change from the last row, a fill-down, a
   running balance) — `multi_row_formula`, Alteryx's Multi-Row Formula. `[Row-1:amount]` is the
   amount one row up, within each group of `group_by`. Not a self-join on a row number, which pairs

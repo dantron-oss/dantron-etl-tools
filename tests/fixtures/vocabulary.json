@@ -1480,6 +1480,23 @@
           "required": false,
           "type": "boolean"
         },
+        "header_row_containing": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "path": {
           "default": null,
           "enum": null,
