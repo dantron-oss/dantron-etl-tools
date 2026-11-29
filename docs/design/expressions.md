@@ -313,6 +313,6 @@ type. A part of the expression at fault is spelled back from the scanned tree (o
 which index is which name), so a refusal about a line with four columns says which one. A check that
 cannot see the text raises `Refusal`, and the compiler adds the text.
 
-## The SQL target that was removed
+## A condition sent to a database
 
-See `sql-target.md`.
+`read_table`'s `where` turns a small part of the language into SQL. See `sql-target.md`.

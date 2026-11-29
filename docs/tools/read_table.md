@@ -2,9 +2,9 @@
 
 # `read_table`
 
-*input tool.* Read every row of one database table.
+*input tool.* Read the rows of one database table: every row, or only those a condition keeps.
 
-Use read_table to start a flow from a database table. Every row of the table goes to `rows`, each column typed by the values it holds. There is no query setting: to keep fewer rows or columns, put filter or select_columns after it.
+Use read_table to start a flow from a database table. The rows go to `rows`, each column typed by the values it holds. On a large table, 'columns' and 'where' make the database send only the columns and rows the flow needs, instead of the whole table.
 
 ## Ports
 
@@ -18,12 +18,17 @@ Use read_table to start a flow from a database table. Every row of the table goe
 | `connection` | string | required |  | The name of the environment variable that holds the database address, such as 'SOURCE_DATABASE_URL'. Never the address itself. |
 | `schema` | string | optional |  | The schema the table is in, such as 'sales'. Left out, the table name is used on its own. |
 | `table` | string | required |  | The table to read, such as 'orders'. A plain name, never a query. |
+| `columns` | array | optional |  | The columns to read, in the order they should arrive. Left out, every column is read. |
+| `columns[]` | string | optional |  | One column name, spelled exactly as the table spells it. |
+| `where` | expression | optional |  | A condition the database keeps rows by, such as "[posted_on] >= date'2026-01-01'". Left out, every row is read. |
 
 More on some settings:
 
 - `connection`: For example 'SOURCE_DATABASE_URL'. Set that variable in the environment the flow runs in.
 - `schema`: For example 'sales'. The table is then read as sales.orders.
 - `table`: For example 'orders'.
+- `columns`: For example [order_id, posted_on, amount]. A name the table does not have is refused, listing the names it has.
+- `where`: For example [posted_on] >= ${rules.window_start} and [status] in ('open', 'paid'). It is the same language as filter's predicate, with fewer things allowed.
 
 ## Notes
 
@@ -37,6 +42,16 @@ More on some settings:
 - SQLite has no exact type: its numbers arrive as Int64 or Float64.
 - Rows arrive in no particular order. Put a sort after it if order matters.
 - The schema and table names must be plain names. Anything else is refused before a connection opens.
+- 'where' keeps a row the way filter does: a row where the condition is null is not read.
+- With 'where', a column with no value in any row read is typed from the table's definition, as in an empty read, so a narrow window arrives with the types of a wide one. A numeric with no places stated still arrives at the most places its values have.
+- 'where' takes only what a database answers exactly as this library does: a column compared with a value written in the condition, 'in' and 'not in' a list of values, 'is null' and 'is not null', a true/false column on its own, joined with 'and', 'or' and 'not'. A function, a calculation or two columns compared is refused before the connection opens. Put a filter step after the read for those.
+- Text can be tested with '=', '!=', 'in' and 'not in', never put in order with '<' or '>', because each database orders text its own way.
+- 'where' may test whole numbers, decimals, double-precision floats, true/false, dates and timestamps without a time zone, and text held as text or varchar that compares byte for byte. A condition on any other column, such as real, char(n) or a timestamp with a time zone, is refused before a row is read.
+- A whole-number column is compared with whole numbers only: write [qty] >= 2, not [qty] > 1.5. The database and this library would compare a decimal with it differently.
+- Each value written in 'where', including a value from ${rules.*}, is sent to the database apart from the SQL, never pasted into it.
+- With 'columns', 'where' may test only columns 'columns' reads, so each row on the page shows why it was kept.
+- After the read, every row is tested against 'where' again. A row the condition does not keep stops the step, naming the rows: the database and this library disagreed.
+- 'where' works on SQLite, and on Postgres through psycopg. A connection opened by another driver is refused.
 
 ## Example 1
 
@@ -61,6 +76,35 @@ Rows out:
 | 2 | second |
 
 'connection' names the environment variable that holds the database address. Each column comes in with the type of its values.
+
+## Example 2
+
+read only some columns and rows of a large table
+
+```yaml fragment
+tool: read_table
+config:
+  connection: SOURCE_DATABASE_URL
+  table: payments
+  columns:
+  - key
+  - region
+  - amount
+  where: '[region] = ''north'' and [amount] >= 10'
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| key | region | amount |
+|---|---|---|
+| 1 | north | 40.0 |
+| 4 | north | 120.0 |
+
+The database sends only the three columns listed, and only the rows where the region is north and the amount at least 10. The note column, and the other rows, never leave the database.
 
 ---
 

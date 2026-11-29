@@ -697,17 +697,20 @@ class TestReadTableInTheCatalog:
     """Declared, described, documented with an example that runs, and resolvable by name."""
 
     def test_the_template_names_a_table_and_offers_no_query(self) -> None:
-        """Three fields, and deliberately not a fourth.
+        """A table, the columns and a condition, and deliberately no query.
 
         A ``query`` field is arbitrary SQL from a configuration file: unreadable to every check this
         library has, un-pre-flightable by a loader, and tied to one dialect. Narrowing a read is a
-        Filter or a SelectColumns after it, where the columns named are visible to the same
-        machinery that checks every other step.
+        list of column names and a condition in the expression language, which the library itself
+        turns into SQL, every value bound apart.
         """
         template = ReadTable().config_template()
 
-        assert set(template) == {"connection", "schema", "table"}
+        assert set(template) == {"connection", "schema", "table", "columns", "where"}
         assert "query" not in template, "arbitrary SQL from a file is the hole this tool exists without"
+        assert template["where"].type == "expression", "a condition is the language, never SQL text"
+        assert template["where"].required is False and template["where"].default is None
+        assert template["columns"].required is False and template["columns"].default is None
         assert template["connection"].required is True
         assert template["connection"].non_empty is True
         assert template["table"].required is True

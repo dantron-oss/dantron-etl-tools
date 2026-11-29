@@ -12,7 +12,7 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 |---|---|
 | [`read_csv`](read_csv.md) | Read a CSV or other delimited text file into a table. |
 | [`read_excel`](read_excel.md) | Read a sheet of an Excel workbook into a table, or stack several matching sheets. |
-| [`read_table`](read_table.md) | Read every row of one database table. |
+| [`read_table`](read_table.md) | Read the rows of one database table: every row, or only those a condition keeps. |
 
 ## preparation
 

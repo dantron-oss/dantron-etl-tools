@@ -7,6 +7,19 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **`read_table` can read part of a table.** `columns` names the columns to read, in the order they
+  should arrive. `where` is a condition the database answers before it sends anything, such as
+  `[posted_on] >= ${rules.window_start} and [status] in ('paid', 'settled')`. A weekly or monthly
+  job then reads its window instead of the whole table. The condition is written in the expression
+  language, never as SQL, and each value in it is sent to the database apart from the SQL text.
+  Only comparisons, `in`, `is null` and a true/false column are taken, joined with `and`, `or` and
+  `not`. Anything else, and a column the database compares differently from this library (such as
+  `char(n)` or a timestamp with a time zone), is refused before a row is read; put a `filter` after
+  the read for those. After the read every row is tested again, and a row the condition does not
+  keep stops the step. Existing pipelines are unchanged: both settings are optional.
+
 ## [0.7.1] - 2026-11-28
 
 ### Fixed

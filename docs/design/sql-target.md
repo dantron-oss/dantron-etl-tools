@@ -1,54 +1,149 @@
-# The SQL compile target, and why it was removed
+# Asking the database for fewer rows
 
-## What it was
+`read_table` can name the columns to read (`columns`) and a condition (`where`) that the database
+answers before it sends anything. A weekly job that needs one week of a table with millions of rows
+then reads one week, not the table.
 
-The expression language once had two outputs. Every expression compiled to a polars expression,
-which is how every tool runs it. The same text could also compile to a SQL `WHERE` clause plus the
-values to bind into it, through `compile_sql(text, columns, dialect=...)`.
+The condition is written in the expression language, the same as `filter`'s. The library turns it
+into SQL itself. A pipeline file never holds SQL.
 
-The idea was that a read from a database could cut rows at the database instead of loading the whole
-table and filtering it in memory. This is often called a pushdown.
+The rule behind every decision below: **the database must keep exactly the rows the same condition
+keeps in memory.** A database that kept fewer rows would lose figures and raise nothing. That is the
+worst outcome this library can produce, so the part of the language a database is given is small,
+and each piece of it is measured against both engines.
 
-The SQL output supported two dialects, SQLite and Postgres. Each dialect published a subset of the
-language it could be given, through `sql_subset(dialect)`. Anything outside the subset was refused
-by name, with a message saying to filter after the read instead. The subsets were measured, not
-guessed: each function in them was run against the real engine and its rows compared with the
-polars result. Where an engine answered differently, the function was left out. For example, `upper`
-folds `ß` differently in each engine, and `round` breaks ties a different way.
+## A narrow part of the language
 
-Column names reached the SQL only as quoted identifiers that passed a plain-name grammar. Every
-other value the author wrote was a bound parameter, never part of the SQL text.
+**Decided.** A condition read at the database may hold:
 
-## Why it was removed
+- a column compared with a value written in the condition: `[posted_on] >= date'2026-01-01'`;
+- `in` and `not in` over a list of values;
+- `is null` and `is not null`;
+- a true/false column on its own;
+- any of those joined with `and`, `or` and `not`.
 
-Nothing used it. No tool called `compile_sql`. `read_table` reads `SELECT * FROM <table>` and has no
-field for a condition, and no client pipeline or script reached the SQL output either.
+Nothing else: no functions, no calculations, no two columns compared. Each is refused by name, with
+the advice to put a `filter` step after the read. The shape is checked before a connection opens.
 
-It still cost a lot to keep. It was about 520 lines of the expression module and about 1,000 lines
-of tests, including a real-database comparison for every function. Every new expression function
-had to be decided for SQL as well: either spelled for both dialects and measured, or refused with a
-written reason. It also made the compiler harder to read, because every operation went through a
-"target" object that could be either output.
+**Why.** An earlier version compiled almost the whole language to SQL, functions included, and
+removed it in commit `b35e4a7` because nothing called it (its parent holds the code). It measured
+each function against both engines and found many that disagree: `upper` folds `ß` differently,
+`round` breaks ties differently, integer division and overflow differ, date arithmetic lands on a
+different day at the end of a short month. A pushdown is worth having for cutting a large table down
+to a window, a status or a set of codes. That needs comparisons, not functions. Each function added
+would need its own measured agreement with two engines, and would be one more place for a silent
+difference. A condition that needs a function goes in a `filter` after the read, where it is
+answered by the same code as everywhere else.
 
-A feature with no caller is also a feature nobody notices breaking. Removing it made the compiler
-build polars expressions directly.
+`tests/tools/test_read_table_condition.py` reads the same table with and without each condition, on
+SQLite and on Postgres, and requires the same rows. Its table holds the values engines disagree on:
+NaN, infinity, the largest whole number, whole numbers past 2^53, a decimal past a float's reach,
+nulls, empty text, text with a trailing space, `ß`, and an accent written as one character and as
+two.
 
-## How to bring it back
+## Values are bound, never written
 
-The last version that has it is commit `0a79238` on `develop`. Look at:
+Every value written in the condition, including one filled in from `${rules.*}`, is sent to the
+database apart from the SQL text, as a bound parameter. The SQL text holds only quoted column names
+(already checked to be columns of the table), operators and placeholders. A value that looks like
+SQL matches nothing.
 
-- `expr.py` in the package: `compile_sql`, `sql_subset`, `SQL_DIALECTS`, `SQL_PARAMSTYLES`,
-  `SQL_IDENTIFIER`, the class `_SqlTarget`, the per-dialect spellings `_SQLITE_SPELLINGS` and
-  `_POSTGRES_SPELLINGS`, and the refusal reasons in `_OUTSIDE_THE_SUBSET`.
-- `tests/expr/test_expr.py`, the section headed "The second compile target". Its strongest
-  test filters the same rows in polars and in a real database and requires the same keys back.
+On Postgres a `%` in a column name is doubled, because psycopg reads every `%` in a statement with
+parameters as the start of one.
 
-Since then, each function is defined once, in the function table in the package's
-`expr/functions.py`. That table is where a SQL version would go: one more field on each function
-entry, holding either its spelling per dialect or the reason it cannot be pushed down. The
-compiler's tree walk would need a second way to build each operator (comparison, `and`/`or`, `in`,
-`is null`), which is what `_SqlTarget` did.
+## Numbers
 
-Bring it back only when a tool needs it, such as a `read_table` with a condition field. Bring the
-agreement tests back with it: a pushdown that answers differently from the in-memory filter changes
-figures without raising anything.
+**Decided.** A number is sent as the kind of number the column is compared with in memory:
+
+- a float column (`double precision`, SQLite `REAL`) gets floats, a whole number included;
+- a whole-number column gets whole numbers only, and a decimal written against it is refused;
+- an exact decimal column (Postgres `numeric`) gets the decimal exactly as written, so `1.10` keeps
+  its places.
+
+**Why.** Found by the review round, each by running it. This library compares a whole-number column
+with a decimal as two floats; Postgres compares them exactly, so `[i] >= 3.0000000000000000001`
+kept a 3 in memory and not at the database. SQLite compares a whole number with a float exactly
+too, so past 2^53, where a float no longer holds every whole number, `[f] = 9007199254740993` kept
+different rows. Sending the number as the column's kind makes both sides compare the same two
+values. Refusing a decimal against whole numbers costs nothing: `[qty] > 1.5` is `[qty] >= 2`. An
+exact column needs the exact value: as a float, `= 0.1` would also keep `0.10000000000000000555`.
+
+## Text
+
+**Decided.** Text can be tested with `=`, `!=`, `in` and `not in`, never put in order with `<` or
+`>`. On SQLite each text column is compared `COLLATE BINARY`. On Postgres a condition may test only a
+`text` or `varchar` column whose collation compares byte for byte (a deterministic one).
+
+**Why.** This library compares text byte for byte. Postgres orders text by the server's locale, where
+`a` sorts before `B`; measured earlier, five of six ordering cases kept different rows. Forcing a
+byte order with `COLLATE "C"` would agree but stop the database using an index on the column, which
+is the reason to push a condition down at all.
+
+Equality is byte for byte in both engines unless the column says otherwise. SQLite's `NOCASE`
+matches `a` to `A`; writing `COLLATE BINARY` on the column side fixes that and keeps an index on a
+plain column usable. Postgres's case-blind (non-deterministic) collations cannot be overridden that
+cheaply, so such a column is refused. So is `char(n)`: Postgres ignores its trailing spaces in `=`,
+while the value arrives with them, so `!=` would quietly drop rows.
+
+## Which columns a condition may test
+
+**Decided.** Before a row is read, each column the condition names is looked up in the table's
+definition and must be one the database compares as this library does:
+
+| engine | taken |
+|---|---|
+| Postgres | `smallint`, `integer`, `bigint`, `double precision`, `numeric`, `text` and `varchar` (byte for byte), `boolean`, `date`, `timestamp` without a time zone |
+| SQLite | a declared type SQLite stores as whole numbers, floats or text (its own affinity rule) |
+
+Anything else is refused by name: `real` (Postgres compares the single-precision value it stores,
+`0.100000001` for `0.1`, while the value arrives as `0.1`), `char(n)`, a timestamp with a time zone
+(which day a moment falls on depends on the session's zone), a domain, an array, a uuid, JSON. On SQLite, a column declared `date`
+or with no type stores whatever it was given, so it is refused too.
+
+The condition is then compiled against those declared types, so a date compared with text, or a
+number with a word, is refused before the read rather than after reading millions of rows.
+
+## Null in a list
+
+**Decided.** A null inside an `in` or `not in` list is refused, and so is an empty list, which SQL
+cannot write.
+
+**Why.** `[code] not in ('A', null)` keeps no row at all in SQL, because a null in the list leaves
+`NOT IN` unknown for every row that does not match. In this library it keeps every row that is not
+`'A'`. Writing the null test on its own (`[code] is null or [code] in ('A')`) means the same thing
+everywhere.
+
+## Every row is tested again
+
+**Decided.** After the read, the same condition is applied in memory to every row that arrived. A row
+it does not keep stops the step with a `DataError` naming the rows.
+
+**Why.** The measured agreement covers the values in the test table; a client's data holds others.
+This check is one pass over the rows already read and catches every row the database kept and should
+not have. It cannot see a row the database left out, which is why the rules above are narrow and
+measured.
+
+## Types of a narrow read
+
+**Decided.** With `where`, a column with no value in any row read takes its type from the table's
+definition, as an empty read does. Without `where` nothing changes: a column null in every row still
+arrives as `Null`.
+
+**Why.** Types come from the values. A week in which every row's note is blank would otherwise
+arrive with the note as `Null`, and the next week as text, so a step that worked last week could be
+refused this week. A `numeric` with no places stated is the exception: it arrives at the most places
+its values have, read in full or not, and the advice stays to declare its places at the source.
+
+## `columns` and `where` together
+
+**Decided.** When `columns` is given, `where` may test only columns it reads.
+
+**Why.** Then every row on the drawn page shows the values it was kept for. A reader asking why a row
+is there can see it without opening the database.
+
+## A window hides what is outside it
+
+Reading a window is a statement about the data: everything the flow needs is inside it. When a later
+step joins against the window, a key whose row fell outside it looks exactly like a key with no row
+at all. Check the assumption in the flow: an `assert_rows` on the rows being looked up, checking that
+each one's date falls inside the window, turns a silent miss into a stopped run.
