@@ -173,6 +173,14 @@ code), and one box over the whole row would answer a different question. On a se
 goes to the server and covers every row; the note under the table says whether a count covers the
 window drawn or the whole port.
 
+**A download is the whole port.** The button under a port's rows saves it as CSV: every row the
+reader's narrowing leaves (column filters, level, the entity followed), not the window on screen, since a
+reader downloads to look further than the page shows. The page sends the same narrowing it sends for a
+window, and the store applies it in one place (`PortStore._narrowed`), so the file and the page cannot
+disagree about which rows match. The file has the port's own columns, as the run saved them, and no
+status column. It is fetched rather than followed as a link, so a refusal is said under the table
+instead of replacing the page.
+
 **The status column.** When a step marked rows (cast_columns' `set_null`, for example), a first column
 shows a tick, a warning mark or a cross per row, with the reason (the column and what the cell held) as
 the cell's announced text, so a screen reader gets it too. It is drawn only for ports some step marked;
