@@ -113,7 +113,8 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
     if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
         return [_file(config["paths_matching"], root, pattern=True)]
     if isinstance(config.get("path"), str) and config["path"]:
-        return [_file(config["path"], root)]
+        # A writer's path holding '*' writes one file per value of a column.
+        return [_file(config["path"], root, pattern="*" in config["path"])]
     connection = config.get("connection")
     if not isinstance(connection, str) or not connection:
         return []

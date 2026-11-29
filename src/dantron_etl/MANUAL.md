@@ -123,6 +123,12 @@ Five capabilities that each replace a shape you would otherwise build badly:
   `read_excel` with `paths_matching: inbox/bank_*.csv` and a `file_column`. Files are read in name
   order and must have the same columns; no match is refused, and the saved run records each file's
   hash. Not one read step per file and a `union`, which has to be edited every week.
+- **One file per partner, or per any value** — `write_excel` or `write_csv` with
+  `file_name_from: file_name` and a `*` in `path` (`output/partners/*.xlsx`). Each value of the
+  column is a whole file name; make it in a `formula` step first. Every file is checked before any
+  is written, and a matching file this run does not write stops the run unless
+  `clear_matching_files: true`. Not one write step per partner, which goes stale the week a partner
+  is added.
 - **A header under a title block whose height changes** — `read_excel` with
   `header_row_containing: [Client Name, Deduction Amount]`: the header is the first row holding
   every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.

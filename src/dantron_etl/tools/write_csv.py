@@ -24,11 +24,13 @@ from ..authoring import (
     scratch_path,
 )
 from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
+from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, split
 
 _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
 
 _PLAIN_PATH: Final[str] = f"{SCRATCH_TOKEN}/plain.csv"
 _OVERWRITE_PATH: Final[str] = f"{SCRATCH_TOKEN}/overwrite.csv"
+_PER_PARTNER_PATH: Final[str] = f"{SCRATCH_TOKEN}/partner_*.csv"
 
 
 class WriteCsv:
@@ -65,6 +67,19 @@ class WriteCsv:
                 description="Set true to write a table with no rows as a file with only the header.",
                 default=False,
             ),
+            FILE_NAME_FROM: ConfigField(
+                type="string",
+                description="Write one file per value of this column: each value takes the place of the "
+                "'*' in 'path'. Left out, one file.",
+                required=False,
+                default=None,
+            ),
+            CLEAR_MATCHING_FILES: ConfigField(
+                type="boolean",
+                description="With 'file_name_from': remove every file matching 'path' before writing. Left "
+                "out, a matching file this run does not write stops the run.",
+                default=False,
+            ),
         }
 
     def help(self) -> ToolHelp:
@@ -73,7 +88,7 @@ class WriteCsv:
                 "Use write_csv to deliver a table as a CSV file: a header row, then every row of data. "
                 "The same rows also pass on through `rows`, so the flow can continue after it."
             ),
-            examples=(_plain_write_example(), _overwrite_example()),
+            examples=(_plain_write_example(), _overwrite_example(), _one_file_per_partner_example()),
             notes=(
                 "A file already at 'path' is refused unless 'overwrite' is true. 'overwrite: true' with "
                 "no file there is fine.",
@@ -93,12 +108,29 @@ class WriteCsv:
                 "empty, not missing.",
                 "The folder must already exist. All checks happen before the file is opened, so a "
                 "refusal leaves no half-written file.",
+                "file_name_from writes one file per value of a text column, the value taking the place "
+                "of the '*' in 'path': 'out/partners/*.csv' and the value 'Acme_2026-06' give "
+                "'out/partners/Acme_2026-06.csv'. The column names the file and is not written into it.",
+                "Each file holds its value's rows in the order they arrived. A value that cannot name a "
+                "file safely is refused before anything is written: a blank, '/', '\\', '..', a "
+                "character Windows refuses, a space at either end or a full stop at the end, a device "
+                "name such as CON, or more than 200 characters.",
+                "Two values that differ only in capitals are refused: on Windows and macOS they are one "
+                "file, and the second would overwrite the first.",
+                "A file in the folder matching 'path' that this run does not write stops the run, since it "
+                "would look like part of this run. clear_matching_files: true removes every matching "
+                "file first. A file this run writes again needs overwrite: true.",
+                "With file_name_from, a table with no rows writes no file, and needs allow_empty.",
             ),
             field_help={
                 "path": "For example 'output/orders.csv'.",
                 "allow_empty": "Set it when a file may legitimately be empty, such as no refunds this month.",
                 "overwrite": "Set it to true for a flow that runs again and again: without it, the "
                 "second run is refused because the file is already there.",
+                FILE_NAME_FROM: "For example 'file_name', a column made in a formula step, with 'path' "
+                "set to 'output/partners/*.csv'.",
+                CLEAR_MATCHING_FILES: "Set it when the folder is reused from run to run and a value can "
+                "drop out, such as a partner with nothing this week.",
             },
         )
 
@@ -110,7 +142,12 @@ class WriteCsv:
 
         validate_delimiter(config["delimiter"])
 
+        check_path("write_csv", path, config.get(FILE_NAME_FROM))
         require_output_folder("write_csv", path)
+        if config.get(FILE_NAME_FROM) is not None:
+            return
+        if config.get(CLEAR_MATCHING_FILES):
+            raise ConfigError(f"config field '{CLEAR_MATCHING_FILES}' is only used with '{FILE_NAME_FROM}'")
         refuse_to_overwrite("write_csv", path, "overwrite", config["overwrite"])
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
@@ -131,10 +168,22 @@ class WriteCsv:
                     f"write_csv cannot write column {name!r} of dtype {dtype}: {reason}; format it "
                     "into something a line of text can hold, one step upstream"
                 )
+        column = config.get(FILE_NAME_FROM)
+        if column is not None:
+            files = split("write_csv", frame, column, config["path"], "rows")
+            check_folder("write_csv", config["path"], [file for _, file, _ in files], config["overwrite"], config[CLEAR_MATCHING_FILES])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         frame = inputs["rows"]
-        _write_csv(frame, config["path"], config["delimiter"])
+        column = config.get(FILE_NAME_FROM)
+        if column is None:
+            _write_csv(frame, config["path"], config["delimiter"])
+            return Ports({"rows": frame})
+        files = split("write_csv", frame, column, config["path"], "rows")
+        if config[CLEAR_MATCHING_FILES]:
+            clear(config["path"])
+        for _, file, rows in files:
+            _write_csv(rows, str(file), config["delimiter"])
         return Ports({"rows": frame})
 
 
@@ -196,6 +245,22 @@ def _overwrite_example() -> WorkedExample:
         outputs=Ports({"rows": frame}),
         check_row_order=True,
         setup=_overwrite_setup,
+    )
+
+
+def _one_file_per_partner_example() -> WorkedExample:
+    frame = pl.DataFrame(
+        {"file": ["Acme_2026-06", "Birch_2026-06", "Acme_2026-06"], "key": ["r1", "r2", "r3"], "amount": [10.25, 4.0, -5.5]}
+    )
+    return WorkedExample(
+        scenario="write one file per partner, named from a column",
+        configuration={"path": _PER_PARTNER_PATH, FILE_NAME_FROM: "file"},
+        explanation="Two values in 'file' give two files: partner_Acme_2026-06.csv with rows r1 and r3, and "
+        "partner_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into "
+        "it. All the rows pass on through 'rows'.",
+        inputs=Ports({"rows": frame}),
+        outputs=Ports({"rows": frame}),
+        check_row_order=True,
     )
 
 

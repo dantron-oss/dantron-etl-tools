@@ -2130,12 +2130,30 @@
           "required": false,
           "type": "boolean"
         },
+        "clear_matching_files": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
         "delimiter": {
           "default": ",",
           "enum": null,
           "fields": null,
           "items": null,
           "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "file_name_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
           "required": false,
           "type": "string"
         },
@@ -2168,6 +2186,24 @@
     "write_excel": {
       "category": "output",
       "config": {
+        "clear_matching_files": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
+        "file_name_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "overwrite": {
           "default": false,
           "enum": null,

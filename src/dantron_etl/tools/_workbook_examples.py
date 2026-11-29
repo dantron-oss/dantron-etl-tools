@@ -111,3 +111,22 @@ def laid_out_example() -> WorkedExample:
         ),
         outputs=Ports(),
     )
+
+
+_PER_PARTNER_PATH: Final[str] = f"{SCRATCH_TOKEN}/deductions_*.xlsx"
+
+
+def one_workbook_per_value_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="write one workbook per partner, each with the same tab",
+        configuration={
+            "path": _PER_PARTNER_PATH,
+            "file_name_from": "partner",
+            "sheets": [{"port": "rows", "sheet": "Deductions", "formats": [{"type": "Float64", "format": "#,##0.00"}]}],
+        },
+        explanation="Two partners give two workbooks, deductions_Acme.xlsx and deductions_Birch.xlsx, each "
+        "with one tab named Deductions holding that partner's rows in the order they came. The 'partner' "
+        "column names the file and is not written into it.",
+        inputs=Ports({"rows": pl.DataFrame({"partner": ["Acme", "Birch", "Acme"], "amount": [120.0, 290.0, 15.5]})}),
+        outputs=Ports(),
+    )
