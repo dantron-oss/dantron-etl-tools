@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
+The viewer has a new look: light, mostly black and white, with colour kept for meaning. A port's rows
+can now be downloaded as a CSV file. Nothing a pipeline does changes, and no figure moves.
+
 ### Added
 
 - **Download a port's rows as a CSV file.** In the viewer, the download button under a port's rows
@@ -17,14 +22,14 @@ things; each such release says how to upgrade.
 ### Changed
 
 - **The viewer has a new look.** It is light and mostly black and white, and colour means something.
-  Each kind of tool has its own colour and icon, on a small chip in its box. Lines carrying rows on are
-  charcoal. Rows set aside are coral: a port nothing reads now ends in a box saying how many rows stop
-  there. Lines into or out of a step that did not run are gray and dashed. Steps are numbered in the order of the
-  pipeline file. On a pipeline's page the flow takes the full width, with the chosen step's settings and
-  its rows side by side underneath. A step's settings name the step that feeds it as a link. The home page,
-  the catalog and the chain pages use the same colours. Pages follow the system's light or dark
-  setting, and a sun/moon button in the top bar switches between them and remembers the choice in that browser. Nothing
-  the viewer does has changed, and pipelines and their figures are untouched.
+  Each kind of tool has its own colour and icon, on a small chip in its box. Lines carrying rows on
+  are charcoal. Rows set aside are coral: a port nothing reads now ends in a box saying how many rows
+  stop there. Lines into or out of a step that did not run are gray and dashed. Steps are numbered in
+  the order of the pipeline file. On a pipeline's page the flow takes the full width, with the chosen
+  step's settings and its rows side by side underneath. A step's settings name the step that feeds it
+  as a link. The home page, the catalog and the chain pages use the same colours. Pages follow the
+  system's light or dark setting, and a sun/moon button in the top bar switches between them and
+  remembers the choice in that browser. Pipelines and their figures are untouched.
 
 ## [0.6.0] - 2026-11-27
 
@@ -383,7 +388,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.4.1...v0.4.2
