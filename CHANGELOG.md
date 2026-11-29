@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+`read_table` can read only the rows for keys an earlier step holds, for a table with no date to cut
+a window by. Nothing an existing pipeline does changes, and no figure moves.
+
 ### Added
 
 - **`read_table` can read only the rows for keys an earlier step holds.** `where_in: {column, key}`
@@ -425,7 +430,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.6.0...v0.7.0
