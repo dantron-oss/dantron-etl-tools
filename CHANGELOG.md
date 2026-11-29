@@ -7,6 +7,14 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-28
+
+### Fixed
+
+- **The viewer and chains load on Python 3.11 again.** Since 0.6.0, importing them on Python 3.11
+  stopped with "mutable default ... for field chains is not allowed". Python 3.12 and later were not
+  affected.
+
 ## [0.7.0] - 2026-11-28
 
 The viewer has a new look: light, mostly black and white, with colour kept for meaning. A port's rows
@@ -388,7 +396,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.4.2...v0.5.0
