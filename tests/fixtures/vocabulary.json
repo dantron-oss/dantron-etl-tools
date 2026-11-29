@@ -1534,6 +1534,23 @@
     "read_table": {
       "category": "input",
       "config": {
+        "columns": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "connection": {
           "default": null,
           "enum": null,
@@ -1560,6 +1577,15 @@
           "non_empty": true,
           "required": true,
           "type": "string"
+        },
+        "where": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "expression"
         }
       },
       "input_ports": [],

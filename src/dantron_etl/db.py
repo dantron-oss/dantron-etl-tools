@@ -27,6 +27,7 @@ from urllib.parse import unquote, urlparse
 from .errors import ConfigError
 
 __all__ = [
+    "ConditionColumn",
     "RowLoader",
     "TableRules",
     "declared_type_of",
@@ -680,6 +681,42 @@ class TableRules:
     beyond_the_frame: bool = True
 
 
+@dataclass(frozen=True)
+class ConditionColumn:
+    """What a table says about one column a read's condition may test.
+
+    - ``type_name``: the library type the database compares the way this library does (``Int64``,
+      ``Float64``, ``Decimal``, ``String``, ``Boolean``, ``Date``, ``Datetime``), or None when a
+      condition on it is not asked of the database.
+    - ``places``: for ``Decimal``, the places it declares, or None when it states none.
+    - ``spelling``: the type as the database spells it, for a refusal.
+
+    Why: docs/design/sql-target.md#which-columns-a-condition-may-test
+    """
+
+    type_name: str | None
+    places: int | None
+    spelling: str
+
+
+# The Postgres types a condition may test, by pg_type name, and the library type each is compared as.
+# Not real: Postgres compares the value it stores, 0.100000001 for 0.1, and the value arrives as 0.1.
+# Not char(n): Postgres ignores its trailing spaces in '=', and the value arrives with them.
+# Not timestamptz: which day a moment falls on depends on the session's zone.
+_POSTGRES_CONDITION_TYPES: Final[dict[str, str]] = {
+    "int2": "Int64",
+    "int4": "Int64",
+    "int8": "Int64",
+    "float8": "Float64",
+    "numeric": "Decimal",
+    "text": "String",
+    "varchar": "String",
+    "bool": "Boolean",
+    "date": "Date",
+    "timestamp": "Datetime",
+}
+
+
 class RowLoader:
     """How one database driver writes rows, runs a transaction and reads a table's rules.
 
@@ -692,6 +729,10 @@ class RowLoader:
     placeholder: str
     integrity_errors: tuple[type[BaseException], ...]
     driver_errors: tuple[type[BaseException], ...]
+    #: The SQL dialect a condition is written in for this driver.
+    dialect: str
+    #: The name the driver's ``cursor.execute`` gives its bound values.
+    parameters_option: str
 
     def load_rows(
         self, connection: Any, qualified: str, columns: Sequence[str], rows: Sequence[tuple[Any, ...]]
@@ -728,6 +769,13 @@ class RowLoader:
 
         Used for a read with no rows to look at. ``None`` where the answer depends on the value. The default
         is an empty answer.
+        """
+        return {}
+
+    def condition_columns(self, connection: Any, schema: str | None, table: str) -> dict[str, ConditionColumn]:
+        """Return, for each column, whether a read's condition may test it at the database, and as what type.
+
+        The default is an empty answer, so every condition is refused rather than guessed at.
         """
         return {}
 
@@ -791,6 +839,8 @@ class RowLoader:
 
 class _SqliteLoader(RowLoader):
     placeholder = "?"
+    dialect = "sqlite"
+    parameters_option = "parameters"
     integrity_errors = (sqlite3.IntegrityError,)
     driver_errors = (sqlite3.Error,)
 
@@ -867,6 +917,22 @@ class _SqliteLoader(RowLoader):
         info = connection.execute(f"pragma {prefix}table_info({quoted_identifier(table)})").fetchall()
         return {entry[_TABLE_INFO_NAME]: _sqlite_value_type(entry[_TABLE_INFO_DECLARED_TYPE] or "") for entry in info}
 
+    def condition_columns(self, connection: Any, schema: str | None, table: str) -> dict[str, ConditionColumn]:
+        """Whole numbers, floats and text, by SQLite's own rule on the declared type. Text is compared byte for byte.
+
+        Any other column stores whatever it was given, so a condition on it is not asked of SQLite.
+        """
+        prefix = f"{quoted_identifier(schema)}." if schema else ""
+        info = connection.execute(f"pragma {prefix}table_info({quoted_identifier(table)})").fetchall()
+        return {
+            entry[_TABLE_INFO_NAME]: ConditionColumn(
+                _sqlite_value_type(entry[_TABLE_INFO_DECLARED_TYPE] or ""),
+                None,
+                entry[_TABLE_INFO_DECLARED_TYPE] or "no declared type",
+            )
+            for entry in info
+        }
+
     def merge_rows(
         self,
         connection: Any,
@@ -930,6 +996,8 @@ class _PostgresLoader(RowLoader):
     """
 
     placeholder = "%s"
+    dialect = "postgres"
+    parameters_option = "params"
 
     def __init__(self, psycopg: Any) -> None:
         self.integrity_errors = (psycopg.errors.IntegrityError,)
@@ -1010,6 +1078,39 @@ class _PostgresLoader(RowLoader):
             return {name: _POSTGRES_VALUE_TYPES.get(_bare_type_name(spelling)) for name, spelling in cursor.fetchall()}
         finally:
             cursor.close()
+
+    def condition_columns(self, connection: Any, schema: str | None, table: str) -> dict[str, ConditionColumn]:
+        """Read each column's type and collation from ``pg_attribute``, ``pg_type`` and ``pg_collation``.
+
+        Text is taken only as ``text`` or ``varchar`` with a collation that compares byte for byte, as
+        this library does. A domain, an array, ``char(n)``, a zone-aware timestamp and every other type
+        are not taken.
+        """
+        qualified = qualified_name(schema, table)
+        idle = not connection.autocommit and connection.info.transaction_status.name == "IDLE"
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "select a.attname, format_type(a.atttypid, a.atttypmod), t.typname, c.collname, "
+                "coalesce(c.collisdeterministic, true) "
+                "from pg_attribute a join pg_type t on t.oid = a.atttypid "
+                "left join pg_collation c on c.oid = a.attcollation "
+                "where a.attrelid = %s::regclass and a.attnum > 0 and not a.attisdropped",
+                (qualified,),
+            )
+            found = cursor.fetchall()
+        finally:
+            cursor.close()
+            if idle:
+                connection.rollback()
+        columns: dict[str, ConditionColumn] = {}
+        for name, spelling, type_name, collation, byte_for_byte in found:
+            taken = _POSTGRES_CONDITION_TYPES.get(type_name)
+            if taken == "String" and not byte_for_byte:
+                taken, spelling = None, f"{spelling} with the collation {collation!r}, which is not byte for byte"
+            declared = numeric_declaration(spelling) if taken == "Decimal" else None
+            columns[name] = ConditionColumn(taken, declared[1] if declared else None, spelling)
+        return columns
 
     def exact_columns(
         self, connection: Any, schema: str | None, table: str

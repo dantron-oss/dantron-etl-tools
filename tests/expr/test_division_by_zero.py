@@ -57,9 +57,11 @@ DIVIDING: dict[str, tuple[dict[str, Any], str]] = {
 }
 
 
-# No expression these two accept can divide: '/' always gives a decimal, and nothing in the language
-# turns a decimal into a date (add_months and make_date take whole numbers). They still check.
-CANNOT_DIVIDE: frozenset[str] = frozenset({"date_diff", "expand_date_range"})
+# No expression these accept can divide. For date_diff and expand_date_range, '/' always gives a
+# decimal, and nothing in the language turns a decimal into a date (add_months and make_date take
+# whole numbers). They still check. read_table's 'where' refuses every calculation, '/' included
+# (tests/expr/test_sql_condition.py).
+CANNOT_DIVIDE: frozenset[str] = frozenset({"date_diff", "expand_date_range", "read_table"})
 
 
 def tools_with_expressions() -> set[str]:

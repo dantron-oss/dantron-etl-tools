@@ -69,7 +69,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Exact decimals](expressions.md#exact-decimals)
 - [Quoting and literals](expressions.md#quoting-and-literals)
 - [Refusals](expressions.md#refusals)
-- [The SQL target that was removed](expressions.md#the-sql-target-that-was-removed)
+- [A condition sent to a database](expressions.md#a-condition-sent-to-a-database)
 
 ## [Loading and running a flow](loading-and-running.md)
 
@@ -99,11 +99,18 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [The environment variable comes first, and is checked](paths.md#the-environment-variable-comes-first-and-is-checked)
 - [What marks a project](paths.md#what-marks-a-project)
 
-## [The SQL compile target, and why it was removed](sql-target.md)
+## [Asking the database for fewer rows](sql-target.md)
 
-- [What it was](sql-target.md#what-it-was)
-- [Why it was removed](sql-target.md#why-it-was-removed)
-- [How to bring it back](sql-target.md#how-to-bring-it-back)
+- [A narrow part of the language](sql-target.md#a-narrow-part-of-the-language)
+- [Values are bound, never written](sql-target.md#values-are-bound-never-written)
+- [Numbers](sql-target.md#numbers)
+- [Text](sql-target.md#text)
+- [Which columns a condition may test](sql-target.md#which-columns-a-condition-may-test)
+- [Null in a list](sql-target.md#null-in-a-list)
+- [Every row is tested again](sql-target.md#every-row-is-tested-again)
+- [Types of a narrow read](sql-target.md#types-of-a-narrow-read)
+- [`columns` and `where` together](sql-target.md#columns-and-where-together)
+- [A window hides what is outside it](sql-target.md#a-window-hides-what-is-outside-it)
 
 ## [Tools: design notes](tools.md)
 
