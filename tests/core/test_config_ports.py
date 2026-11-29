@@ -1000,7 +1000,11 @@ class TestTwoStepsOfOneConfigDerivedTool:
 #: ``publish_tables`` is the second, for the same shape and the same reason: it reads one port per
 #: table its ``tables`` name, and a publish of five tables reads five frames where a publish of one
 #: reads one. Its coverage is in ``tests/tools/test_publish_tables.py``.
-SHIPPED_TOOLS_THAT_DERIVE_THEIR_PORTS: frozenset[str] = frozenset({"write_excel", "publish_tables"})
+#:
+#: ``read_table`` is the third: it reads a ``keys`` port only when its ``where_in`` asks for rows
+#: matching keys from an earlier step, and nothing otherwise. Its coverage is in
+#: ``tests/tools/test_read_table_keys.py``.
+SHIPPED_TOOLS_THAT_DERIVE_THEIR_PORTS: frozenset[str] = frozenset({"write_excel", "publish_tables", "read_table"})
 
 
 class TestTheShippedCatalogIsCheckedNotExcused:

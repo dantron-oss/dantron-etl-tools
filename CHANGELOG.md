@@ -7,6 +7,17 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **`read_table` can read only the rows for keys an earlier step holds.** `where_in: {column, key}`
+  with the step's `keys` input wired to the earlier step reads only the rows whose `column` holds one
+  of the values in `key`. It is for a table with no date to cut a window by: 300,000 keys read 300,000
+  rows' worth, not the table. Keys pair as `join` pairs them: a blank key matches nothing and each row
+  arrives once. It works together with `where`. Both columns must hold the same kind of value (whole
+  numbers, text, exact decimals or dates); a float key, or text keys against a number column, is
+  refused before a row is read. All the keys go to the database in one statement, and every row that
+  arrives is checked against them again.
+
 ## [0.8.0] - 2026-11-29
 
 `read_table` can read part of a table: the columns a flow needs, and the rows a condition keeps.

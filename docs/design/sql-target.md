@@ -125,8 +125,8 @@ measured.
 
 ## Types of a narrow read
 
-**Decided.** With `where`, a column with no value in any row read takes its type from the table's
-definition, as an empty read does. Without `where` nothing changes: a column null in every row still
+**Decided.** With `where` or `where_in`, a column with no value in any row read takes its type from
+the table's definition, as an empty read does. Without either nothing changes: a column null in every row still
 arrives as `Null`.
 
 **Why.** Types come from the values. A week in which every row's note is blank would otherwise
@@ -134,9 +134,41 @@ arrive with the note as `Null`, and the next week as text, so a step that worked
 refused this week. A `numeric` with no places stated is the exception: it arrives at the most places
 its values have, read in full or not, and the advice stays to declare its places at the source.
 
+## Keys from an earlier step
+
+**Decided.** `where_in: {column, key}` reads only the rows whose `column` holds one of the values in
+the `key` column of the `keys` port. The port exists only when `where_in` is set, and is wired like
+any other input. It works with `where`: a row must meet both.
+
+- **It pairs keys as `join` does.** A blank key matches nothing; a blank in the table's column is
+  matched by no key; a key asked for twice brings its rows once. A whole number pairs with an exact
+  decimal (5 with 5.00). The tests hold it to `join` itself: for each set of keys, the rows read are
+  exactly the table rows `join` pairs with them, on both engines.
+- **Both columns must hold the same kind of value**: whole numbers, text, exact decimals or dates. A
+  float key is refused (a float cannot be matched exactly), and so is a key of another kind than the
+  column, such as text keys against a whole-number column. They would never be equal, so the read
+  would quietly bring nothing back. The column must be one a condition may test, and of one of those
+  kinds.
+- **All the keys go in one statement, as one value.** On Postgres, an array cast to the keys' type
+  (`= any(%s::bigint[])`); on SQLite, a JSON list read with `json_each`. 300,000 keys are one value,
+  so no parameter limit is reached, and the read sees one consistent state of the table.
+- **No keys reads no rows**, through the same statement, with the table's columns and types.
+- **Every row that arrives is checked against the keys**, as every row is checked against `where`.
+  Decimals are compared by their digits (5.00 and 5 are both 5), so no value is rounded to match,
+  and no value is brought to other places where it would no longer fit in 38 digits. A key too wide
+  for the column's places simply matches nothing, as in `join`.
+
+**Rejected.** A temporary table of keys: it needs the right to write on what may be a shared
+production database, and a read-only copy refuses it outright. Batches of keys: each statement can
+see a different state of the table, so a row that changes between them can be missed or read twice.
+
+**Why.** A table with no business date has no window to cut. Without this, a flow needing 300,000
+of its rows reads all of them, every run.
+
 ## `columns` and `where` together
 
-**Decided.** When `columns` is given, `where` may test only columns it reads.
+**Decided.** When `columns` is given, `where` may test only columns it reads, and `where_in` may match
+only a column it reads.
 
 **Why.** Then every row on the drawn page shows the values it was kept for. A reader asking why a row
 is there can see it without opening the database.
