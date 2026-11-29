@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-29
+
+`read_table` can read part of a table: the columns a flow needs, and the rows a condition keeps.
+Nothing an existing pipeline does changes, and no figure moves.
+
 ### Added
 
 - **`read_table` can read part of a table.** `columns` names the columns to read, in the order they
@@ -409,7 +414,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.5.0...v0.6.0
