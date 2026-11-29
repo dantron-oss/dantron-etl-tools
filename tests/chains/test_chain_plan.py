@@ -85,6 +85,26 @@ class TestTheOrderAgainstTheHandOffs:
         assert "Add load to report's 'after'" in message
         assert "Nothing was run" in message
 
+    def test_a_pattern_read_of_a_file_written_earlier_is_a_hand_off(self, chain_project: Any) -> None:
+        """A reader of 'stage/bank_*.csv' must run after the pipeline writing 'stage/bank_w1.csv'."""
+        import yaml
+
+        chain_project.source("in.csv")
+        chain_project.copy("load", ["in.csv"], "stage/bank_w1.csv")
+        steps = [
+            {"id": "bank", "tool": "read_csv", "config": {"paths_matching": "stage/bank_*.csv", "file_column": "file"}},
+            {"id": "write", "tool": "write_csv", "config": {"path": "out.csv", "overwrite": True}, "inputs": {"rows": "bank.rows"}},
+        ]
+        chain_project.pipeline("report", yaml.safe_dump({"name": "report", "steps": steps}, sort_keys=False))
+        chain_project.chain("c", chain_text("load", "report"))
+
+        message = refused(chain_project.root)
+        assert "report reads stage/bank_*.csv (step bank), which load writes" in message
+
+        chain_project.chain("c", chain_text("load", "report: load"))
+        plan = load_chain(chain_project.root, "c")
+        assert [(h.writer, h.reader) for h in plan.handoffs] == [("load", "report")]
+
     def test_a_reader_before_its_writer_is_refused_as_backwards(self, chain_project: Any) -> None:
         chain_project.source("in.csv")
         chain_project.copy("load", ["in.csv"], "stage.csv")

@@ -305,8 +305,11 @@ steps:
     inputs: {rows: regions.rows}
 ```
 
-To stack two different files with the same columns, read each and use `union`, which matches
-columns by name and keeps every row, duplicates included.
+To stack every file in a folder that follows a pattern, such as one bank file a week, give
+`read_csv` or `read_excel` `paths_matching: inbox/bank_*.csv` in place of `path`, and a
+`file_column` to say which file each row came from. Every file must have the same columns. To stack
+two files with different names, read each and use `union`, which matches columns by name and keeps
+every row, duplicates included.
 
 ## Split a cell holding several values into rows
 

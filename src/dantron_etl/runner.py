@@ -23,7 +23,7 @@ from .boundary import run_tool
 from .config import with_base_dir
 from .contract import Tool, call_tool_code, input_ports_for
 from .errors import RunError, ToolError
-from .ports import Ports
+from .ports import FileRead, Ports
 from .registry import REGISTRY, ToolRegistry
 from .spec import Pipeline, PortRef
 from .trace import CachedFrame, ColumnCheckError, FrameShape, Level, PipelineTrace, StepEvent, StepFailedError
@@ -238,6 +238,7 @@ def run_pipeline(
             PortRef(step_id, port) for port in tool.output_ports if PortRef(step_id, port) in supplied_frames
         ]
 
+        files_read: tuple[FileRead, ...] = ()
         if from_cache:
             origin: _Origin = "cached"
             reported: tuple[str, ...] = ()
@@ -274,6 +275,7 @@ def run_pipeline(
                 emit(event)
                 raise StepFailedError(step_id, event, snapshot()) from failure
             reported = result.notes
+            files_read = result.files_read
             output_frames = {port: result[port] for port in tool.output_ports}
             # Only what this step marked; status never carries over from upstream.
             # Why: docs/design/loading-and-running.md#per-row-status-stays-with-the-step-that-made-it
@@ -325,6 +327,7 @@ def run_pipeline(
             released=released,
             notes=tuple(notes),
             run_id=run_id,
+            files_read=files_read,
         )
         emit(event)
 

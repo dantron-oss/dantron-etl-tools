@@ -852,6 +852,34 @@ order mark is dropped; invalid bytes are refused, never read lossily.
 **Parsing.** A file with no quote character is split directly; otherwise Python's csv reader handles
 quoted fields that contain the delimiter or a line break.
 
+<a id="paths-matching"></a>
+**`paths_matching` reads every file a pattern matches** (read_excel takes the same setting). A weekly
+folder of bank files, one per week, is otherwise one read step per file and a `union` that has to be
+edited each week. The rules the client agreed:
+
+- *No match is refused.* A pattern that matches nothing would otherwise give no rows and look like a
+  quiet week.
+- *Every file has the same columns.* A file that differs is refused, naming it, rather than stacked
+  with nulls the way `sheets_matching` stacks sheets. Sheets of one workbook are made together;
+  files arriving week by week are not, and a column renamed upstream must stop the run. Order does
+  not matter: columns are lined up by name.
+- *Name order, character by character.* `glob` returns files in whatever order the disk keeps them,
+  which differs between computers. `b10` comes before `b2`.
+- *A spreadsheet's lock file is refused.* `~$name.xlsx` sits beside a workbook while someone has it
+  open, and `*.xlsx` picks it up. Skipping it quietly would read a workbook that may be mid-edit.
+- *Each file's name, rows and SHA-256 are recorded.* A pattern read's figures depend on which files
+  were there, and on their versions, which the settings no longer say. The hash is of the bytes the
+  CSV reader parsed; a workbook is hashed from its bytes just before the engine opens it. They travel
+  as `Ports.files_read`, onto the step's event, the page and `run.json`.
+- *The file column names each file from the pattern's fixed folder* (`june/bank.csv` for
+  `in/*/bank.csv`), so two files of the same name in different folders stay apart, and the value is
+  the same on every computer.
+- *Whole numbers and decimals stack as decimals,* as sheets do, except that a whole number past 2^53,
+  which a decimal cannot hold exactly, is refused.
+
+The chain check treats a pattern as every file it could match: a pipeline reading `stage/bank_*.csv`
+must run after one writing `stage/bank_w1.csv`.
+
 ## read_excel
 
 **A sheet is named, never an index.** "The first tab" is a guess dressed as a default: a delivered pack

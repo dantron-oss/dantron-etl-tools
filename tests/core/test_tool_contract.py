@@ -3436,8 +3436,16 @@ def _read_excel_config(name: str, directory: Path) -> Mapping[str, Any]:
 # Source tools read no input port, so the frame above cannot reach them. Each entry here writes the
 # file its configuration reads into the test's own directory, and the tool runs with no inputs.
 # Otherwise the same as the roster above, and checked for completeness together with it.
+def _read_csv_config(name: str, directory: Path) -> Mapping[str, Any]:
+    """Plant two files in ``directory`` and read both by a pattern, naming the file column ``name``."""
+    for file, key in (("jan.csv", "j1"), ("feb.csv", "f1")):
+        (directory / file).write_text(f"key,amount\n{key},1\n", encoding="utf8")
+    return {"paths_matching": str(directory / "*.csv"), "file_column": name}
+
+
 _SOURCE_OUTPUT_NAMING_TOOLS: Final[Mapping[str, tuple[str, Callable[[str, Path], Mapping[str, Any]]]]] = {
     "read_excel": ("sheet_column", _read_excel_config),
+    "read_csv": ("file_column", _read_csv_config),
 }
 
 

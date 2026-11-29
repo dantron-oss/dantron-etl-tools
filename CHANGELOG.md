@@ -20,6 +20,14 @@ things; each such release says how to upgrade.
   `[partner] in ${rules.partners}`. `[A, B]` still works. Each value is read as the kind the
   default's values are.
 
+- **`read_csv` and `read_excel` can read every file a pattern matches.** `paths_matching:
+  inbox/bank_*.csv`, in place of `path`, reads each matching file with the same settings and stacks
+  the rows, with `file_column` saying which file each row came from. Files are read in name order. A
+  pattern matching no file is refused, so is a file whose columns differ (naming it), and so is a
+  spreadsheet's lock file (`~$name.xlsx`) left beside an open workbook. The saved run records each
+  file's name, rows and SHA-256 hash, on the step's page and in `run.json`. A chain treats the
+  pattern as every file it could match when it checks the order.
+
 ### Documentation
 
 - **A cookbook recipe splits a cell holding several values into rows**, such as `A; B;C` into three

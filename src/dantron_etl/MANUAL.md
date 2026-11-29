@@ -119,6 +119,10 @@ Five capabilities that each replace a shape you would otherwise build badly:
   separators (`A; B;C`) is split into rows the same way; docs/cookbook.md has the pattern.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
+- **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
+  `read_excel` with `paths_matching: inbox/bank_*.csv` and a `file_column`. Files are read in name
+  order and must have the same columns; no match is refused, and the saved run records each file's
+  hash. Not one read step per file and a `union`, which has to be edited every week.
 - **A header under a title block whose height changes** — `read_excel` with
   `header_row_containing: [Client Name, Deduction Amount]`: the header is the first row holding
   every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.
