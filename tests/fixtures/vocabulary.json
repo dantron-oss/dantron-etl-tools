@@ -1586,9 +1586,37 @@
           "non_empty": false,
           "required": false,
           "type": "expression"
+        },
+        "where_in": {
+          "default": null,
+          "enum": null,
+          "fields": {
+            "column": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": true,
+              "required": true,
+              "type": "string"
+            },
+            "key": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": true,
+              "required": true,
+              "type": "string"
+            }
+          },
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "object"
         }
       },
-      "input_ports": [],
+      "input_ports": "from config",
       "output_ports": [
         "rows"
       ]

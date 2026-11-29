@@ -7,6 +7,22 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+`read_table` can read only the rows for keys an earlier step holds, for a table with no date to cut
+a window by. Nothing an existing pipeline does changes, and no figure moves.
+
+### Added
+
+- **`read_table` can read only the rows for keys an earlier step holds.** `where_in: {column, key}`
+  with the step's `keys` input wired to the earlier step reads only the rows whose `column` holds one
+  of the values in `key`. It is for a table with no date to cut a window by: 300,000 keys read 300,000
+  rows' worth, not the table. Keys pair as `join` pairs them: a blank key matches nothing and each row
+  arrives once. It works together with `where`. Both columns must hold the same kind of value (whole
+  numbers, text, exact decimals or dates); a float key, or text keys against a number column, is
+  refused before a row is read. All the keys go to the database in one statement, and every row that
+  arrives is checked against them again.
+
 ## [0.8.0] - 2026-11-29
 
 `read_table` can read part of a table: the columns a flow needs, and the rows a condition keeps.
@@ -414,7 +430,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.6.0...v0.7.0

@@ -9,6 +9,7 @@ Use read_table to start a flow from a database table. The rows go to `rows`, eac
 ## Ports
 
 - **Reads:** nothing
+  (a step reads the ports its own settings name; these are the example's)
 - **Gives:** `rows`
 
 ## Settings
@@ -21,6 +22,9 @@ Use read_table to start a flow from a database table. The rows go to `rows`, eac
 | `columns` | array | optional |  | The columns to read, in the order they should arrive. Left out, every column is read. |
 | `columns[]` | string | optional |  | One column name, spelled exactly as the table spells it. |
 | `where` | expression | optional |  | A condition the database keeps rows by, such as "[posted_on] >= date'2026-01-01'". Left out, every row is read. |
+| `where_in` | object | optional |  | Read only the rows whose key is among the keys on the `keys` port, which then has to be wired to an earlier step. Left out, the step has no input. |
+| `where_in.column` | string | required |  | The table's column to match, such as 'order_id'. |
+| `where_in.key` | string | required |  | The column on the `keys` port holding the values to match, such as 'order_id'. |
 
 More on some settings:
 
@@ -29,6 +33,7 @@ More on some settings:
 - `table`: For example 'orders'.
 - `columns`: For example [order_id, posted_on, amount]. A name the table does not have is refused, listing the names it has.
 - `where`: For example [posted_on] >= ${rules.window_start} and [status] in ('open', 'paid'). It is the same language as filter's predicate, with fewer things allowed.
+- `where_in`: For example {column: order_id, key: order_id}, with the step's inputs saying keys: cleaned.rows. With 'columns', 'column' must be one of them.
 
 ## Notes
 
@@ -52,6 +57,10 @@ More on some settings:
 - With 'columns', 'where' may test only columns 'columns' reads, so each row on the page shows why it was kept.
 - After the read, every row is tested against 'where' again. A row the condition does not keep stops the step, naming the rows: the database and this library disagreed.
 - 'where' works on SQLite, and on Postgres through psycopg. A connection opened by another driver is refused.
+- 'where_in' reads only the rows whose 'column' holds one of the values in the 'key' column of the `keys` port, for a table with no date to cut a window by. Each row arrives once, however many times its key appears. With 'where' too, a row must meet both.
+- 'where_in' pairs keys as join does: a blank key matches nothing, and a blank in the table's column is matched by no key. No keys at all reads no rows, with the table's columns and types.
+- The key column and the table's column must hold the same kind of value: whole numbers, text, exact decimals or dates. A whole number pairs with an exact decimal. A float key, or a key of another kind than the column, is refused before a row is read: convert it first, with cast_columns or a formula.
+- The keys go to the database in one statement, however many there are. Every row that arrives is checked against the keys again, and a row that matches none stops the step.
 
 ## Example 1
 
@@ -105,6 +114,47 @@ Rows out:
 | 4 | north | 120.0 |
 
 The database sends only the three columns listed, and only the rows where the region is north and the amount at least 10. The note column, and the other rows, never leave the database.
+
+## Example 3
+
+read only the rows for keys an earlier step found
+
+```yaml fragment
+tool: read_table
+config:
+  connection: SOURCE_DATABASE_URL
+  table: payments
+  columns:
+  - key
+  - region
+  - amount
+  where_in:
+    column: key
+    key: wanted
+```
+
+Rows in:
+
+`keys`
+
+| wanted |
+|---|
+| 4 |
+| 2 |
+| 4 |
+| null |
+| 9 |
+
+Rows out:
+
+`rows`
+
+| key | region | amount |
+|---|---|---|
+| 2 | south | 75.0 |
+| 4 | north | 120.0 |
+
+The `keys` port holds the keys wanted. The database sends only the rows whose key is one of them. Key 4 is asked for twice and arrives once. The blank key matches nothing, and key 9 is not in the table, so it brings no row.
 
 ---
 
