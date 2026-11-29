@@ -148,4 +148,5 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Why the page is plain files](viewer.md#why-the-page-is-plain-files)
 - [Keeping the page small](viewer.md#keeping-the-page-small)
 - [The canvas](viewer.md#the-canvas)
+- [The look](viewer.md#the-look)
 - [The catalog page](viewer.md#the-catalog-page)

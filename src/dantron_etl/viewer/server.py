@@ -446,13 +446,13 @@ def _chains(project: Project | None) -> str:
             "<tr>"
             f'<td><a href="/{_e(name)}/">{_e(entry.title)}</a><code>{_e(name)}</code>{note}</td>'
             f"<td>{_e(_when(last.started if last else None))}</td>"
-            f'<td class="outcome {_e(outcome)}">{_e(outcome if last else "never run")}</td>'
+            f'<td class="outcome {_e(outcome)}"><span class="tag {_e(outcome)}">{_e(outcome if last else "never run")}</span></td>'
             "</tr>"
         )
     return (
         '<h2 class="chains">Chains</h2><p class="hint">A chain runs several pipelines in order. Open one to see '
-        'its pipelines as a graph.</p><table class="pipelines"><thead><tr><th>Chain</th><th>Last run</th>'
-        f"<th>Outcome</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        'its pipelines as a graph.</p><div class="card"><table class="pipelines"><thead><tr><th>Chain</th>'
+        f"<th>Last run</th><th>Outcome</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 
 
@@ -474,13 +474,15 @@ def _home(state: _State) -> str:
                 f'<p class="note">The last good run, from {_e(_when(last["previous_good"]))}, is kept. '
                 f'<a href="/{_e(name)}/good/">Open it</a></p>'
             )
+        kind = f'<span class="tag">{_e(last["kind"])}</span>' if last and last["kind"] else ""
         rows.append(
             "<tr>"
             f'<td><a href="/{_e(name)}/">{_e(item["title"])}</a><code>{_e(name)}</code>{note}</td>'
             f'<td class="num">{item["steps"]}</td>'
             f"<td>{_e(_when(last['started'] if last else None))}</td>"
-            f'<td class="outcome {_e(last["outcome"] if last else "never")}">{_e(_outcome(last))}</td>'
-            f"<td>{_e(last['kind'] if last else '')}</td>"
+            f'<td class="outcome {_e(last["outcome"] if last else "never")}">'
+            f'<span class="tag {_e(last["outcome"] if last else "never")}">{_e(_outcome(last))}</span></td>'
+            f"<td>{kind}</td>"
             f'<td><button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
             f"{_progress_line(name, item['running'])}</td>"
             "</tr>"
@@ -522,8 +524,8 @@ def _runbar(name: str, running: bool, kept: RunRecord | None = None) -> str:
     )
     return (
         f'<div class="runbar" data-pipeline="{_e(name)}">'
-        f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f'<button type="button" class="real" data-run="real" data-pipeline="{_e(name)}">Real run&hellip;</button>'
+        f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f"{_progress_line(name, running, f'/{name}/')}"
         f'<ol class="steps" data-steps="{_e(name)}"></ol>{kept_line}</div>'
     )

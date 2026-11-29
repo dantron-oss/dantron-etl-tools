@@ -6,13 +6,24 @@ the edges; nothing is placed by hand.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
-from ..spec import Container, Pipeline, Step
-from ..trace import PipelineTrace
+from ..contract import TERMINAL_CATEGORIES
+from ..spec import Container, Pipeline, PortRef, Step
+from ..trace import PipelineTrace, StepEvent
 from .assets import escape as _e
+from .icons import icon_shapes
 
 NODE_W, NODE_H, COL_W, PAD = 176, 62, 232, 28
+
+# The box a port nothing reads ends in, drawn in the next column: "5 rows set aside".
+SPILL_H = 48
+
+# How far apart two ports on one side of a step are drawn, and the radius of a bend in a line.
+PORT_GAP, BEND = 18, 10
+
+# What a count pill on a line is drawn at: its height, and a character's width in its 11px mono type.
+PILL_H, PILL_CHAR = 24, 6.6
 
 # Vertical breathing room: between two steps stacked in one lane cell, inside a lane band, and
 # between one lane band and the next.
@@ -76,12 +87,20 @@ def _claimed_slots(base: int, deep: int) -> int:
     return (1 << (base + deep)) - (1 << (base - 1 if base else 0))
 
 
-def _slots(spec: Pipeline, depth: dict[str, int], lanes: dict[str, int]) -> dict[str, int]:
+def _slots(
+    spec: Pipeline,
+    depth: dict[str, int],
+    lanes: dict[str, int],
+    spills: Sequence[PortRef] = (),
+) -> tuple[dict[str, int], dict[PortRef, int]]:
     """Where each step sits within its lane-and-depth cell, so no two steps share a spot.
 
     Containers are placed first, widest first in a fixed order, each claiming a rectangle of its lane's grid
     that nothing else may use; that rectangle is the outline drawn. Then each loose step takes the lowest
     free slot in its cell. With no containers this is the plain sequential fill.
+
+    Last, each port in ``spills`` (one nothing reads) gets the lowest free slot in the column after its
+    step, for the box that says how many rows stop there. Placed after every step, so no step moves for one.
     Why: docs/design/viewer.md#the-canvas
     """
     slot: dict[str, int] = {}
@@ -127,7 +146,16 @@ def _slots(spec: Pipeline, depth: dict[str, int], lanes: dict[str, int]) -> dict
             free += 1
         used[cell] = used.get(cell, 0) | 1 << free
         slot[step.id] = free
-    return slot
+
+    spill_slot: dict[PortRef, int] = {}
+    for port in spills:
+        cell = (_lane_row(spec.step(port.step), lanes), depth[port.step] + 1)
+        free = 0
+        while used.get(cell, 0) >> free & 1:
+            free += 1
+        used[cell] = used.get(cell, 0) | 1 << free
+        spill_slot[port] = free
+    return slot, spill_slot
 
 
 def _width(members: tuple[str, ...], depth: dict[str, int]) -> int:
@@ -136,10 +164,95 @@ def _width(members: tuple[str, ...], depth: dict[str, int]) -> int:
     return max(columns) - min(columns) + 1
 
 
+def step_numbers(spec: Pipeline) -> dict[str, str]:
+    """Each step's number as the page shows it, two digits at least, in the order the pipeline file lists them."""
+    width = max(2, len(str(len(spec.steps))))
+    return {step.id: str(n).zfill(width) for n, step in enumerate(spec.steps, start=1)}
+
+
+def tool_category(spec: Pipeline, tool: str) -> str | None:
+    """The catalog category of ``tool``, which decides its colour and icon, or None for a tool not registered."""
+    registry = spec.registry
+    return registry.get(tool).category if registry is not None and tool in registry else None
+
+
+def wire(x1: float, y1: float, x2: float, y2: float) -> str:
+    """A line from one port to another: along, then up or down at the midpoint, then along, with rounded bends.
+
+    The page script draws the same line when a container closes, so the two must stay alike.
+    """
+    if abs(y2 - y1) < 0.5:
+        return f"M{x1},{y1} H{x2}"
+    mid = (x1 + x2) / 2
+    out = 1 if mid >= x1 else -1
+    back = 1 if x2 >= mid else -1
+    down = 1 if y2 > y1 else -1
+    r = min(BEND, abs(y2 - y1) / 2, abs(mid - x1), abs(x2 - mid))
+    return (
+        f"M{x1},{y1} H{mid - out * r} Q{mid},{y1} {mid},{y1 + down * r} "
+        f"V{y2 - down * r} Q{mid},{y2} {mid + back * r},{y2} H{x2}"
+    )
+
+
+def _pill(box: str, words: str, x: float, y: float, label: str, text: str) -> str:
+    """A count pill centred on (x, y), its box and its words classed ``box`` and ``words``.
+
+    ``label`` is the markup shown and ``text`` the same words as plain text, which sets the width: the page
+    is written without a browser to measure text.
+    """
+    width = round(len(text) * PILL_CHAR + 16, 1)
+    return (
+        f'<rect class="{box}" x="{x - width / 2}" y="{y - PILL_H / 2}" width="{width}" height="{PILL_H}" rx="6"/>'
+        f'<text class="{words}" x="{x}" y="{y + 3.8}">{label}</text>'
+    )
+
+
+def _fit(text: str, room: float, per_char: float) -> str:
+    """``text`` cut to the room it has, with an ellipsis, so a long name stays inside its box."""
+    most = max(int(room // per_char), 2)
+    return text if len(text) <= most else text[: most - 1] + "…"
+
+
+def _port_y(top: float, index: int, count: int) -> float:
+    """How far down a step's box its port number ``index`` of ``count`` sits: spread round the middle."""
+    gap = min(PORT_GAP, (NODE_H - 16) / max(count - 1, 1))
+    return top + NODE_H / 2 + (index - (count - 1) / 2) * gap
+
+
 def canvas(spec: Pipeline, trace: PipelineTrace) -> str:
-    """The flow as it is wired: a node per step, an edge per port-to-port connection."""
+    """The flow as it is wired: a node per step, an edge per port-to-port connection.
+
+    A port that nothing reads, on a step that is not a writer, ends in a box saying how many rows stop
+    there, drawn in the next column.
+    """
     depth, lanes = _depths(spec), _lane_index(spec)
-    slot = _slots(spec, depth, lanes)
+    ran: dict[str, StepEvent] = {event.step_id: event for event in trace.events}
+    category = {step.id: tool_category(spec, step.tool) for step in spec.steps}
+
+    # The ports each step writes, in a fixed order: the tool's own, then any a run or a reader names.
+    read: dict[str, list[str]] = {}
+    for step in spec.steps:
+        for ref in step.inputs.values():
+            read.setdefault(ref.step, []).append(ref.port)
+    outs: dict[str, list[str]] = {}
+    for step in spec.steps:
+        registry = spec.registry
+        named = list(registry.get(step.tool).output_ports) if registry is not None and step.tool in registry else []
+        if step.id in ran:
+            named += [shape.port.port for shape in ran[step.id].outputs]
+        named += read.get(step.id, [])
+        outs[step.id] = list(dict.fromkeys(named))
+
+    # A port nothing reads is rows set aside, unless the step is a writer or a check: there the rows
+    # went where the step sent them. Why: docs/design/viewer.md#the-canvas
+    spills = [
+        shape.port
+        for step in spec.steps
+        if step.id in ran and category[step.id] not in TERMINAL_CATEGORIES
+        for shape in ran[step.id].outputs
+        if not spec.consumers(shape.port)
+    ]
+    slot, spill_slot = _slots(spec, depth, lanes, spills)
 
     # A lane is as tall as the most crowded cell in it, so a lane holding one step stays slim and
     # one holding four grows to fit rather than overflowing into its neighbour.
@@ -147,6 +260,9 @@ def canvas(spec: Pipeline, trace: PipelineTrace) -> str:
     for step in spec.steps:
         row = _lane_row(step, lanes)
         stacked[row] = max(stacked.get(row, 1), slot[step.id] + 1)
+    for port, at in spill_slot.items():
+        row = _lane_row(spec.step(port.step), lanes)
+        stacked[row] = max(stacked.get(row, 1), at + 1)
 
     top: dict[int, float] = {}
     tall: dict[int, float] = {}
@@ -157,7 +273,8 @@ def canvas(spec: Pipeline, trace: PipelineTrace) -> str:
         top[row] = y
         y += tall[row] + LANE_GAP
 
-    width = (max(depth.values()) + 1) * COL_W + PAD
+    reach = max([*depth.values(), *(depth[port.step] + 1 for port in spills)])
+    width = (reach + 1) * COL_W + PAD
     height = y - LANE_GAP + PAD
 
     def box(step_id: str) -> tuple[float, float]:
@@ -178,48 +295,97 @@ def canvas(spec: Pipeline, trace: PipelineTrace) -> str:
     edges = []
     for step in spec.steps:
         tx, ty = box(step.id)
-        for ref in step.inputs.values():
+        for n, ref in enumerate(step.inputs.values()):
             sx, sy = box(ref.step)
-            x1, y1 = sx + NODE_W, sy + NODE_H / 2
-            x2, y2 = tx, ty + NODE_H / 2
-            mid = (x1 + x2) / 2
+            ports = outs[ref.step]
+            x1, y1 = sx + NODE_W, _port_y(sy, ports.index(ref.port) if ref.port in ports else 0, len(ports))
+            x2, y2 = tx, _port_y(ty, n, len(step.inputs))
             rows = trace.shapes[ref].rows if ref in trace.shapes else None
             # Escape the data, never the markup: `_e` on a string that already holds an entity
             # turns its `&` into `&amp;` and the reader is shown the entity's source text.
             label = f"{_e(ref.port)} &middot; {rows:,}" if rows is not None else _e(ref.port)
-            curve = f"M{x1},{y1} C{mid},{y1} {mid},{y2} {x2},{y2}"
+            words = f"{ref.port} . {rows:,}" if rows is not None else ref.port
+            line = wire(x1, y1, x2, y2)
+            # A line into or out of a step that did not run carries nothing on this run, and is dashed.
+            kind = "flow" if ref.step in ran and step.id in ran else "held"
             # One group per connection, naming its two end steps, their containers ("" for none) and their
             # coordinates, with a 14px transparent twin path to click on. Why: docs/design/viewer.md#the-canvas
             edges.append(
-                f'<g class="edge" data-from="{_e(ref.step)}" data-to="{_e(step.id)}" data-port="{_e(ref.port)}"'
+                f'<g class="edge {kind}" data-from="{_e(ref.step)}" data-to="{_e(step.id)}" data-port="{_e(ref.port)}"'
                 f' data-from-group="{_e(spec.step(ref.step).container or "")}"'
                 f' data-to-group="{_e(step.container or "")}"'
                 f' data-sx="{x1}" data-sy="{y1}" data-tx="{x2}" data-ty="{y2}">'
-                f'<path class="wire" d="{curve}"/><path class="hit" d="{curve}"/>'
-                f'<text class="elab" x="{(x1 + x2) / 2}" y="{(y1 + y2) / 2 - 6}">{label}</text>'
+                f'<path class="wire" d="{line}"/><path class="hit" d="{line}"/>'
+                f"{_pill('epill', 'elab', (x1 + x2) / 2, (y1 + y2) / 2, label, words)}"
                 f"</g>"
             )
 
+    numbers = step_numbers(spec)
     nodes: dict[str, str] = {}
     for step in spec.steps:
         x, y_node = box(step.id)
-        event = trace.event(step.id) if any(e.step_id == step.id for e in trace.events) else None
+        event = ran.get(step.id)
         level = event.level if event else "info"
-        outs = "".join(
-            f'<circle class="anchor out" cx="{x + NODE_W}" cy="{y_node + 14 + n * 16}" r="4"/>'
-            for n in range(len(event.outputs) if event else 1)
+        cat = category[step.id]
+        ports = outs[step.id]
+
+        def port_kind(port: str, step: Step = step, event: StepEvent | None = event) -> str:
+            if event is None:
+                return "held"
+            readers = spec.consumers(PortRef(step.id, port))
+            if not readers:
+                return "flow" if category[step.id] in TERMINAL_CATEGORIES else "aside"
+            return "flow" if any(reader.step in ran for reader in readers) else "held"
+
+        anchors_out = "".join(
+            f'<circle class="anchor out {port_kind(port)}" cx="{x + NODE_W}" cy="{_port_y(y_node, n, len(ports))}" r="4"/>'
+            for n, port in enumerate(ports)
         )
-        ins = "".join(
-            f'<circle class="anchor in" cx="{x}" cy="{y_node + 14 + n * 16}" r="4"/>' for n in range(len(step.inputs))
+        anchors_in = "".join(
+            f'<circle class="anchor in {"flow" if event is not None and ref.step in ran else "held"}" cx="{x}"'
+            f' cy="{_port_y(y_node, n, len(step.inputs))}" r="4"/>'
+            for n, ref in enumerate(step.inputs.values())
         )
+        number = numbers[step.id]
+        name_room = NODE_W - 64 - (len(number) + 1) * PILL_CHAR
+        # A step the run never reached says so in words, on a tag over its top edge, as well as by its outline.
+        held_tag = (
+            f'<rect class="ntagbox" x="{x + NODE_W - 76}" y="{y_node - 8}" width="66" height="16" rx="4"/>'
+            f'<text class="ntag" x="{x + NODE_W - 43}" y="{y_node + 3.5}">did not run</text>'
+            if event is None
+            else ""
+        )
+        spill_marks = []
+        for port in [p for p in spills if p.step == step.id]:
+            rows = trace.shapes[port].rows
+            x1, y1 = x + NODE_W, _port_y(y_node, ports.index(port.port), len(ports))
+            bx = PAD + (depth[step.id] + 1) * COL_W
+            row = _lane_row(step, lanes)
+            by = top[row] + LANE_PAD + spill_slot[port] * (NODE_H + STACK_GAP) + (NODE_H - SPILL_H) / 2
+            line = wire(x1, y1, bx, by + SPILL_H / 2)
+            first = f"{rows:,} row{'' if rows == 1 else 's'} set aside,"
+            spill_marks.append(
+                f'<g class="spill" data-port="{_e(port.port)}"><path class="swire" d="{line}"/>'
+                f'<rect class="sbox" x="{bx}" y="{by}" width="{NODE_W}" height="{SPILL_H}" rx="10"/>'
+                f'<text class="stext" x="{bx + 10}" y="{by + 20}">{_e(first)}'
+                f'<tspan x="{bx + 10}" dy="15">nothing reads them further</tspan></text>'
+                f"{_pill('spill-pill', 'spill-lab', (x1 + bx) / 2, (y1 + by + SPILL_H / 2) / 2, f'{_e(port.port)} &middot; {rows:,}', f'{port.port} . {rows:,}')}"
+                f"</g>"
+            )
+        state = f"{level}{'' if event else ' notrun'}{f' cat-{_e(cat)}' if cat else ''}"
         nodes[step.id] = (
-            f'<a class="node {level}" id="node-{_e(step.id)}" href="#step-{_e(step.id)}">'
-            f'<rect x="{x}" y="{y_node}" width="{NODE_W}" height="{NODE_H}" rx="7"/>'
-            f'<text class="nid" x="{x + 12}" y="{y_node + 24}">{_e(step.id)}</text>'
-            f'<text class="ntool" x="{x + 12}" y="{y_node + 43}">{_e(step.tool)}</text>'
+            f'<a class="node {state}" id="node-{_e(step.id)}" href="#step-{_e(step.id)}">'
+            f"<title>{number} {_e(step.id)} · {_e(step.tool)}</title>"
+            f'<rect x="{x}" y="{y_node}" width="{NODE_W}" height="{NODE_H}" rx="10" class="nbox"/>'
+            f'<rect class="nchip" x="{x + 12}" y="{y_node + 14}" width="34" height="34" rx="9"/>'
+            f'<g class="nico" transform="translate({x + 20} {y_node + 22}) scale(.75)">{icon_shapes(step.tool, cat)}</g>'
+            f'<text class="nid" x="{x + 56}" y="{y_node + 27}"><tspan class="nnum">{number} </tspan>'
+            f"{_e(_fit(step.id, name_room, 8.0))}</text>"
+            f'<text class="ntool" x="{x + 56}" y="{y_node + 45}">{_e(_fit(step.tool, NODE_W - 64, 6.9))}</text>'
             # The port dots sit inside the node rather than beside it, so a faded step fades whole:
             # six hundred bright anchors over dimmed boxes is the noise the trace exists to remove.
-            f"{ins}{outs}</a>"
+            # The set-aside box is inside it for the same reason, and a click on it opens the step.
+            f"{held_tag}{anchors_in}{anchors_out}{''.join(spill_marks)}</a>"
         )
 
     # The containers, each holding the steps it was declared over. A step in no container is written
@@ -266,8 +432,8 @@ def _group_box(
     return (
         f'<g class="group" id="group-{_e(group.id)}" data-group="{_e(group.id)}" '
         f'data-rows-in="{rows_in}" data-rows-out="{rows_out}">'
-        f'<rect class="gbox" x="{left}" y="{top}" width="{width}" height="{height}" rx="10"/>'
-        f'<rect class="gpill" x="{left}" y="{top}" width="{width}" height="{GROUP_HEAD}" rx="10"/>'
+        f'<rect class="gbox" x="{left}" y="{top}" width="{width}" height="{height}" rx="12"/>'
+        f'<rect class="gpill" x="{left}" y="{top}" width="{width}" height="{GROUP_HEAD}" rx="12"/>'
         # A click target over the header strip, sized from the title's length; not the whole box, which
         # would take clicks from the connections crossing it.
         f'<rect class="ghit" x="{left}" y="{top}" width="{12 + len(group.title) * 7.0 + 8}"'
