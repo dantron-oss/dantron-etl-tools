@@ -115,7 +115,8 @@ Five capabilities that each replace a shape you would otherwise build badly:
   adds up. No set, two sets, or a part two wholes both need: those rows are set aside with a reason.
   Amounts must be whole numbers or `Decimal`; convert a `Float64` amount with `cast_columns` first.
 - **Every match in a text, one row each** — `regex_extract_groups` with `all_matches`. Not a fixed
-  number of single-match steps, which caps the count.
+  number of single-match steps, which caps the count. A cell holding several values between
+  separators (`A; B;C`) is split into rows the same way; docs/cookbook.md has the pattern.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **A header under a title block whose height changes** — `read_excel` with
