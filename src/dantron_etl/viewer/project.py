@@ -15,7 +15,7 @@ import contextlib
 import re
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -125,7 +125,8 @@ class Project:
     pipelines: Mapping[str, PipelineEntry]
     problems: tuple[str, ...]
     chain_folders: tuple[Path, ...] = ()
-    chains: Mapping[str, ChainEntry] = MappingProxyType({})
+    # A factory, not a shared default: Python 3.11 refuses a mapping as a dataclass default.
+    chains: Mapping[str, ChainEntry] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def find_project(start: Path | str) -> Project:
