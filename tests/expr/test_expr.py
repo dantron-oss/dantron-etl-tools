@@ -305,8 +305,8 @@ class TestTheFunctionTable:
         problems: list[str] = []
         if function.name != name:
             problems.append(f"is filed under {name!r} but named {function.name!r}")
-        if not function.params:
-            problems.append("lists no arguments")
+        if not function.params and not isinstance(function.result_dtype, pl.DataType):
+            problems.append("lists no arguments, so it must say the one type it gives")
         if function.variadic and len(function.params) != 1:
             problems.append("is variadic, so it must list exactly one argument for all of them to meet")
         if function.optional and (function.variadic or function.optional >= len(function.params)):
@@ -725,9 +725,13 @@ class TestSecurity:
         ``ceil``, ``sign``, ``mod``, ``least``, ``greatest`` and ``nullif`` came with them, and
         ``left``, ``right``, ``substr``, ``split_part``, ``pad_left`` and ``pad_right`` for text.
         ``substr`` is the first function whose last argument may be left out.
+
+        ``today`` is the first that takes no argument. It gives the run's date, never a clock's,
+        so the same file still gives the same figures for the same date.
         """
         assert isinstance(ALLOWED_FUNCTIONS, frozenset)
         assert ALLOWED_FUNCTIONS == {
+            "today",
             "coalesce",
             "round",
             "year",

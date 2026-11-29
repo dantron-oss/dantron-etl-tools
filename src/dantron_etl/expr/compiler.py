@@ -506,7 +506,7 @@ class _Compiler:
             arity = len(function.params)
             raise error(
                 self._text,
-                f"{name}() takes exactly {arity} argument{'s' if arity > 1 else ''}, but was given {len(arguments)}",
+                f"{name}() takes exactly {arity} argument{'s' if arity != 1 else ''}, but was given {len(arguments)}",
             )
         try:
             return self._apply(function, node)

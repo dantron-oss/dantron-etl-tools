@@ -39,6 +39,7 @@ from .errors import error
 from .parse import front_door
 from .scan import COLUMN_FN
 from .spelling import MISSING, OPERATOR_SYMBOLS, Spelling
+from .today import TODAY, date_for_today
 
 #: The databases a condition can be written for.
 SQL_DIALECTS: Final[tuple[str, ...]] = ("postgres", "sqlite")
@@ -200,6 +201,9 @@ class _Builder:
 
     def _value(self, node: ast.expr) -> Any:
         value = self._spelling.literal(node)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == TODAY and not node.args:
+            # The run's date is one value for the whole run, so it is sent like a date written out.
+            return date_for_today()
         if value is MISSING and isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             raise self._refuse(
                 f"{self._spelling.render(node)} uses the function {node.func.id}(). Functions are not asked of a "

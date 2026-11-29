@@ -89,6 +89,7 @@ dependencies = [
     { name = "openpyxl" },
     { name = "polars" },
     { name = "pyyaml" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "xlsxwriter" },
 ]
 
@@ -112,6 +113,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.14.0" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "xlsxwriter", specifier = ">=3.2.0" },
 ]
 provides-extras = ["dev", "postgres"]
