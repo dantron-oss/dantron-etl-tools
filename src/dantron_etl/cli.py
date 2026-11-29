@@ -21,6 +21,7 @@ import sys
 import time
 import urllib.request
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -127,6 +128,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--until", action="append", metavar="PIPELINE", help="a chain: run this pipeline and every one before it"
+    )
+    run.add_argument(
+        "--as-of", dest="as_of", type=_a_date, metavar="YYYY-MM-DD",
+        help="the date today() gives, to repeat a past run; left out, today in the project's time_zone",
     )
     run.set_defaults(action=_run)
 
@@ -402,7 +407,7 @@ def _run(arguments: argparse.Namespace) -> int:
 
     if not arguments.write:
         print(f"Preview of {entry.name}: the steps that write are held back.")
-        record = execute(project, entry, "preview", sink=_print_event)
+        record = execute(project, entry, "preview", sink=_print_event, as_of=arguments.as_of)
         return _report(record)
 
     try:
@@ -424,7 +429,9 @@ def _run(arguments: argparse.Namespace) -> int:
         if typed != entry.name:
             return _refuse(f"Nothing was run: you typed {typed!r}, not {entry.name!r}.")
     try:
-        record = execute(project, entry, "real", sink=_print_event, confirm_digest=writes_digest(found))
+        record = execute(
+            project, entry, "real", sink=_print_event, confirm_digest=writes_digest(found), as_of=arguments.as_of
+        )
     except ProjectError as error:
         return _refuse(error)
     return _report(record)
@@ -448,6 +455,14 @@ def _entry(project: Project, asked: str) -> PipelineEntry:
     )
 
 
+def _a_date(text: str) -> date:
+    """A date given on the command line, written YYYY-MM-DD."""
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a date. Write it as YYYY-MM-DD, for example 2026-11-30") from None
+
+
 def _settings(given: Sequence[str]) -> dict[str, str]:
     """``NAME=VALUE`` texts as a mapping. The values stay text; the chain reads each as its kind."""
     from .chains import ChainError
@@ -464,14 +479,19 @@ def _settings(given: Sequence[str]) -> dict[str, str]:
 def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
     """Check a chain and print its plan; with --write, confirm and run it."""
     from .chains import ChainError, load_chain, run_chain
+    from .chains.running import chain_date
+    from .viewer.project import ProjectError
 
     name = arguments.pipeline
     try:
         plan = load_chain(project, name, _settings(arguments.set))
         covered = plan.select(arguments.start_from, arguments.until)
-    except ChainError as error:
+        day, zone = chain_date(project, plan, covered, arguments.as_of)
+    except (ChainError, ProjectError) as error:
         return _refuse(error)
     print(_plan_text(plan, covered))
+    if day is not None:
+        print(f"today() gives {day.isoformat()} in every pipeline ({zone or 'given with --as-of'}).")
     if not arguments.write:
         print(f"Nothing was run. To run it for real: {COMMAND} run {name} --write")
         return 0
@@ -490,6 +510,7 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
         run = run_chain(
             project, name, parameters=_settings(arguments.set), confirm_digest=plan.digest,
             start_from=arguments.start_from, until=arguments.until, report=lambda line: print(line, flush=True),
+            as_of=arguments.as_of,
         )
     except ChainError as error:
         return _refuse(error)

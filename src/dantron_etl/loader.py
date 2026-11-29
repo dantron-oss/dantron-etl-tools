@@ -8,6 +8,7 @@ the frames happen when the step runs.
 """
 
 import difflib
+from datetime import date, datetime
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -30,6 +31,7 @@ def load_pipeline(
     *,
     rules: Mapping[str, Any] | None = None,
     registry: ToolRegistry | None = None,
+    as_of: date | None = None,
 ) -> Pipeline:
     """Build a :class:`Pipeline` from a pipeline document already in memory.
 
@@ -37,6 +39,8 @@ def load_pipeline(
       ``containers``.
     - ``rules``: the values ``${rules.*}`` references are filled from.
     - ``registry``: the tools to look names up in. Defaults to the shipped ``REGISTRY``.
+    - ``as_of``: the date every ``today()`` in the flow gives. A flow that calls ``today()`` must be
+      given one before it runs. When the rules hold an ``as_of`` too, the two must be the same date.
 
     Raises a :class:`ToolError` (usually :class:`PipelineError` or :class:`ConfigError`) naming the
     first fault found. The checks run in a fixed order: the file's keys, duplicate ids, unknown
@@ -46,7 +50,7 @@ def load_pipeline(
 
     Why: docs/design/loading-and-running.md#the-order-of-the-loaders-checks
     """
-    return _load_explained(document, rules, registry, source=None)
+    return _load_explained(document, rules, registry, source=None, as_of=as_of)
 
 
 def _load_explained(
@@ -54,6 +58,7 @@ def _load_explained(
     rules: Mapping[str, Any] | None,
     registry: ToolRegistry | None,
     source: str | None,
+    as_of: date | None = None,
 ) -> Pipeline:
     """Load the document. If it is refused and uses retired names, explain that instead.
 
@@ -63,7 +68,7 @@ def _load_explained(
     Why: docs/design/loading-and-running.md#a-refusal-that-mentions-old-names
     """
     try:
-        return _load_pipeline(document, rules, registry)
+        return _load_pipeline(document, rules, registry, as_of)
     except (ToolError, ExpressionError) as error:
         found = find_renames(document, registry)
         if not any(item.retired for item in found):
@@ -74,7 +79,7 @@ def _load_explained(
             *(f"  - {line}" for line in summarise(found)),
         ]
         try:
-            _load_pipeline(rename_document(document, found), rules, registry)
+            _load_pipeline(rename_document(document, found), rules, registry, as_of)
         except (ToolError, ExpressionError) as remaining:
             lines += ["Once renamed, it is still refused for another reason:", f"  {remaining}"]
         raise type(error)("\n".join(lines)) from error
@@ -84,6 +89,7 @@ def _load_pipeline(
     document: Mapping[str, Any],
     rules: Mapping[str, Any] | None,
     registry: ToolRegistry | None,
+    as_of: date | None = None,
 ) -> Pipeline:
     rules = rules if rules is not None else {}
     active_registry = registry if registry is not None else REGISTRY
@@ -142,7 +148,48 @@ def _load_pipeline(
         for raw in resolved_steps
     )
 
-    return Pipeline(name=document["name"], steps=steps, lanes=lanes, containers=containers, registry=active_registry)
+    if as_of is not None and (not isinstance(as_of, date) or isinstance(as_of, datetime)):
+        raise PipelineError(f"as_of is the date today() gives, written as a date; got {as_of!r}")
+    pipeline = Pipeline(
+        name=document["name"], steps=steps, lanes=lanes, containers=containers, registry=active_registry, as_of=as_of
+    )
+    _refuse_two_dates(pipeline, rules)
+    return pipeline
+
+
+#: The rule a chain passes its date in, which today() must agree with.
+AS_OF_RULE = "as_of"
+
+
+def _refuse_two_dates(pipeline: Pipeline, rules: Mapping[str, Any]) -> None:
+    """Refuse a flow calling today() whose date differs from the ``as_of`` rule it was handed.
+
+    A chain that passes ``as_of`` and a ``today()`` that gave another date would cut two windows in one
+    run. They must agree, so the two can never disagree in a figure.
+    Why: docs/design/expressions.md#today
+    """
+    if pipeline.as_of is None or AS_OF_RULE not in rules:
+        return
+    calling = pipeline.today_steps()
+    if not calling:
+        return
+    given = rules[AS_OF_RULE]
+    if isinstance(given, str):
+        try:
+            given = date.fromisoformat(given)
+        except ValueError:
+            pass
+    if not isinstance(given, date) or isinstance(given, datetime):
+        raise PipelineError(
+            f"step {calling[0]!r} calls today(), and the rule {AS_OF_RULE!r} is {rules[AS_OF_RULE]!r}, which is not a "
+            f"date. today() must equal {AS_OF_RULE}, so {AS_OF_RULE} must be a date, written 2026-11-30"
+        )
+    if given != pipeline.as_of:
+        raise PipelineError(
+            f"step {calling[0]!r} calls today(), which gives {pipeline.as_of.isoformat()} in this run, but the rule "
+            f"{AS_OF_RULE!r} is {given.isoformat()}. The two must be the same date. Run with --as-of "
+            f"{given.isoformat()}, or give {AS_OF_RULE} the date {pipeline.as_of.isoformat()}"
+        )
 
 
 def read_pipeline(
@@ -150,6 +197,7 @@ def read_pipeline(
     *,
     rules: Mapping[str, Any] | None = None,
     registry: ToolRegistry | None = None,
+    as_of: date | None = None,
 ) -> Pipeline:
     """Read a pipeline from a YAML file and build a :class:`Pipeline`.
 
@@ -160,7 +208,7 @@ def read_pipeline(
     import yaml
 
     document = yaml.load(Path(path).read_text(encoding="utf8"), Loader=yaml_loader())
-    return _load_explained(document, rules, registry, source=str(path))
+    return _load_explained(document, rules, registry, source=str(path), as_of=as_of)
 
 
 def yaml_loader() -> Any:

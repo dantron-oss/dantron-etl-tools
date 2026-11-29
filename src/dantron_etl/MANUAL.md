@@ -266,7 +266,16 @@ Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `da
 `parse_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`.
+`format_number`, `uuid5`, `today`.
+
+**The run's date.** `today()` gives the date the run was given, the same in every row and every
+step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
+starts, in the time zone `etl-project.yaml` states (`time_zone: America/New_York`), and saves it with
+the run; `--as-of 2026-11-30` gives a date instead, to repeat a past run. A pipeline calling
+`today()` with neither is refused. A chain reads one date for all its pipelines. When the rules also
+hold `as_of` (as a chain's parameter often does), the two must be the same date or the run is
+refused. A cached frame from a step that calls `today()` carries the date, so a resumed run on
+another date is refused. In Python, give the date to `load_pipeline(..., as_of=date(2026, 11, 30))`.
 
 **Dates.** `months_between(start, end, counting)` and `days_between(start, end, counting)` count
 whole months or days between two dates, signed, with `counting` either `'inclusive'` (both ends

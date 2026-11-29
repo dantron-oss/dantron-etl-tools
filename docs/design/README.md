@@ -68,6 +68,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Types and widths](expressions.md#types-and-widths)
 - [Exact decimals](expressions.md#exact-decimals)
 - [Quoting and literals](expressions.md#quoting-and-literals)
+- [today()](expressions.md#today)
 - [An empty list](expressions.md#an-empty-list)
 - [Refusals](expressions.md#refusals)
 - [A condition sent to a database](expressions.md#a-condition-sent-to-a-database)

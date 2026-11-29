@@ -16,6 +16,7 @@ import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -74,7 +75,8 @@ ROWS_NOT_SAVED = (
     f"Rows are not saved for this pipeline: {SAVE_ROWS} is false in {SETTINGS_FILE}. "
     "Its steps, row counts and columns are."
 )
-_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", SAVE_ROWS, "pipelines")
+TIME_ZONE = "time_zone"
+_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", SAVE_ROWS, TIME_ZONE, "pipelines")
 _ENTRY_KEYS = ("rules", "rules_file", "rules_loader", "focus", SAVE_ROWS)
 _RULES_KEYS = ("rules", "rules_file", "rules_loader")
 _OLD_KEYS = ("rules", "focus")
@@ -127,6 +129,8 @@ class Project:
     chain_folders: tuple[Path, ...] = ()
     # A factory, not a shared default: Python 3.11 refuses a mapping as a dataclass default.
     chains: Mapping[str, ChainEntry] = field(default_factory=lambda: MappingProxyType({}))
+    #: The time zone today() is read in, such as 'America/New_York'. None when the settings state none.
+    time_zone: str | None = None
 
 
 def find_project(start: Path | str) -> Project:
@@ -151,6 +155,7 @@ def load_project(root: Path) -> Project:
     )
     runs = _text(settings, "runs_folder", DEFAULT_RUNS_FOLDER, settings_path)
     save_rows = _save_rows(settings.get(SAVE_ROWS, True), f"'{SAVE_ROWS}' in {settings_path}")
+    time_zone = _time_zone(settings.get(TIME_ZONE), settings_path)
     configured = _configured_pipelines(settings, settings_path)
 
     problems: list[str] = []
@@ -176,7 +181,41 @@ def load_project(root: Path) -> Project:
         problems=tuple(problems),
         chain_folders=chain_folders,
         chains=MappingProxyType(chains),
+        time_zone=time_zone,
     )
+
+
+def _time_zone(value: Any, path: Path | None) -> str | None:
+    """The settings' time zone, checked to be one the computer knows, or None when none is stated."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ProjectError(f"'{TIME_ZONE}' in {path} is {value!r}. Write a time zone name, such as America/New_York.")
+    zone_info(value, f"'{TIME_ZONE}' in {path}")
+    return value
+
+
+def zone_info(name: str, where: str) -> Any:
+    """The time zone called ``name``, or a refusal naming ``where`` it was written."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as error:
+        raise ProjectError(
+            f"{where} is {name!r}, which is not a time zone this computer knows. Write a name from the time zone "
+            f"database, such as America/New_York or Europe/London. On Windows, install the 'tzdata' package."
+        ) from error
+
+
+def today_in(project: Project) -> tuple[date | None, str | None]:
+    """Today's date in the project's time zone, with the zone, or (None, None) when the settings state none.
+
+    This is the one place a clock is read for today(). Why: docs/design/expressions.md#today
+    """
+    if project.time_zone is None:
+        return None, None
+    return datetime.now(zone_info(project.time_zone, f"'{TIME_ZONE}' in {project.settings_path}")).date(), project.time_zone
 
 
 def own_rules(project: Project, entry: PipelineEntry) -> dict[str, Any]:
@@ -219,7 +258,9 @@ def combine_rules(entry: PipelineEntry, own: Mapping[str, Any], given: Mapping[s
     return {**own, **given}
 
 
-def read_entry(project: Project, entry: PipelineEntry, rules: Mapping[str, Any]) -> Pipeline:
+def read_entry(
+    project: Project, entry: PipelineEntry, rules: Mapping[str, Any], as_of: date | None = None
+) -> Pipeline:
     """Load a pipeline with the rule values given, from the project's folder.
 
     The pipeline is read with the working folder set to the project root. A writer checks its output
@@ -227,16 +268,19 @@ def read_entry(project: Project, entry: PipelineEntry, rules: Mapping[str, Any])
     The working folder belongs to the whole process, so a lock is held while it is changed.
     """
     with _CHDIR_LOCK, contextlib.chdir(project.root):
-        return read_pipeline(entry.path, rules=dict(rules))
+        return read_pipeline(entry.path, rules=dict(rules), as_of=as_of)
 
 
-def load_entry(project: Project, entry: PipelineEntry, given: Mapping[str, Any] | None = None) -> Pipeline:
+def load_entry(
+    project: Project, entry: PipelineEntry, given: Mapping[str, Any] | None = None, as_of: date | None = None
+) -> Pipeline:
     """Load a pipeline with its rules, ready to run.
 
-    ``given`` holds rule values a chain hands this run; see :func:`pipeline_rules`. This may run
-    project code. See :func:`read_entry` for the folder the pipeline is read from.
+    ``given`` holds rule values a chain hands this run; see :func:`pipeline_rules`. ``as_of`` is the
+    date today() gives. This may run project code. See :func:`read_entry` for the folder the pipeline is
+    read from.
     """
-    return read_entry(project, entry, pipeline_rules(project, entry, given))
+    return read_entry(project, entry, pipeline_rules(project, entry, given), as_of)
 
 
 # ---------------------------------------------------------------------------

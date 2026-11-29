@@ -57,6 +57,8 @@ class MemberPlan:
     #: What a real run writes, as the viewer and the run command list it, and its digest.
     write_list: tuple[Write, ...]
     digest: str
+    #: The steps that call today(), which takes the chain's one date.
+    dated: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -233,6 +235,7 @@ def _member(project: Project, chain: ChainFile, entry: PipelineEntry, values: Ma
         writes=written,
         write_list=found,
         digest=writes_digest(found),
+        dated=spec.today_steps(),
     )
 
 

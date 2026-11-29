@@ -36,6 +36,14 @@ things; each such release says how to upgrade.
   workbook against the 1,048,575 rows a tab holds, and the folder for files this run would leave
   behind: those stop the run unless `clear_matching_files: true` removes every matching file first.
 
+- **`today()` gives the run's date.** `[due_on] < today()`. The date is read once when a run starts,
+  in the time zone `etl-project.yaml` states (`time_zone: America/New_York`), saved with the run and
+  shown on its page. `dantron-etl run ... --as-of 2026-11-30` gives a date instead, to repeat a past
+  run. A chain reads one date for all its pipelines. When the rules also hold `as_of`, the two must be
+  equal or the run is refused. A cached frame from a step calling `today()` carries the date, so a
+  resumed run on another date is refused. In Python, `load_pipeline(..., as_of=...)` gives the date,
+  and a flow calling `today()` without one is refused before any step runs.
+
 ### Documentation
 
 - **A cookbook recipe splits a cell holding several values into rows**, such as `A; B;C` into three

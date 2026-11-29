@@ -14,8 +14,10 @@ from datetime import date
 from types import MappingProxyType
 from typing import Any
 
+from .config import expression_values
 from .errors import PipelineError, name_choices
 from .contract import column_references_for
+from .expr import calls_today
 from .registry import REGISTRY, ToolRegistry
 
 __all__ = ["Container", "Lane", "Pipeline", "PortRef", "Step"]
@@ -93,6 +95,9 @@ class Pipeline:
     lanes: tuple[Lane, ...] = ()
     containers: tuple[Container, ...] = ()
     registry: ToolRegistry | None = field(default=None, compare=False, repr=False)
+    #: The date every ``today()`` in the flow gives. None until one is given; a run of a flow that calls
+    #: ``today()`` is refused without it. Why: docs/design/expressions.md#today
+    as_of: date | None = field(default=None, compare=False)
     # Lookups built once: step by id, and the readers of each port.
     _by_id: Mapping[str, Step] = field(init=False, compare=False, repr=False)
     _readers: Mapping[PortRef, tuple[PortRef, ...]] = field(init=False, compare=False, repr=False)
@@ -171,7 +176,8 @@ class Pipeline:
         ``target`` is a step id, a :class:`PortRef`, or ``"step.port"``. If the fingerprint saved
         with a cached frame still matches, the flow that made the frame has not changed. For a step
         with several output ports the port name is included too. Each step's ``id``, ``tool``,
-        ``config`` and ``inputs`` are covered; ``lane``, ``stage``, ``why`` and ``container`` are not.
+        ``config`` and ``inputs`` are covered, and ``as_of`` for a step that calls ``today()``;
+        ``lane``, ``stage``, ``why`` and ``container`` are not.
         Refuses an unknown step or port.
 
         It covers the settings, never the data: a frame cached before the source data changed
@@ -182,13 +188,16 @@ class Pipeline:
         step_id, port = self._fingerprint_target(target)
         closure = self.ancestor_closure((step_id,))
 
-        # Sorted by id, so reordering steps in the file does not change the fingerprint.
+        # Sorted by id, so reordering steps in the file does not change the fingerprint. A step that calls
+        # today() is covered with the date it gives, so a frame cut on another day is not taken as this one.
+        dated = set(self.today_steps())
         payload = [
             {
                 "id": step.id,
                 "tool": step.tool,
                 "config": dict(step.config),
                 "inputs": {port: str(ref) for port, ref in step.inputs.items()},
+                **({"as_of": self.as_of} if step.id in dated else {}),
             }
             for step in sorted((self.step(name) for name in closure), key=lambda step: step.id)
         ]
@@ -244,6 +253,15 @@ class Pipeline:
             if step.stage is not None and step.stage not in seen:
                 seen.append(step.stage)
         return tuple(seen)
+
+    def today_steps(self) -> tuple[str, ...]:
+        """Return the ids of the steps whose expressions call ``today()``, in file order."""
+        registry = self.registry if self.registry is not None else REGISTRY
+        return tuple(
+            step.id
+            for step in self.steps
+            if any(calls_today(text) for _, text in expression_values(registry.get(step.tool).config_template(), step.config))
+        )
 
     def column_references(self) -> Mapping[str, Mapping[str, frozenset[str]]]:
         """Return the columns each step's expressions name: ``{step id: {field path: column names}}``.

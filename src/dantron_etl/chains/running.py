@@ -18,12 +18,22 @@ from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from ..loader import AS_OF_RULE
 from ..trace import StepEvent
-from ..viewer.project import Project, ProjectError, combine_rules, load_project, own_rules, read_entry
+from ..viewer.project import (
+    SETTINGS_FILE,
+    Project,
+    ProjectError,
+    combine_rules,
+    load_project,
+    own_rules,
+    read_entry,
+    today_in,
+)
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
 from .chain_file import ChainError, read_chain_file, value_for
 from .plan import ChainPlan, load_chain, open_project
@@ -75,6 +85,8 @@ class ChainRun:
     covered: tuple[str, ...]
     members: tuple[MemberResult, ...]
     saved: Path
+    #: The date today() gave in every pipeline, and the zone it was read in, when a pipeline calls it.
+    as_of: Mapping[str, Any] | None = None
 
     def member(self, name: str) -> MemberResult:
         return next(result for result in self.members if result.pipeline == name)
@@ -91,6 +103,7 @@ def run_chain(
     report: Callable[[str], None] | None = None,
     executor: Callable[[int], Executor] | None = None,
     echo_steps: bool = True,
+    as_of: date | None = None,
 ) -> ChainRun:
     """Run a chain for real and save the run. Returns how each pipeline did.
 
@@ -100,6 +113,10 @@ def run_chain(
     :func:`load_chain` and :meth:`ChainPlan.select`. ``report`` is called with one line each time a
     pipeline starts or ends. ``executor`` makes the pool the pipelines run in, given how many may run
     at once; by default each runs in a new process. ``echo_steps`` prints each step's line as it ends.
+
+    ``as_of`` is the date today() gives. Left out, today's date is read once, in the project's
+    time_zone, before any pipeline starts, and every pipeline gets that one date. When the chain has an
+    ``as_of`` parameter, the two must be the same date.
     """
     project = load_project(open_project(where).root)
     plan = load_chain(project, name, parameters)
@@ -109,6 +126,7 @@ def run_chain(
             f"Look at the plan again and confirm that. Nothing was run."
         )
     covered = plan.select(start_from, until)
+    day, zone = chain_date(project, plan, covered, as_of)
     say = report or (lambda line: None)
     make = executor or _process_pool
     started = _now()
@@ -133,7 +151,16 @@ def run_chain(
                     continue
                 if all(one not in covered or results.get(one, _WAITING).outcome == FINISHED for one in plan.after(member)):
                     say(f"Starting {member}.")
-                    job = (str(project.root), name, member, dict(plan.members[member].given), plan.members[member].digest, echo_steps)
+                    job = (
+                        str(project.root),
+                        name,
+                        member,
+                        dict(plan.members[member].given),
+                        plan.members[member].digest,
+                        echo_steps,
+                        day.isoformat() if day is not None else None,
+                        zone,
+                    )
                     try:
                         running[pool.submit(_run_one, *job)] = member
                     except BrokenProcessPool:
@@ -151,11 +178,50 @@ def run_chain(
         pool.shutdown(wait=False, cancel_futures=True)
         for future, member in running.items():
             results[member] = MemberResult(member, FAILED, message="stopped: the chain's run was interrupted")
-        _save(plan, covered, results, started, "stopped")
+        _save(plan, covered, results, started, "stopped", day, zone)
         raise
     pool.shutdown(wait=True)
     outcome = FINISHED if all(results[member].outcome == FINISHED for member in covered) else FAILED
-    return _save(plan, covered, results, started, outcome)
+    return _save(plan, covered, results, started, outcome, day, zone)
+
+
+def chain_date(
+    project: Project, plan: ChainPlan, covered: Collection[str], as_of: date | None
+) -> tuple[date | None, str | None]:
+    """The one date every today() in the chain gives, and the zone it was read in, before anything runs.
+
+    None when no pipeline run calls today(). Refused when one does and there is no date, or when the
+    chain's ``as_of`` parameter holds another date. Why: docs/design/expressions.md#today
+    """
+    dated = [(member, plan.members[member].dated[0]) for member in covered if plan.members[member].dated]
+    if not dated:
+        return None, None
+    day, zone = (as_of, None) if as_of is not None else today_in(project)
+    member, step = dated[0]
+    if day is None:
+        raise ChainError(
+            f"{member} calls today() at step {step}, and the project states no time zone to read today's date in. "
+            f"Add a line such as 'time_zone: America/New_York' to {SETTINGS_FILE}, or give the date with --as-of "
+            f"2026-11-30. Nothing was run."
+        )
+    named = plan.values.get(AS_OF_RULE)
+    if named is not None:
+        _same_date(day, named, f"{member} calls today() at step {step}")
+    return day, zone
+
+
+def _same_date(day: date, named: Any, who: str) -> None:
+    """Refuse an ``as_of`` parameter that is not the date today() gives."""
+    if isinstance(named, str):
+        try:
+            named = date.fromisoformat(named)
+        except ValueError:
+            pass
+    if not isinstance(named, date) or isinstance(named, datetime) or named != day:
+        raise ChainError(
+            f"{who}, which gives {day.isoformat()}, and the chain's parameter {AS_OF_RULE} is {named!s}. The two must "
+            f"be the same date. Run with --as-of {named!s}, or set {AS_OF_RULE} to {day.isoformat()}. Nothing was run."
+        )
 
 
 _OK = MemberResult("", FINISHED)
@@ -167,13 +233,25 @@ def _process_pool(size: int) -> Executor:
     return ProcessPoolExecutor(max_workers=size, mp_context=multiprocessing.get_context("spawn"), max_tasks_per_child=1)
 
 
-def _run_one(root: str, chain: str, member: str, given: dict[str, Any], digest: str, echo: bool) -> dict[str, Any]:
+def _run_one(
+    root: str,
+    chain: str,
+    member: str,
+    given: dict[str, Any],
+    digest: str,
+    echo: bool,
+    as_of: str | None = None,
+    zone: str | None = None,
+) -> dict[str, Any]:
     """Run one pipeline of a chain for real. Runs in a worker: takes and returns plain values only."""
     project = load_project(Path(root))
     entry = project.pipelines[member]
     sink = _echo(member) if echo else None
+    day = date.fromisoformat(as_of) if as_of is not None else None
     try:
-        record = execute(project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain)
+        record = execute(
+            project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day, as_of_zone=zone
+        )
     except ProjectError as refusal:
         return {"outcome": REFUSED, "message": str(refusal)}
     return _record_fields(record)
@@ -237,6 +315,7 @@ def run_member(
     parameters: Mapping[str, Any] | None = None,
     *,
     logger: Any = None,
+    as_of: date | None = None,
 ) -> RunRecord:
     """Run one pipeline of a chain for real with the chain's parameter values, and save the run.
 
@@ -244,6 +323,10 @@ def run_member(
     :func:`load_chain` first: this runs the one pipeline and checks only that it is in the chain and
     that the values fit. ``logger`` receives each step's message (anything with ``info``, ``warning``
     and ``error``). Returns the run's record; its ``outcome`` is ``"finished"`` when it worked.
+
+    ``as_of`` is the date today() gives; left out, today in the project's time_zone. A scheduler running
+    a chain's pipelines as separate tasks should read the date once and pass it to every task, so a
+    chain running across midnight still has one date.
     """
     from ..runner import logging_sink
 
@@ -269,7 +352,13 @@ def run_member(
     spec = read_entry(project, entry, combine_rules(entry, own_rules(project, entry), given))
     digest = writes_digest(writes(spec, project.root))
     sink = logging_sink(logger) if logger is not None else None
-    return execute(project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain)
+    day, zone = (as_of, None) if as_of is not None else today_in(project)
+    dated = spec.today_steps()
+    if dated and day is not None and values.get(AS_OF_RULE) is not None:
+        _same_date(day, values[AS_OF_RULE], f"{pipeline} calls today() at step {dated[0]}")
+    return execute(
+        project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day, as_of_zone=zone
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +367,13 @@ def run_member(
 
 
 def _save(
-    plan: ChainPlan, covered: tuple[str, ...], results: Mapping[str, MemberResult], started: str, outcome: str
+    plan: ChainPlan,
+    covered: tuple[str, ...],
+    results: Mapping[str, MemberResult],
+    started: str,
+    outcome: str,
+    day: date | None = None,
+    zone: str | None = None,
 ) -> ChainRun:
     stopped = MemberResult("", NOT_STARTED, message="not started: the chain's run stopped first")
     members = tuple(
@@ -299,6 +394,7 @@ def _save(
         covered=covered,
         members=members,
         saved=target,
+        as_of={"date": day.isoformat(), "time_zone": zone, "given": zone is None} if day is not None else None,
     )
     data = {key: value for key, value in asdict(run).items() if key != "saved"}
     incoming = folder / f".{target.name}.incoming"

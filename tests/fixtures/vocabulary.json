@@ -51,6 +51,7 @@
     "split_part": 3,
     "starts_with": 2,
     "substr": "2 or 3",
+    "today": 0,
     "trim": 1,
     "upper": 1,
     "uuid5": 2,

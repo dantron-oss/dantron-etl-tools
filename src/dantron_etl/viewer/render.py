@@ -390,6 +390,11 @@ def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) 
     started = (run or {}).get("started")
     if started:
         figures.append(("Last run", str(started)[:16].replace("T", " ")))
+    dated = (run or {}).get("as_of") or ({"date": trace.as_of.isoformat()} if trace.as_of is not None else None)
+    if dated:
+        # The date every today() in the run gave, and where it came from.
+        where = dated.get("time_zone") or ("given with --as-of" if dated.get("given") else None)
+        figures.append(("today() is", f"{dated['date']}" + (f" ({where})" if where else "")))
     return "".join(f'<div class="stat"><span>{_e(label)}</span><b>{value}</b></div>' for label, value in figures)
 
 
