@@ -1,7 +1,8 @@
 """ReadTable: read the rows of one named database table onto the `rows` port.
 
-The step names a schema and a table, never a query. `columns` reads only some columns, and `where`
-asks the database for only the rows a condition keeps, so a large table is not read in full.
+The step names a schema and a table, never a query. `columns` reads only some columns, `where`
+asks the database for only the rows a condition keeps, and `where_in` for only the rows whose key is
+among the keys on the `keys` port, so a large table is not read in full.
 `connection` names an environment variable that holds the address. Column types come from the
 values; an empty read is typed from the table's definition. A Postgres numeric arrives exact, at its
 declared places when it states them.
@@ -9,15 +10,17 @@ declared places when it states them.
 Why: docs/design/tools.md#read_table
 """
 
+import json
 import sqlite3
 from collections.abc import Mapping, Sequence, Set
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, Final
 
 import polars as pl
 
 from ..column_types import DECLARED_DTYPE, EXACT_DIGITS, exact_dtype, exact_from_text
 from ..db import (
+    ConditionColumn,
     RowLoader,
     driver_for,
     open_connection,
@@ -39,11 +42,25 @@ from ..authoring import (
     compile_predicate_for,
     example_database,
     references,
+    require_columns,
     sql_condition_for,
 )
 
 _EXAMPLE_CONNECTION = "SOURCE_DATABASE_URL"
 _EXAMPLE_URI = "file:read_table_example?mode=memory&cache=shared"
+
+
+#: The kinds of value a key may be, named as a refusal names them. A whole number pairs with an exact
+#: decimal, as in join. Why: docs/design/sql-target.md#keys-from-an-earlier-step
+_KEY_KINDS: Final[dict[str, str]] = {
+    "whole": "whole numbers",
+    "decimal": "exact decimals",
+    "text": "text",
+    "date": "dates",
+}
+_KIND_OF_COLUMN: Final[dict[str, str]] = {"Int64": "whole", "Decimal": "decimal", "String": "text", "Date": "date"}
+_POSTGRES_ARRAYS: Final[dict[str, str]] = {"whole": "bigint[]", "decimal": "numeric[]", "text": "text[]", "date": "date[]"}
+_KEYS_PORT: Final[str] = "keys"
 
 
 class ReadTable:
@@ -97,7 +114,32 @@ class ReadTable:
                 required=False,
                 default=None,
             ),
+            "where_in": ConfigField(
+                type="object",
+                description="Read only the rows whose key is among the keys on the `keys` port, which then "
+                "has to be wired to an earlier step. Left out, the step has no input.",
+                required=False,
+                default=None,
+                fields={
+                    "column": ConfigField(
+                        type="string",
+                        description="The table's column to match, such as 'order_id'.",
+                        required=True,
+                        non_empty=True,
+                    ),
+                    "key": ConfigField(
+                        type="string",
+                        description="The column on the `keys` port holding the values to match, such as 'order_id'.",
+                        required=True,
+                        non_empty=True,
+                    ),
+                },
+            ),
         }
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> Sequence[str]:
+        """`keys` when the step matches rows to keys from an earlier step; otherwise none."""
+        return (_KEYS_PORT,) if config.get("where_in") is not None else ()
 
     def help(self) -> ToolHelp:
         return ToolHelp(
@@ -106,7 +148,7 @@ class ReadTable:
                 "column typed by the values it holds. On a large table, 'columns' and 'where' make the "
                 "database send only the columns and rows the flow needs, instead of the whole table."
             ),
-            examples=(_reads_a_table_example(), _reads_part_of_a_table_example()),
+            examples=(_reads_a_table_example(), _reads_part_of_a_table_example(), _reads_rows_for_keys_example()),
             notes=(
                 "'connection' names an environment variable that holds the address, so the address "
                 "and its password never sit in the pipeline file.",
@@ -152,6 +194,17 @@ class ReadTable:
                 "After the read, every row is tested against 'where' again. A row the condition does not "
                 "keep stops the step, naming the rows: the database and this library disagreed.",
                 "'where' works on SQLite, and on Postgres through psycopg. A connection opened by another driver is refused.",
+                "'where_in' reads only the rows whose 'column' holds one of the values in the 'key' column of "
+                "the `keys` port, for a table with no date to cut a window by. Each row arrives once, however "
+                "many times its key appears. With 'where' too, a row must meet both.",
+                "'where_in' pairs keys as join does: a blank key matches nothing, and a blank in the table's "
+                "column is matched by no key. No keys at all reads no rows, with the table's columns and types.",
+                "The key column and the table's column must hold the same kind of value: whole numbers, text, "
+                "exact decimals or dates. A whole number pairs with an exact decimal. A float key, or a key of "
+                "another kind than the column, is refused before a row is read: convert it first, with "
+                "cast_columns or a formula.",
+                "The keys go to the database in one statement, however many there are. Every row that arrives "
+                "is checked against the keys again, and a row that matches none stops the step.",
             ),
             field_help={
                 "connection": "For example 'SOURCE_DATABASE_URL'. Set that variable in the environment "
@@ -162,6 +215,8 @@ class ReadTable:
                 "refused, listing the names it has.",
                 "where": "For example [posted_on] >= ${rules.window_start} and [status] in ('open', "
                 "'paid'). It is the same language as filter's predicate, with fewer things allowed.",
+                "where_in": "For example {column: order_id, key: order_id}, with the step's inputs saying "
+                "keys: cleaned.rows. With 'columns', 'column' must be one of them.",
             },
         )
 
@@ -181,6 +236,12 @@ class ReadTable:
                 raise ConfigError(
                     f"config field 'columns' names {', '.join(map(repr, repeated))} more than once; name each column once"
                 )
+        where_in = config["where_in"]
+        if where_in is not None and listed is not None and where_in["column"] not in listed:
+            raise ConfigError(
+                f"config field 'where_in.column' matches [{where_in['column']}], which 'columns' does not read. "
+                f"Add it to 'columns', so each row on the page shows the key it was read for"
+            )
         if config["where"] is not None:
             # The shape of the condition does not depend on the database, so it is checked here, before
             # any connection opens. Which database, and the columns' types, are checked when it runs.
@@ -198,12 +259,16 @@ class ReadTable:
         return {"where": frozenset()} if config.get("where") is not None else {}
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        return None
+        """Refuse a key column the `keys` port does not have, or one holding a kind of value keys cannot be."""
+        if config["where_in"] is not None:
+            _key_kind(inputs[_KEYS_PORT], config["where_in"]["key"])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         uri = resolve_connection_uri(config["connection"], "connection")
-        schema, table, where = config["schema"], config["table"], config["where"]
+        schema, table, where, where_in = config["schema"], config["table"], config["where"], config["where_in"]
         qualified = qualified_name(schema, table)
+        keys = None if where_in is None else _keys(inputs[_KEYS_PORT], where_in["key"])
+        narrowed = where is not None or where_in is not None
         with open_connection(uri) as connection:
             available = probe_columns(connection, qualified)
             columns = _chosen_columns(config["columns"], available, qualified)
@@ -215,28 +280,41 @@ class ReadTable:
             for name, (digits, places) in numeric.items():
                 _refuse_places_past_the_limit(name, digits, places, qualified)
             # Every row decides the type, not a sample. Why: docs/design/tools.md#read_table
-            if where is None:
+            if not narrowed:
                 query = select_statement(qualified, columns, set(numeric), every_column=config["columns"] is None)
                 frame = pl.read_database(query, connection, infer_schema_length=None)
             else:
-                reader, condition = _condition(connection, where, available, schema, table, qualified)
+                reader = _reader(connection, "where_in" if where is None else "where")
+                described = reader.condition_columns(connection, schema, table)
+                clauses: list[str] = []
+                parameters: list[Any] = []
+                if where is not None:
+                    condition = _condition(reader, described, where, available, qualified)
+                    clauses.append(condition.sql)
+                    parameters.extend(condition.parameters)
+                if where_in is not None and keys is not None:
+                    clause, values = _keys_clause(reader, described, where_in, keys, available, qualified)
+                    clauses.append(clause)
+                    parameters.append(values)
                 query = select_statement(
-                    qualified, columns, set(numeric), condition=condition.sql, dialect=reader.dialect
+                    qualified, columns, set(numeric), condition=" and ".join(clauses), dialect=reader.dialect
                 )
                 frame = pl.read_database(
                     query,
                     connection,
                     infer_schema_length=None,
-                    execute_options={reader.parameters_option: list(condition.parameters)},
+                    execute_options={reader.parameters_option: parameters},
                 )
             frame = exact_from_numeric_text(frame, numeric, qualified)
-            if frame.height == 0 or where is not None:
+            if frame.height == 0 or narrowed:
                 # A column with no value in the rows read takes its type from the table, so a narrow
                 # window has the types a wide one has. Why: docs/design/sql-target.md#types-of-a-narrow-read
                 frame = _typed_from_the_table(frame, connection, schema, table)
         frame = exact_at_full_width(frame)
         if where is not None:
             _refuse_rows_the_condition_does_not_keep(frame, where, qualified)
+        if where_in is not None and keys is not None:
+            _refuse_rows_matching_no_key(frame, where_in["column"], keys, qualified)
         return Ports({"rows": frame})
 
 
@@ -253,23 +331,27 @@ def _chosen_columns(listed: Sequence[str] | None, available: Sequence[str], qual
     return tuple(listed)
 
 
+def _reader(connection: Any, field: str) -> RowLoader:
+    """The driver's own reader, which knows how to write a condition for it, or a refusal naming ``field``."""
+    try:
+        return driver_for(connection)
+    except ConfigError:
+        raise ConfigError(
+            f"config field {field!r} needs a SQLite connection or a Postgres connection through psycopg. This "
+            f"connection was opened by another driver, which happens when psycopg is not installed: install "
+            f"'psycopg', or leave {field!r} out and narrow the rows after the read"
+        ) from None
+
+
 def _condition(
-    connection: Any, where: str, available: Sequence[str], schema: str | None, table: str, qualified: str
-) -> tuple[RowLoader, SqlCondition]:
+    reader: RowLoader, described: Mapping[str, ConditionColumn], where: str, available: Sequence[str], qualified: str
+) -> SqlCondition:
     """The condition as SQL for this database, after checking each column it tests, before a row is read.
 
     Each column must be one the database compares the way this library does. The condition is then
     compiled against the types the table declares, so a date compared with text, say, is refused here
     rather than after reading a million rows.
     """
-    try:
-        reader = driver_for(connection)
-    except ConfigError:
-        raise ConfigError(
-            "config field 'where' needs a SQLite connection or a Postgres connection through psycopg. This "
-            "connection was opened by another driver, which happens when psycopg is not installed: install "
-            "'psycopg', or leave 'where' out and put a filter step after the read"
-        ) from None
     tested = sorted(references(where))
     missing = [name for name in tested if name not in available]
     if missing:
@@ -277,7 +359,6 @@ def _condition(
             f"config field 'where' tests {', '.join(f'[{name}]' for name in missing)}, which table {qualified!r} "
             f"does not have; the table has: {', '.join(available)}"
         )
-    described = reader.condition_columns(connection, schema, table)
     declared: dict[str, pl.DataType] = {}
     for name in tested:
         column = described.get(name)
@@ -291,7 +372,151 @@ def _condition(
         # A numeric with no places stated is checked as a whole number: only its kind matters here.
         declared[name] = exact_dtype(column.places or 0) if column.type_name == "Decimal" else DECLARED_DTYPE[column.type_name]
     compile_predicate_for(pl.DataFrame(schema=declared), where, "where")
-    return reader, sql_condition_for(where, "where", reader.dialect, declared)
+    return sql_condition_for(where, "where", reader.dialect, declared)
+
+
+def _key_kind(frame: pl.DataFrame, key: str) -> str | None:
+    """The kind of value the key column holds, or None for a column with no value of any kind (type Null).
+
+    Refuses a column the port does not have, and one holding a kind of value keys cannot be.
+    """
+    require_columns(frame, [key], "where_in.key", _KEYS_PORT)
+    dtype = frame.schema[key]
+    if dtype == pl.Null:
+        return None
+    if dtype.is_integer():
+        return "whole"
+    if isinstance(dtype, pl.Decimal):
+        return "decimal"
+    if dtype in (pl.String, pl.Categorical) or isinstance(dtype, pl.Enum):
+        return "text"
+    if dtype == pl.Date:
+        return "date"
+    advice = (
+        "A float cannot be matched exactly: convert it to whole numbers or text first"
+        if dtype.is_float()
+        else "Convert it first"
+    )
+    raise ConfigError(
+        f"config field 'where_in.key' names column {key!r} on port {_KEYS_PORT!r}, which holds {dtype}. Keys are "
+        f"{', '.join(_KEY_KINDS.values())}. {advice}, with cast_columns or a formula"
+    )
+
+
+def _keys(frame: pl.DataFrame, key: str) -> pl.Series:
+    """Each distinct key once, blanks left out: a blank key matches nothing, as in join."""
+    kind = _key_kind(frame, key)
+    values = frame[key].drop_nulls().unique()
+    if kind == "whole":
+        held = values.cast(pl.Int64, strict=False)
+        if held.null_count():
+            unheld = frame.filter(pl.col(key).is_not_null() & pl.col(key).cast(pl.Int64, strict=False).is_null())
+            raise DataError(
+                f"column {key!r} on port {_KEYS_PORT!r} holds whole numbers too large or too small for any "
+                f"database column, which holds them in 64 bits",
+                offending=unheld,
+                total=frame.height,
+            )
+        return held
+    return values.cast(pl.String) if kind == "text" else values
+
+
+def _keys_clause(
+    reader: RowLoader,
+    described: Mapping[str, ConditionColumn],
+    where_in: Mapping[str, str],
+    keys: pl.Series,
+    available: Sequence[str],
+    qualified: str,
+) -> tuple[str, Any]:
+    """The clause that keeps a row whose column holds one of ``keys``, and the one value that carries them all.
+
+    One value, so any number of keys fits in one statement: an array on Postgres, a JSON list on SQLite.
+    Why: docs/design/sql-target.md#keys-from-an-earlier-step
+    """
+    name = where_in["column"]
+    if name not in available:
+        raise ConfigError(
+            f"config field 'where_in.column' names [{name}], which table {qualified!r} does not have; the table "
+            f"has: {', '.join(available)}"
+        )
+    column = described.get(name)
+    column_kind = None if column is None or column.type_name is None else _KIND_OF_COLUMN.get(column.type_name)
+    if column_kind is None:
+        spelling = column.spelling if column is not None else "a type this database does not state"
+        raise ConfigError(
+            f"config field 'where_in.column' matches [{name}], which is {spelling} in table {qualified!r}. Keys are "
+            f"matched only in a column of {', '.join(_KEY_KINDS.values())} the database compares as this library "
+            f"does. Read without 'where_in' and join to the keys after the read instead"
+        )
+    key_kind = _kind_of_keys(keys)
+    if key_kind is not None and key_kind != column_kind and {key_kind, column_kind} != {"whole", "decimal"}:
+        raise ConfigError(
+            f"config field 'where_in' matches [{name}], which holds {_KEY_KINDS[column_kind]} in table "
+            f"{qualified!r}, with column {where_in['key']!r} on port {_KEYS_PORT!r}, which holds "
+            f"{_KEY_KINDS[key_kind]}. They would never be equal. Convert the keys first, with cast_columns or a "
+            f"formula"
+        )
+    quoted = '"' + name.replace('"', '""') + '"'
+    if reader.dialect == "postgres":
+        array = _POSTGRES_ARRAYS[key_kind or column_kind]
+        return f"({quoted.replace('%', '%%')} = any(%s::{array}))", keys.to_list()
+    if key_kind == "decimal":
+        raise ConfigError(
+            f"config field 'where_in' matches [{name}] with column {where_in['key']!r} on port {_KEYS_PORT!r}, "
+            f"which holds exact decimals. SQLite holds no exact decimals, so it cannot compare them exactly. "
+            f"Convert the keys to whole numbers first, with cast_columns"
+        )
+    collation = " COLLATE BINARY" if column_kind == "text" else ""
+    return f"({quoted}{collation} in (select value from json_each(?)))", json.dumps(keys.to_list())
+
+
+def _kind_of_keys(keys: pl.Series) -> str | None:
+    if keys.dtype == pl.Null:
+        return None
+    if keys.dtype == pl.Int64:
+        return "whole"
+    if isinstance(keys.dtype, pl.Decimal):
+        return "decimal"
+    return "text" if keys.dtype == pl.String else "date"
+
+
+def _refuse_rows_matching_no_key(frame: pl.DataFrame, column: str, keys: pl.Series, qualified: str) -> None:
+    """Stop when the database sent a row whose column matches none of the keys.
+
+    Why: docs/design/sql-target.md#every-row-is-tested-again
+    """
+    if frame.height == 0:
+        return
+    values = frame[column]
+    if keys.dtype == pl.Null or keys.len() == 0 or values.dtype == pl.Null:
+        matched = pl.Series([False] * frame.height)
+    elif isinstance(values.dtype, pl.Decimal) or isinstance(keys.dtype, pl.Decimal):
+        # By their digits, so no value is brought to other places, where it might no longer fit.
+        matched = _digits(values).is_in(_digits(keys).implode()).fill_null(False)
+    else:
+        matched = values.is_in(keys.implode()).fill_null(False)
+    if matched.all():
+        return
+    outside = frame.filter(~matched)
+    raise DataError(
+        f"table {qualified!r} sent {outside.height} of {frame.height} rows whose [{column}] matches none of the keys: "
+        f"the database matched the keys differently from this library, so its rows cannot be trusted. Leave "
+        f"'where_in' out and join to the keys after the read",
+        offending=outside,
+        total=frame.height,
+    )
+
+
+def _digits(numbers: pl.Series) -> pl.Series:
+    """Each whole number or exact decimal as its plain digits, without trailing zeros: 5.00 and 5 are both '5'."""
+    trimmed = (
+        pl.when(pl.col("n").str.contains(".", literal=True))
+        .then(pl.col("n").str.replace(r"0+$", "").str.replace(r"\.$", ""))
+        .otherwise(pl.col("n"))
+    )
+    # An exact decimal or a whole number has no negative zero, so -0.00 is written 0.00 and becomes '0'.
+    return pl.DataFrame({"n": numbers.cast(pl.String)}).select(trimmed)["n"]
 
 
 def _refuse_rows_the_condition_does_not_keep(frame: pl.DataFrame, where: str, qualified: str) -> None:
@@ -488,6 +713,26 @@ def _reads_part_of_a_table_example() -> WorkedExample:
         explanation="The database sends only the three columns listed, and only the rows where the region is "
         "north and the amount at least 10. The note column, and the other rows, never leave the database.",
         inputs=Ports({}),
+        outputs=outputs,
+        setup=_example_database,
+    )
+
+
+def _reads_rows_for_keys_example() -> WorkedExample:
+    inputs = Ports({"keys": pl.DataFrame({"wanted": [4, 2, 4, None, 9]})})
+    outputs = Ports({"rows": pl.DataFrame({"key": [2, 4], "region": ["south", "north"], "amount": [75.0, 120.0]})})
+    return WorkedExample(
+        scenario="read only the rows for keys an earlier step found",
+        configuration={
+            "connection": _EXAMPLE_CONNECTION,
+            "table": "payments",
+            "columns": ["key", "region", "amount"],
+            "where_in": {"column": "key", "key": "wanted"},
+        },
+        explanation="The `keys` port holds the keys wanted. The database sends only the rows whose key is one of "
+        "them. Key 4 is asked for twice and arrives once. The blank key matches nothing, and key 9 is not in "
+        "the table, so it brings no row.",
+        inputs=inputs,
         outputs=outputs,
         setup=_example_database,
     )

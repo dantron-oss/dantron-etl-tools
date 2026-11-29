@@ -770,6 +770,24 @@ Each of these has caught a real pipeline.
   `[qty] > 1.5`.
 - **With `columns`, `where` may test only columns that `columns` reads**, so each row on the page
   shows why it was kept.
+- **A table with no date to cut a window by: read the rows for the keys you have.** `where_in`
+  matches a column of the table against a column of an earlier step's rows, wired to the `keys`
+  port. It pairs keys as `join` does, and works together with `where`:
+
+  ```yaml fragment
+  - id: amounts
+    tool: read_table
+    inputs: {keys: cleaned.rows}
+    config:
+      connection: SOURCE_DATABASE_URL
+      table: settlements
+      where_in: {column: order_id, key: order_id}
+      where: "[kind] = 'card'"
+  ```
+
+  Both columns must hold the same kind of value: whole numbers, text, exact decimals or dates. Keys
+  that arrive as floats, or as text like `ORD-1042` against a number column, are refused: convert
+  them in a step before the read.
 - **A window hides what is outside it.** When a later step looks rows up in the window, a key whose
   row fell outside it looks exactly like a key with no row at all. Put an `assert_rows` on the rows
   being looked up, checking that each one's date falls inside the window, so a miss stops the run

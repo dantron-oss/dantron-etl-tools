@@ -109,6 +109,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Null in a list](sql-target.md#null-in-a-list)
 - [Every row is tested again](sql-target.md#every-row-is-tested-again)
 - [Types of a narrow read](sql-target.md#types-of-a-narrow-read)
+- [Keys from an earlier step](sql-target.md#keys-from-an-earlier-step)
 - [`columns` and `where` together](sql-target.md#columns-and-where-together)
 - [A window hides what is outside it](sql-target.md#a-window-hides-what-is-outside-it)
 
