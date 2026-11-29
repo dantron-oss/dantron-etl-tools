@@ -20,6 +20,11 @@ things; each such release says how to upgrade.
   `[partner] in ${rules.partners}`. `[A, B]` still works. Each value is read as the kind the
   default's values are.
 
+### Documentation
+
+- **A cookbook recipe splits a cell holding several values into rows**, such as `A; B;C` into three
+  rows, with `regex_extract_groups` and `all_matches`. No new tool was needed.
+
 ### Changed
 
 - **A list rule may be empty.** `--set partners=`, or `partners: []` in a rules file, used to be
