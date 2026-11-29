@@ -103,6 +103,12 @@ give, and only for that run.
 - Change one for a run: `dantron-etl run month_end --set period=2026-12`.
 - The value given is read as the same kind as the default: a date where the default is a date, a
   number where it is a number, text where it is text. A value of another kind is refused.
+- A parameter whose default is a list holds several values in one run. Give them between
+  semicolons, `--set partners="A;B"`, or as `--set partners="[A, B]"`. A pipeline uses them as
+  `[partner] in ${rules.partners}`. Each value is read as the kind the default's values are, and
+  stays text where the default is empty.
+- `--set partners=` gives the list no values. That is allowed: `in` then keeps no row, and `not in`
+  keeps every row that has a value. A blank value between two semicolons (`A;;B`) is refused.
 - A parameter no pipeline uses is refused, so a misspelt name cannot quietly do nothing.
 - The plan says which pipelines use each value, and which own setting it replaces.
 - Each pipeline's saved run records the chain and the values it was given.

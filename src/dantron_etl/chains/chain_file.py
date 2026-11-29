@@ -226,7 +226,7 @@ _KIND_WORDS = {
     "true or false": "true or false",
     "date": "a date, written 2026-11-30",
     "date and time": "a date and time, written 2026-11-30 09:00:00",
-    "list": "a list, written [A, B]",
+    "list": "a list, written A;B or [A, B]",
 }
 
 
@@ -257,7 +257,9 @@ def value_for(name: str, default: Any, given: Any, where: str) -> Any:
     """
     wanted = _kind(default)
     value = given
-    if isinstance(given, str) and wanted not in (None, "text"):
+    if isinstance(given, str) and wanted == "list" and not given.lstrip().startswith("["):
+        value = _listed(name, default, given, where)
+    elif isinstance(given, str) and wanted not in (None, "text"):
         value = read_value(given)
     if wanted == "number" and _kind(value) == "whole number":
         value = float(value)
@@ -267,6 +269,38 @@ def value_for(name: str, default: Any, given: Any, where: str) -> Any:
             f"and the value given, {given!r}, is not. Give {_KIND_WORDS[wanted or 'text']}."
         )
     return value
+
+
+def _listed(name: str, default: list[Any], given: str, where: str) -> list[Any]:
+    """A list written as values between semicolons, ``A;B``. Blank text is the empty list.
+
+    Each value is read as the kind the default's values are, so ``2026-11-30;2026-12-31`` gives dates
+    where the default holds dates. With an empty default, or one mixing kinds, each value stays text.
+    A blank value between two semicolons is refused: it is more likely a slip than a value.
+    """
+    if not given.strip():
+        return []
+    pieces = [piece.strip() for piece in given.split(";")]
+    if "" in pieces:
+        raise ChainError(
+            f"The parameter {name} in {where} was given {given!r}, which has a blank value between "
+            f"semicolons. Write the values as A;B, with nothing blank, or write nothing for no values."
+        )
+    kinds = {_kind(item) for item in default}
+    if len(kinds) != 1 or kinds == {"text"}:
+        return pieces
+    (kind,) = kinds
+    listed = []
+    for piece in pieces:
+        try:
+            listed.append(value_for(name, default[0], piece, where))
+        except ChainError:
+            raise ChainError(
+                f"The parameter {name} in {where} is a list of values that are each {_KIND_WORDS[kind or 'text']} "
+                f"(its default is {default!r}), and {piece!r} in the value given, {given!r}, is not. Give "
+                f"{_KIND_WORDS[kind or 'text']} for each value."
+            ) from None
+    return listed
 
 
 def read_value(text: str) -> Any:

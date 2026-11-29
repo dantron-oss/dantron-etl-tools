@@ -303,6 +303,16 @@ works out itself.
 - **Words from other languages** (`AND`, `<>`, `&&`, `like`, `if(`) get a hint, but only after the parser
   has refused the text, matched as whole words outside quotes and brackets.
 
+## An empty list
+
+`[code] in ()` is allowed. It is what a list parameter with no values gives, such as no partners to
+catch up this week. `in ()` is false and `not in ()` true, and both are null on a null, as `in` is
+with any list. So a `filter` drops a null row either way, as it does for `not in ('A')`.
+
+It is built by hand, not with polars' `is_in([])`. Inside a filter, polars 1.44 drops the null test
+from `~is_in([])` and keeps the null rows that the same expression marks null everywhere else. A
+test in `test_rule_values.py` runs both through `filter` and fails if they part.
+
 ## Refusals
 
 There is one error, `ExpressionError`, a `ValueError` subclass so callers that already treat bad input

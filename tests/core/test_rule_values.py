@@ -13,6 +13,8 @@ import polars as pl
 import pytest
 
 from dantron_etl import PipelineError, load_pipeline
+from dantron_etl.authoring import Ports, run_tool
+from dantron_etl.tools.filter import Filter
 from dantron_etl.expr import compile_expr
 
 
@@ -70,10 +72,33 @@ class TestInsideQuotesInAnExpression:
 
 
 class TestOutsideQuotesInAnExpression:
-    def test_an_empty_list_is_refused_because_in_would_match_nothing(self) -> None:
-        with pytest.raises(PipelineError) as raised:
-            _predicate("[code] in ${rules.codes}", codes=[])
-        assert "'codes'" in str(raised.value) and "empty" in str(raised.value)
+    def test_an_empty_list_keeps_no_row_with_in(self) -> None:
+        """A list parameter with nothing in it is a normal week, such as no partners to catch up."""
+        resolved = _predicate("[code] in ${rules.codes}", codes=[])
+
+        assert resolved == "[code] in ()"
+        assert pl.DataFrame({"code": ["A", None]}).filter(compile_expr(resolved)).height == 0
+
+    def test_the_mirror_an_empty_list_keeps_every_row_with_a_value_with_not_in(self) -> None:
+        resolved = _predicate("[code] not in ${rules.codes}", codes=[])
+
+        kept = pl.DataFrame({"code": ["A", None, "B"]}).filter(compile_expr(resolved))
+        assert kept["code"].to_list() == ["A", "B"]
+
+    @pytest.mark.parametrize("negated", [False, True])
+    def test_the_filter_tool_sends_a_null_where_a_list_with_values_sends_it(self, negated: bool) -> None:
+        """polars drops the null test from `~is_in([])` inside a filter. The null row must still go to `false`."""
+        word = "not in" if negated else "in"
+        frame = pl.DataFrame({"code": ["A", None, "B"]})
+
+        def routed(predicate: str) -> tuple[list[Any], list[Any]]:
+            result = run_tool(Filter(), Ports({"rows": frame}), {"predicate": predicate})
+            return result["true"]["code"].to_list(), result["false"]["code"].to_list()
+
+        empty_true, empty_false = routed(f"[code] {word} ()")
+        _, listed_false = routed(f"[code] {word} ('Z')")
+        assert None in empty_false and None in listed_false and None not in empty_true
+        assert empty_true == (["A", "B"] if negated else [])
 
     def test_a_list_of_one_is_still_a_list(self) -> None:
         resolved = _predicate("[code] in ${rules.codes}", codes=["A"])

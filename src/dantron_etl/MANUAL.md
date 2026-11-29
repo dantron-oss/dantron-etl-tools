@@ -520,6 +520,10 @@ Each of these has caught a real pipeline.
   the boolean before the loader saw it. That is refused by name at load rather than resolved to the
   five characters `False`, which would match nothing while reporting success. Quote the value in
   the rules file.
+- **A list rule is written as a list after `in`.** `[partner] in ${rules.partners}` with
+  `partners: [A, B]` becomes `[partner] in ('A', 'B')`. An empty list is allowed and becomes
+  `in ()`, which keeps no row; `not in ()` keeps every row with a value. A chain parameter holding a
+  list takes `--set partners="A;B"` for one run, and `--set partners=` for none.
 - **A reference that is the whole field takes the rule's value and its type, in any field.** A list
   stays a list, a number stays a number, and a string arrives exactly as written — including a
   string that is itself an expression, which is how a whole predicate can be stated as a rule.

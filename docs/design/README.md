@@ -68,6 +68,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Types and widths](expressions.md#types-and-widths)
 - [Exact decimals](expressions.md#exact-decimals)
 - [Quoting and literals](expressions.md#quoting-and-literals)
+- [An empty list](expressions.md#an-empty-list)
 - [Refusals](expressions.md#refusals)
 - [A condition sent to a database](expressions.md#a-condition-sent-to-a-database)
 
@@ -107,6 +108,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Text](sql-target.md#text)
 - [Which columns a condition may test](sql-target.md#which-columns-a-condition-may-test)
 - [Null in a list](sql-target.md#null-in-a-list)
+- [An empty list](sql-target.md#an-empty-list)
 - [Every row is tested again](sql-target.md#every-row-is-tested-again)
 - [Types of a narrow read](sql-target.md#types-of-a-narrow-read)
 - [Keys from an earlier step](sql-target.md#keys-from-an-earlier-step)

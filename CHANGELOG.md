@@ -7,6 +7,19 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **A list parameter takes several values in one run, written `A;B`.** `--set partners="A;B"` gives
+  a chain parameter whose default is a list the two values, used in a pipeline as
+  `[partner] in ${rules.partners}`. `[A, B]` still works. Each value is read as the kind the
+  default's values are.
+
+### Changed
+
+- **A list rule may be empty.** `--set partners=`, or `partners: []` in a rules file, used to be
+  refused. It is now written `in ()`, which keeps no row, while `not in ()` keeps every row with a
+  value. A week with no partners to catch up is a normal week. `read_table`'s `where` accepts it too.
+
 ## [0.9.0] - 2026-11-29
 
 `read_table` can read only the rows for keys an earlier step holds, for a table with no date to cut

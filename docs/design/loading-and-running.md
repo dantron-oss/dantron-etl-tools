@@ -146,7 +146,9 @@ checked.
     `date'YYYY-MM-DD'`, a list in parentheses (`('DRAFT', 'SUBMITTED')`), because square brackets in
     an expression mean a column. The person editing a pipeline file is stating a value, not writing
     code, and should not need to know that `O'Brian` is spelled differently from `Parkside`. An
-    empty list is refused, because `in ()` matches nothing.
+    empty list is written `()`, so `in` keeps no row and `not in` keeps every row with a value. A
+    list parameter with nothing in it, such as no partners to catch up this week, is a normal week,
+    not a mistake.
   - **Inside quotes the author wrote**, as in `[code] = '${rules.kept_code}'` or
     `[month] >= date'${rules.start_month}'`, the author asked for text, so the value is written as
     text and escaped. A list there is refused, with a pointer to `in`. Whether a reference is inside
