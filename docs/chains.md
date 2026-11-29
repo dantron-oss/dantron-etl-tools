@@ -108,6 +108,8 @@ give, and only for that run.
   semicolons, `--set partners="A;B"`, or as `--set partners="[A, B]"`. A pipeline uses them as
   `[partner] in ${rules.partners}`. Each value is read as the kind the default's values are, and
   stays text where the default is empty.
+- A number is read in base 10 as typed: `0100` is one hundred, never the octal 64 YAML would read,
+  and `1:30` or `0x10` is refused rather than read as 90 or 16.
 - `--set partners=` gives the list no values. That is allowed: `in` then keeps no row, and `not in`
   keeps every row that has a value. A blank value between two semicolons (`A;;B`) is refused.
 - A parameter no pipeline uses is refused, so a misspelt name cannot quietly do nothing.

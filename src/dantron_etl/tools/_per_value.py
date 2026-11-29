@@ -9,6 +9,7 @@ Why: docs/design/tools.md#one-file-per-value
 """
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
@@ -88,6 +89,7 @@ def _refuse_names_no_file_can_have(tool: str, frame: pl.DataFrame, column: str) 
         ("holds '/', '\\', '<', '>', ':', '\"', '|', '?', '*' or a control character", pl.col(column).str.contains(_UNSAFE.pattern)),
         ("holds '..'", pl.col(column).str.contains("..", literal=True)),
         ("starts or ends with a space, or ends with a full stop", pl.col(column).str.contains(r"^\s|\s$|\.$")),
+        ("starts with a full stop, which hides the file and keeps a pattern read from finding it", pl.col(column).str.starts_with(".")),
         (f"starts with '{LOCK_FILE_START}', as a spreadsheet's lock file does", pl.col(column).str.starts_with(LOCK_FILE_START)),
         ("is a name Windows keeps for a device, such as CON or LPT1", pl.col(column).str.to_lowercase().is_in(sorted(_DEVICE_NAMES))),
         (f"is longer than {MAX_NAME} characters", pl.col(column).str.len_chars() > MAX_NAME),
@@ -108,25 +110,33 @@ def _refuse_names_that_differ_only_in_capitals(tool: str, values: Sequence[str],
     """Refuse two values that differ only in capitals: on Windows and macOS they are one file."""
     seen: dict[str, str] = {}
     for value in values:
-        folded = value.casefold()
+        folded = name_key(value)
         if folded in seen:
             raise DataError(
                 f"{tool} refuses column {column!r} as file names: {seen[folded]!r} and {value!r} differ only in "
-                f"capitals, and on Windows and macOS they name one file, so the second would overwrite the "
-                f"first. Make the names differ in a step before this one",
+                f"capitals or in how an accent is written, and on Windows and macOS they name one file, so the "
+                f"second would overwrite the first. Make the names differ in a step before this one",
                 offending=pl.DataFrame({column: [seen[folded], value]}),
                 total=len(values),
             )
         seen[folded] = value
 
 
-def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool, clear: bool) -> None:
-    """Refuse the files already in the folder that this run would leave behind or replace unasked.
+def name_key(name: str) -> str:
+    """A file name as a computer that ignores capitals and accent forms compares it."""
+    return unicodedata.normalize("NFC", name).casefold()
 
-    A file matching the path's pattern that this run does not write would sit beside this run's files
-    as if it were one of them, so it is refused unless ``clear`` says to remove every matching file
-    first. A file this run writes again needs ``overwrite`` (or ``clear``). A spreadsheet's lock file
-    is always refused: someone has that workbook open.
+
+def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool, clear: bool) -> None:
+    """Refuse what is already in the folder that this run would leave behind, replace unasked, or trip on.
+
+    Names are compared as Windows and macOS compare them, ignoring capitals and accent forms. A file
+    fitting the path's pattern that this run does not write would sit beside this run's files as if it
+    were one of them, so it is refused unless ``clear`` says to remove every matching file first. A file
+    this run writes again, with exactly its name, needs ``overwrite`` (or ``clear``). Refused always: a
+    folder or a link where a file would be, which the write would fail on or follow out of the folder
+    after other files were already written, and a spreadsheet's lock file, left while someone has a
+    workbook open.
     """
     folder = Path(path).parent
     if not folder.is_dir():
@@ -135,7 +145,13 @@ def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool,
             f"or change config field 'path'"
         )
     present = matching(path)
-    locked = sorted(found.name for found in present if found.name.startswith(LOCK_FILE_START))
+    odd = sorted(found.name for found in present if found.is_symlink() or not found.is_file())
+    if odd:
+        raise ConfigError(
+            f"{tool} found {', '.join(map(repr, odd))} in '{folder}', fitting '{Path(path).name}', which is a folder "
+            f"or a link rather than a file. Nothing was written; move it out of the folder"
+        )
+    locked = _lock_files(folder, [found.name for found in present] + [found.name for found in written])
     if locked:
         raise ConfigError(
             f"{tool} found {', '.join(map(repr, locked))} in '{folder}': a spreadsheet program leaves that "
@@ -160,12 +176,22 @@ def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool,
         )
 
 
+def _lock_files(folder: Path, names: Sequence[str]) -> list[str]:
+    """The lock files in ``folder`` for any of ``names``: '~$' and the name, or the name less its first two letters."""
+    wanted = {name_key(LOCK_FILE_START + name) for name in names} | {name_key(LOCK_FILE_START + name[2:]) for name in names}
+    return sorted(
+        found.name
+        for found in folder.iterdir()
+        if found.name.startswith(LOCK_FILE_START) and (name_key(found.name) in wanted)
+    )
+
+
 def fits(path: str, file: str) -> bool:
-    """Whether ``file`` is in the path's folder and its name fits the path's pattern."""
-    before, after = Path(path).name.split("*", 1)
-    name = Path(file).name
+    """Whether ``file`` is in the path's folder and its name fits the path's pattern, ignoring capitals."""
+    before, after = (name_key(part) for part in Path(path).name.split("*", 1))
+    name = name_key(Path(file).name)
     return (
-        Path(file).resolve().parent == Path(path).resolve().parent
+        Path(file).parent.resolve() == Path(path).parent.resolve()
         and name.startswith(before)
         and name.endswith(after)
         and len(name) > len(before) + len(after)
@@ -173,14 +199,15 @@ def fits(path: str, file: str) -> bool:
 
 
 def matching(path: str) -> list[Path]:
-    """The files in the path's folder whose names fit its pattern, the ``*`` standing for any text."""
+    """Everything in the path's folder whose name fits its pattern: files, and any folder or link to refuse."""
     folder = Path(path).parent
     if not folder.is_dir():
         return []
-    return sorted(found for found in folder.iterdir() if found.is_file() and fits(path, str(found)))
+    return sorted(found for found in folder.iterdir() if fits(path, str(found)))
 
 
 def clear(path: str) -> None:
     """Remove every file matching the path's pattern. Called only after every check has passed."""
     for found in matching(path):
-        found.unlink()
+        if found.is_file() and not found.is_symlink():
+            found.unlink()

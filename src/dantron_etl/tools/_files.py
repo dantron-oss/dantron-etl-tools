@@ -103,10 +103,15 @@ def matching_files(tool: str, field: str, pattern: str) -> list[tuple[str, Path]
             f"matches nothing is refused, never read as no rows"
         )
     locked = [name for name, path in found if path.name.startswith(LOCK_FILE_START)]
+    # The lock file of an open workbook is '~$' and its name, or its name less the first two letters.
+    for name, path in found:
+        for lock in (LOCK_FILE_START + path.name, LOCK_FILE_START + path.name[2:]):
+            if (path.parent / lock).exists() and lock not in locked:
+                locked.append(lock)
     if locked:
         raise ConfigError(
-            f"{tool} found {', '.join(repr(name) for name in locked)} matching '{pattern}'. A name starting "
-            f"'{LOCK_FILE_START}' is the lock file a spreadsheet program leaves while someone has the "
+            f"{tool} found {', '.join(repr(name) for name in locked)} beside the files '{pattern}' matches. A name "
+            f"starting '{LOCK_FILE_START}' is the lock file a spreadsheet program leaves while someone has the "
             f"workbook open. Close the workbook and run again"
         )
     return found

@@ -274,6 +274,106 @@ class TestFilesAlreadyInTheFolder:
         assert _names(out) == ["Dogwood.xlsx"], "nothing is removed when the write is refused"
 
 
+class TestWhatTheReviewFound:
+    """Each of these once wrote, removed or overwrote a file with no refusal."""
+
+    def test_a_folder_named_like_a_file_stops_the_run_before_anything_is_removed(self, tmp_path: Path, writer: tuple[Any, str]) -> None:
+        write, ending = writer
+        (tmp_path / f"old{ending}").write_bytes(b"last week")
+        (tmp_path / f"Birch_2026-06{ending}").mkdir()
+
+        with pytest.raises(ConfigError) as raised:
+            write(tmp_path, clear_matching_files=True)
+
+        assert "a folder or a link" in str(raised.value)
+        assert _names(tmp_path) == sorted([f"old{ending}", f"Birch_2026-06{ending}"])
+
+    def test_a_link_where_a_file_would_go_is_refused_not_followed(self, tmp_path: Path, writer: tuple[Any, str]) -> None:
+        write, ending = writer
+        precious = tmp_path / "elsewhere" / f"precious{ending}"
+        precious.parent.mkdir()
+        precious.write_bytes(b"keep")
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / f"Acme_2026-06{ending}").symlink_to(precious)
+
+        with pytest.raises(ConfigError) as raised:
+            write(out, overwrite=True, clear_matching_files=True)
+
+        assert "a folder or a link" in str(raised.value) and precious.read_bytes() == b"keep"
+
+    @pytest.mark.parametrize("lock", ["~$report_Acme_2026-06.xlsx", "~$port_Acme_2026-06.xlsx"])
+    def test_the_lock_file_of_an_open_workbook_is_seen_whatever_the_pattern(self, tmp_path: Path, lock: str) -> None:
+        (tmp_path / "report_Acme_2026-06.xlsx").write_bytes(b"open in a spreadsheet")
+        (tmp_path / lock).write_bytes(b"lock")
+
+        with pytest.raises(ConfigError) as raised:
+            run_tool(
+                WriteExcel(),
+                Ports({"rows": ROWS}),
+                {"path": str(tmp_path / "report_*.xlsx"), "file_name_from": "file", "overwrite": True,
+                 "sheets": [{"port": "rows", "sheet": "D"}]},
+            )
+
+        assert repr(lock) in str(raised.value)
+        assert (tmp_path / "report_Acme_2026-06.xlsx").read_bytes() == b"open in a spreadsheet"
+
+    def test_a_file_differing_in_capitals_from_the_pattern_is_left_over_and_cleared(self, tmp_path: Path) -> None:
+        """On Windows 'OUT_C.csv' is a file 'out_*.csv' fits; it must not pass for this run's."""
+        (tmp_path / "OUT_C.csv").write_text("555", encoding="utf8")
+        frame = pl.DataFrame({"file": ["A", "B"], "amount": [1.0, 2.0]})
+
+        def write(**config: Any) -> None:
+            run_tool(WriteCsv(), Ports({"rows": frame}), {"path": str(tmp_path / "out_*.csv"), "file_name_from": "file", **config})
+
+        with pytest.raises(ConfigError) as raised:
+            write(overwrite=True)
+        assert "'OUT_C.csv'" in str(raised.value)
+
+        write(clear_matching_files=True)
+        assert _names(tmp_path) == ["out_A.csv", "out_B.csv"]
+
+    def test_two_values_differing_only_in_how_an_accent_is_written_are_refused(self, tmp_path: Path, writer: tuple[Any, str]) -> None:
+        write, _ = writer
+        frame = pl.DataFrame({"file": ["Caf\u00e9", "Cafe\u0301"], "amount": [1.0, 2.0]})
+
+        with pytest.raises(DataError) as raised:
+            write(tmp_path, frame)
+
+        assert "accent" in str(raised.value) and _names(tmp_path) == []
+
+    def test_a_name_starting_with_a_full_stop_is_refused(self, tmp_path: Path, writer: tuple[Any, str]) -> None:
+        """A hidden file is skipped by a later pattern read, so its rows would drop out unseen."""
+        write, _ = writer
+        with pytest.raises(DataError) as raised:
+            write(tmp_path, pl.DataFrame({"file": [".Acme"], "amount": [1.0]}))
+
+        assert "starts with a full stop" in str(raised.value)
+
+    def test_another_step_writing_a_file_the_pattern_fits_is_refused_when_the_pipeline_loads(self, tmp_path: Path) -> None:
+        from dantron_etl import PipelineError, load_pipeline
+
+        (tmp_path / "out").mkdir()
+        (tmp_path / "data.csv").write_text("k,amount\nAcme,1\n", encoding="utf8")
+        document = {
+            "name": "two_writers",
+            "steps": [
+                {"id": "read", "tool": "read_csv", "config": {"path": str(tmp_path / "data.csv")}},
+                {"id": "rest", "tool": "write_csv", "config": {"path": str(tmp_path / "out" / "Not_Due.CSV")}, "inputs": {"rows": "read.rows"}},
+                {"id": "each", "tool": "write_csv", "config": {"path": str(tmp_path / "out" / "*.csv"), "file_name_from": "k",
+                 "clear_matching_files": True}, "inputs": {"rows": "rest.rows"}},
+            ],
+        }
+
+        with pytest.raises(PipelineError) as raised:
+            load_pipeline(document)
+        assert "step 'rest'" in str(raised.value) and "'each'" in str(raised.value)
+
+        document["steps"][1]["config"]["path"] = str(tmp_path / "rest" / "not_due.csv")
+        (tmp_path / "rest").mkdir()
+        load_pipeline(document)
+
+
 class TestNoRows:
     def test_no_rows_writes_no_file_when_allowed(self, tmp_path: Path) -> None:
         _csv(tmp_path, ROWS.head(0), allow_empty=True)

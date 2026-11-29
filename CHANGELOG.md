@@ -35,6 +35,9 @@ things; each such release says how to upgrade.
   checked as a safe file name (no `/`, `..`, blank, or names that differ only in capitals), every
   workbook against the 1,048,575 rows a tab holds, and the folder for files this run would leave
   behind: those stop the run unless `clear_matching_files: true` removes every matching file first.
+  Names are compared ignoring capitals, as Windows and macOS do. A folder or link where a file would
+  go, a lock file left by an open workbook, and another step in the pipeline writing a file the
+  pattern fits are refused.
 
 - **`today()` gives the run's date.** `[due_on] < today()`. The date is read once when a run starts,
   in the time zone `etl-project.yaml` states (`time_zone: America/New_York`), saved with the run and
@@ -48,6 +51,12 @@ things; each such release says how to upgrade.
 
 - **A cookbook recipe splits a cell holding several values into rows**, such as `A; B;C` into three
   rows, with `regex_extract_groups` and `all_matches`. No new tool was needed.
+
+### Fixed
+
+- **A chain parameter's number is read in base 10.** `--set id=0100` was read as YAML reads it, the
+  octal 64; `1:30` became 90 and `0x10` 16. Now `0100` is 100 and the other two are refused. A list
+  written `[0100, 0200]` is read the same way, value by value.
 
 ### Changed
 

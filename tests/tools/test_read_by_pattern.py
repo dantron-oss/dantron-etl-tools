@@ -169,6 +169,12 @@ class TestRefusedBeforeARowIsRead:
 
         assert "'~$bank_w4.csv'" in message and "open" in message
 
+    @pytest.mark.parametrize("lock", ["~$bank_w2.csv", "~$nk_w2.csv"])
+    def test_the_lock_file_beside_a_matched_file_is_refused_though_the_pattern_misses_it(self, bank: Path, lock: str) -> None:
+        _csv(bank, lock, "x")
+
+        assert repr(lock) in _refused(ConfigError, bank / "bank_*.csv")
+
     def test_an_empty_file_is_refused_naming_it(self, bank: Path) -> None:
         _csv(bank, "bank_w4.csv", "")
 
