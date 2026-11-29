@@ -356,3 +356,4 @@ table.data td.lvl.error { color:var(--bad); font-weight:700; background:var(--ba
   border:1px solid var(--line-strong); border-radius:6px; cursor:pointer; }
 .pager button:hover:not(:disabled) { background:var(--subtle); }
 .pager button:disabled { opacity:.4; cursor:default; }
+.pager .dl { width:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; }

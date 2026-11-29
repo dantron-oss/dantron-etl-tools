@@ -10,8 +10,10 @@ run's ports.json, the CSV that was or was not written. They do not look for word
 
 from __future__ import annotations
 
+import csv
 import html
 import http.client
+import io
 import json
 import re
 import time
@@ -506,6 +508,32 @@ class TestPreviewRun:
         assert window["matched"] == rows_per_party()[port][party]
         assert window["matched"] < window["total"]
 
+    def test_a_download_is_every_row_of_the_port_whatever_window_the_page_is_on(self, previewed: Served) -> None:
+        """The page shows a window of a port; a download is the whole port, with its columns as the header."""
+        manifest = saved_manifest(previewed.root, "orders")
+        assert manifest
+        for port, entry in manifest.items():
+            answer = get(previewed.server, f"/orders/api/csv?port={quote(port)}&offset=3&limit=1")
+            assert answer.status == 200, (port, answer.text[:300])
+            assert answer.headers["content-type"].startswith("text/csv")
+            assert answer.headers["content-disposition"] == f'attachment; filename="orders-{port}.csv"'
+            table = list(csv.reader(io.StringIO(answer.text)))
+            assert table[0] == entry["columns"], port
+            assert len(table) - 1 == entry["rows"], port
+
+    @pytest.mark.parametrize("port", ["read.rows", "totals.rows"])
+    def test_a_download_holds_the_same_rows_the_filters_and_the_followed_party_leave(
+        self, previewed: Served, port: str
+    ) -> None:
+        for narrowing in ({"f.party": "Alpha"}, {"focus": "Beta"}, {"f.party": "zzz"}):
+            extra = "".join(f"&{key}={quote(value)}" for key, value in narrowing.items())
+            window = rows_window(previewed.server, "orders", port, **narrowing)
+            answer = get(previewed.server, f"/orders/api/csv?port={quote(port)}{extra}")
+            table = list(csv.reader(io.StringIO(answer.text)))
+            assert len(table) - 1 == window["matched"], narrowing
+            at = table[0].index("party")
+            assert sorted(row[at] for row in table[1:]) == sorted(str(row[at]) for row in window["rows"]), narrowing
+
     def test_the_page_carries_the_run_record(self, previewed: Served) -> None:
         data = page_data(get(previewed.server, "/orders/good/").text)
         assert set(find_key(data, "held_back")) == {"save", "audit"}
@@ -549,6 +577,13 @@ class TestAPipelineThatKeepsNoRows:
         assert found["values"] == [] and "save_rows" in found["reason"]
         page = get(rowless.server, "/orders/good/").text
         assert 'class="pick"' not in page and "save_rows" in page
+
+    def test_a_download_is_refused_in_the_same_words(self, rowless: Served) -> None:
+        answer = get(rowless.server, "/orders/api/csv?port=read.rows")
+
+        assert answer.status == 409, answer.text
+        assert "save_rows" in answer.json()["error"]
+        assert not any(party in answer.text for party in PARTIES)
 
     def test_each_port_shows_its_columns_and_the_reason_and_no_grid_that_would_fetch_rows(self, rowless: Served) -> None:
         panel = get(rowless.server, "/orders/api/panel?step=totals")

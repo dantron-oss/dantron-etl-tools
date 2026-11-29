@@ -473,15 +473,41 @@ function cell(v, kind) {
   return td;
 }
 
-async function live(table) {
-  const port = table.dataset.port;
-  const qs = new URLSearchParams({ port, offset: table.dataset.offset, limit: table.dataset.limit });
+// What the reader has narrowed a port to: its column filters, a level and the entity being followed.
+// The rows on the page and a download ask the server with the same words, so they hold the same rows.
+function narrowing(table) {
+  const qs = new URLSearchParams({ port: table.dataset.port });
   for (const b of boxesOf(table)) if (b.value.trim()) qs.set('f.' + b.dataset.col, b.value.trim());
   // The level is its own parameter, not a column filter: as a substring, 'warn' would match 'warning',
   // and a data column called level would confuse it. The server accepts only published levels.
   const levelPick = table.querySelector('tr.flts select.lvl');
   if (levelPick && levelPick.value) qs.set('level', levelPick.value);
   if (picked) qs.set('focus', picked);
+  return qs;
+}
+
+// Every row the narrowing leaves, as a CSV file, not only the window on screen. Fetched rather than
+// followed as a link, so a refusal is said under the table instead of replacing the page.
+async function download(table) {
+  const note = table.closest('.tbl').querySelector('.match');
+  try {
+    const r = await fetch('api/csv?' + narrowing(table));
+    if (!r.ok) throw new Error((await r.json()).error);
+    const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'rows.csv';
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await r.blob());
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) { note.hidden = false; note.textContent = String(err.message || err); }
+}
+
+async function live(table) {
+  const qs = narrowing(table);
+  qs.set('offset', table.dataset.offset);
+  qs.set('limit', table.dataset.limit);
   const note = table.closest('.tbl').querySelector('.match');
   const pager = table.closest('.tbl').querySelector('.pager');
   let answer;
@@ -547,6 +573,8 @@ wrap.addEventListener('click', e => {
       side.hidden = side.dataset.side !== f.dataset.side;
     return;
   }
+  const save = e.target.closest('.pager [data-csv]');
+  if (save) { download(save.closest('.tbl').querySelector('table')); return; }
   const b = e.target.closest('.pager button');
   if (!b) return;
   const table = b.closest('.tbl').querySelector('table');

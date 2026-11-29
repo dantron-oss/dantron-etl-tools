@@ -85,7 +85,12 @@ def _table(frame: pl.DataFrame, port: str | None = None, marked: bool = False) -
     kinds = " ".join(_kind(frame.schema[c]) for c in frame.columns)
     pager = (
         '<p class="more pager" hidden><button data-page="prev">previous</button>'
-        '<button data-page="next">next</button><span class="at"></span></p>'
+        '<button data-page="next">next</button>'
+        # Every row of the port that the filters leave, not only the window on screen.
+        '<button class="dl" data-csv title="Download these rows as a CSV file" '
+        'aria-label="Download these rows as a CSV file"><svg class="ico" viewBox="0 0 24 24" width="16" '
+        'height="16" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/>'
+        '<path d="M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg></button><span class="at"></span></p>'
         if port
         else ""
     )

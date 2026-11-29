@@ -7,6 +7,13 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **Download a port's rows as a CSV file.** In the viewer, the download button under a port's rows
+  saves every row of that port, not only the hundred on screen. If you have typed in the column
+  filters, chosen a status level or picked one entity to follow, it saves just the rows those leave,
+  the same ones the page shows. A run saved with `save_rows: false` has no rows to download, and says so.
+
 ### Changed
 
 - **The viewer has a new look.** It is light and mostly black and white, and colour means something.
