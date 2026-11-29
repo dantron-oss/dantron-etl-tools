@@ -8,6 +8,7 @@ the frames happen when the step runs.
 """
 
 import difflib
+import os
 from datetime import date, datetime
 from collections.abc import Collection, Mapping
 from pathlib import Path
@@ -133,6 +134,7 @@ def _load_pipeline(
         _validate_config(raw["id"], tools_by_step[raw["id"]], raw["config"])
 
     _refuse_dead_ends(resolved_steps, tools_by_step, inputs_by_step)
+    _refuse_files_a_pattern_claims(resolved_steps, tools_by_step)
 
     steps = tuple(
         Step(
@@ -155,6 +157,42 @@ def _load_pipeline(
     )
     _refuse_two_dates(pipeline, rules)
     return pipeline
+
+
+def _refuse_files_a_pattern_claims(resolved_steps: list[Mapping[str, Any]], tools_by_step: Mapping[str, Any]) -> None:
+    """Refuse a step naming a file that another step's one-file-per-value pattern fits.
+
+    A writer whose path holds '*' takes every file its pattern fits as its own: it refuses one it did not
+    write, or removes it with clear_matching_files. Another step's file there would be lost, or stop every
+    run. Names are compared ignoring capitals, as Windows and macOS compare them.
+    Why: docs/design/tools.md#one-file-per-value
+    """
+    claims: list[tuple[str, str]] = []
+    named: list[tuple[str, str, str]] = []
+    for raw in resolved_steps:
+        tool = tools_by_step[raw["id"]]
+        for field, spec in call_tool_code(tool, "config_template", tool.config_template).items():
+            value = raw["config"].get(field)
+            if not (spec.file_path and isinstance(value, str) and value):
+                continue
+            if "*" in value and field == "path" and tool.category == "output":
+                claims.append((raw["id"], value))
+            elif not any(mark in value for mark in "*?["):
+                named.append((raw["id"], field, value))
+    for owner, pattern in claims:
+        folder = os.path.normcase(os.path.normpath(os.path.dirname(pattern)))
+        before, after = (part.casefold() for part in os.path.basename(pattern).split("*", 1))
+        others = [(step, field, value) for step, field, value in named if step != owner]
+        others += [(step, "path", value) for step, value in claims if step != owner]
+        for step, field, value in others:
+            name = os.path.basename(value).casefold().replace("*", "")
+            same_folder = os.path.normcase(os.path.normpath(os.path.dirname(value))) == folder
+            if same_folder and name.startswith(before) and name.endswith(after):
+                raise PipelineError(
+                    f"step {step!r} names '{value}' in config field '{field}', which fits '{pattern}', the files step "
+                    f"{owner!r} writes one per value. {owner!r} would count it as its own: refuse it as left over, or "
+                    f"remove it with clear_matching_files. Give one of the two another folder or name"
+                )
 
 
 #: The rule a chain passes its date in, which today() must agree with.

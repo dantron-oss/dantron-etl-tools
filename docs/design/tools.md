@@ -1037,6 +1037,20 @@ treated as left over, since on Linux both would stay. A spreadsheet's lock file 
 with `clear_matching_files`, because someone has that workbook open. A template that fits the
 pattern is refused, so clearing can never remove it.
 
+**Names are compared as Windows and macOS compare them**, ignoring capitals and accent forms, both
+between values and against what is in the folder: on those systems `OUT_C.csv` is a file
+`out_*.csv` fits. A name starting with a full stop is refused too, since a hidden file is skipped by
+a later pattern read and its rows would drop out unseen.
+
+**A folder, a link or another step's file where this step writes is refused before anything is
+touched.** A folder named like a target made the write fail after other files were written and
+removed; a link sent the write to a file outside the folder. Both are refused with the leftovers.
+The lock file of an open workbook is looked for by name (`~$` and the name, or the name less its
+first two letters, as Excel shortens it), so `report_*.xlsx` sees it too. And a pipeline in which
+another step names a file the pattern fits is refused when it loads: the per-value step would take
+that file for its own and refuse it, or remove it with `clear_matching_files`. A failure the disk
+raises while writing (a full disk) can still stop the run part way; nothing checkable is left to it.
+
 **No rows writes no file.** With `allow_empty`, an empty frame writes nothing, and the folder check
 still applies, so last week's files are not left behind looking current.
 

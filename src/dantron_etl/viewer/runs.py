@@ -694,4 +694,7 @@ def save_run(
         "focus": None,
         "rows_saved": entry.save_rows,
     }
+    if trace.as_of is not None:
+        # The script gave the date when it loaded the pipeline, so no zone is known.
+        data["as_of"] = {"date": trace.as_of.isoformat(), "time_zone": None, "given": True}
     return _save_trace(project, spec, trace=trace, data=data, focus=focus or entry.focus, failure=failure)

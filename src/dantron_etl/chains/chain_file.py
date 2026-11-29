@@ -8,12 +8,13 @@ Why: docs/design/chains.md
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from ..viewer.project import ChainEntry, ProjectError
 from ..viewer.project_settings import read_yaml
@@ -257,8 +258,10 @@ def value_for(name: str, default: Any, given: Any, where: str) -> Any:
     """
     wanted = _kind(default)
     value = given
-    if isinstance(given, str) and wanted == "list" and not given.lstrip().startswith("["):
+    if isinstance(given, str) and wanted == "list":
         value = _listed(name, default, given, where)
+    elif isinstance(given, str) and wanted in ("whole number", "number"):
+        value = _number(given)
     elif isinstance(given, str) and wanted not in (None, "text"):
         value = read_value(given)
     if wanted == "number" and _kind(value) == "whole number":
@@ -280,7 +283,10 @@ def _listed(name: str, default: list[Any], given: str, where: str) -> list[Any]:
     """
     if not given.strip():
         return []
-    pieces = [piece.strip() for piece in given.split(";")]
+    if given.lstrip().startswith("["):
+        pieces = _bracketed(name, given, where)
+    else:
+        pieces = [piece.strip() for piece in given.split(";")]
     if "" in pieces:
         raise ChainError(
             f"The parameter {name} in {where} was given {given!r}, which has a blank value between "
@@ -301,6 +307,38 @@ def _listed(name: str, default: list[Any], given: str, where: str) -> list[Any]:
                 f"{_KIND_WORDS[kind or 'text']} for each value."
             ) from None
     return listed
+
+
+_WHOLE: Final[re.Pattern[str]] = re.compile(r"[-+]?\d+")
+_DECIMAL: Final[re.Pattern[str]] = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
+
+
+def _bracketed(name: str, given: str, where: str) -> list[str]:
+    """A list written ``[A, B]``, each value kept as the text typed, to be read as the default's kind."""
+    import yaml
+
+    try:
+        found = yaml.load(given, Loader=yaml.BaseLoader)
+    except yaml.YAMLError:
+        found = None
+    if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
+        raise ChainError(
+            f"The parameter {name} in {where} was given {given!r}, which is not a list of values. Write A;B, or [A, B]."
+        )
+    return [item.strip() for item in found]
+
+
+def _number(text: str) -> Any:
+    """A number typed as plain digits, read in base 10. Anything else is left as text, to be refused.
+
+    YAML would read ``0100`` as the octal 64, ``1:30`` as 90 and ``0x10`` as 16.
+    """
+    written = text.strip()
+    if _WHOLE.fullmatch(written):
+        return int(written, 10)
+    if _DECIMAL.fullmatch(written):
+        return float(written)
+    return text
 
 
 def read_value(text: str) -> Any:

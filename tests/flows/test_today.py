@@ -253,6 +253,21 @@ class TestTheSavedRun:
         assert "as_of" not in json.loads((record.directory / RUN_FILE).read_text(encoding="utf8"))
 
 
+class TestARunAScriptSaves:
+    def test_the_date_is_recorded_too(self, tmp_path: Path) -> None:
+        from dantron_etl import read_pipeline
+        from dantron_etl.viewer.runs import save_run
+
+        root = _project(tmp_path, "", _overdue())
+        spec = read_pipeline(root / "pipelines" / "overdue.yaml", as_of=date(2026, 12, 15))
+        trace = run_pipeline(spec, base_dir=root)
+
+        record = save_run(load_project(root), "overdue", spec, trace)
+
+        saved = json.loads((record.directory / RUN_FILE).read_text(encoding="utf8"))
+        assert saved["as_of"] == {"date": "2026-12-15", "time_zone": None, "given": True}
+
+
 class TestTheCommand:
     def test_as_of_repeats_a_past_run(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         root = _project(tmp_path, "", _overdue())
