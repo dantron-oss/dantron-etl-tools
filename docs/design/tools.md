@@ -933,8 +933,11 @@ accepted.
 file: its column references could not be checked before the run, its dialect would tie a portable flow
 to one database, and it would repeat filter and select_columns in a language none of the library's
 checks can read. So a step names two identifiers, each checked against a plain-name grammar before a
-connection opens (the only defence, since a name cannot be a bound parameter). Narrowing is a filter or
-select_columns after it, where the columns are visible to the same checks as every other step.
+connection opens (the only defence, since a name cannot be a bound parameter).
+
+**Narrowing at the database is `columns` and `where`.** A list of column names, and a condition in the
+expression language that the library turns into SQL, each value bound apart. Only the part of the
+language both engines answer as this library does is taken. sql-target.md has the rules and why.
 
 **`connection` names an environment variable.** A pipeline file is then safe to commit and to hand to
 another client as a template. `db.py` holds the rest of that ruling.

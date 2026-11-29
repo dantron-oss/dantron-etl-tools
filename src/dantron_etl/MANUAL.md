@@ -745,6 +745,36 @@ Each of these has caught a real pipeline.
   and `join_text`, `record_id`, `multi_row_formula`, `running_total` and `limit_rows` read an
   order nobody chose when they sit after a `read_table` with no `sort` in between. Put a `sort` there.
 
+### Reading part of a database table
+
+- **On a large table, let the database do the narrowing.** `read_table` takes `columns` (the names
+  to read, in order) and `where` (a condition), and the database sends only those columns and rows:
+
+  ```yaml fragment
+  config:
+    connection: SOURCE_DATABASE_URL
+    table: payments
+    columns: [payment_id, posted_on, amount, status]
+    where: "[posted_on] >= ${rules.window_start} and [status] in ('paid', 'settled')"
+  ```
+
+- **`where` takes only comparisons.** A column compared with a value, `in` / `not in` a list,
+  `is null` / `is not null`, a true/false column, joined with `and`, `or`, `not`. Text is tested for
+  equal or not, never put in order. A function, a calculation or two columns compared is refused
+  when the pipeline loads: put those in a `filter` after the read.
+- **Some column types cannot be tested at the database**: `real`, `char(n)`, a timestamp with a
+  time zone, a case-blind collation, and on SQLite a column declared `date` or with no type. The
+  step names the column and stops before reading a row. Test that column in a `filter` after the
+  read.
+- **A whole-number column is compared with whole numbers only.** Write `[qty] >= 2`, not
+  `[qty] > 1.5`.
+- **With `columns`, `where` may test only columns that `columns` reads**, so each row on the page
+  shows why it was kept.
+- **A window hides what is outside it.** When a later step looks rows up in the window, a key whose
+  row fell outside it looks exactly like a key with no row at all. Put an `assert_rows` on the rows
+  being looked up, checking that each one's date falls inside the window, so a miss stops the run
+  instead of dropping quietly.
+
 ### Paths
 
 - **A relative `path:` is read from the project folder when the `dantron-etl` command runs the

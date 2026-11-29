@@ -6,7 +6,7 @@ expression compile against these columns, what type does it give, may the step w
 this name. Each refuses with a :class:`ConfigError` (or :class:`DataError`) that names the field.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 import polars as pl
@@ -19,12 +19,14 @@ from .expr import (
     ExpressionError,
     RowCheck,
     RowReference,
+    SqlCondition,
     compile_exact,
     compile_expr,
     divisions,
     exact_places,
     row_checks,
     row_references,
+    sql_condition,
 )
 from .expr.exact import TOO_LARGE_REMEDY
 
@@ -45,6 +47,7 @@ __all__ = [
     "row_references_for",
     "require_stated_zone",
     "require_columns",
+    "sql_condition_for",
 ]
 
 
@@ -61,6 +64,21 @@ def compile_for(frame: pl.DataFrame, text: str, field: str) -> pl.Expr:
         return compile_expr(text, frame.schema)
     except ExpressionError as error:
         raise ConfigError(f"config field {field!r} does not compile: {error}") from error
+
+
+def sql_condition_for(
+    text: str, field: str, dialect: str, column_types: Mapping[str, pl.DataType] | None = None
+) -> SqlCondition:
+    """Turn the condition ``text`` into SQL for ``dialect``, or refuse it naming the field.
+
+    Only the part of the language a database answers as this library does is taken; see
+    :func:`sql_condition`. ``column_types`` gives the type each column is compared as; without it
+    only the shape is checked.
+    """
+    try:
+        return sql_condition(text, dialect, column_types)
+    except ExpressionError as error:
+        raise ConfigError(f"config field {field!r} cannot be asked of the database: {error}") from error
 
 
 def refuse_rows_without_an_answer(

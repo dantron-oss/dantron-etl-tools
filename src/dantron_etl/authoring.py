@@ -31,7 +31,7 @@ from .errors import (
 )
 from .expr.dates import MAX_YEAR, MIN_YEAR, count_between, date_or_null, days_in_month
 from .example_world import SCRATCH_TOKEN, example_database, scratch_path, temporary_environment
-from .expr import ROW_REACH, RowReference, references
+from .expr import ROW_REACH, RowReference, SqlCondition, references
 from .frame_checks import (
     REPLACE_FIELD,
     ZONE_FIELD,
@@ -49,6 +49,7 @@ from .frame_checks import (
     require_stated_zone,
     row_references_for,
     rows_without_an_answer,
+    sql_condition_for,
 )
 from .ports import Ports
 from .registry import REGISTRY, ToolRegistry
@@ -92,6 +93,8 @@ __all__ = [
     "references",
     "ROW_REACH",
     "RowReference",
+    "SqlCondition",
+    "sql_condition_for",
     "require_columns",
     "require_not_blank",
     "require_stated_zone",
