@@ -123,6 +123,17 @@ function paint(el, state) {
   }
 }
 
+// A line from one port to another: along, up or down at the midpoint, along again, with rounded bends.
+// The same line layout.py draws (`wire`), so a line re-pointed here looks like one drawn there.
+function wire(x1, y1, x2, y2) {
+  if (Math.abs(y2 - y1) < 0.5) return 'M' + x1 + ',' + y1 + ' H' + x2;
+  const mid = (x1 + x2) / 2;
+  const out = mid >= x1 ? 1 : -1, back = x2 >= mid ? 1 : -1, down = y2 > y1 ? 1 : -1;
+  const r = Math.min(10, Math.abs(y2 - y1) / 2, Math.abs(mid - x1), Math.abs(x2 - mid));
+  return 'M' + x1 + ',' + y1 + ' H' + (mid - out * r) + ' Q' + mid + ',' + y1 + ' ' + mid + ',' + (y1 + down * r)
+    + ' V' + (y2 - down * r) + ' Q' + mid + ',' + y2 + ' ' + (mid + back * r) + ',' + y2 + ' H' + x2;
+}
+
 // Where every connection runs once a container has been closed. Run over the whole drawing, since
 // a connection's two ends can be in two containers; each end asks whether its container is closed.
 function repointGroups() {
@@ -147,12 +158,18 @@ function repointGroups() {
     const y1 = a ? a.y + a.h / 2 : Number(edge.dataset.sy);
     const x2 = b ? b.x : Number(edge.dataset.tx);
     const y2 = b ? b.y + b.h / 2 : Number(edge.dataset.ty);
-    const mid = (x1 + x2) / 2;
-    const d = 'M' + x1 + ',' + y1 + ' C' + mid + ',' + y1 + ' ' + mid + ',' + y2 + ' ' + x2 + ',' + y2;
+    const d = wire(x1, y1, x2, y2);
     // Move the visible line and its wide transparent twin together, or clicks land on a neighbour.
     for (const path of edge.querySelectorAll('path')) path.setAttribute('d', d);
+    // The count pill stays centred on the line, as it was drawn.
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    const pill = edge.querySelector('rect.epill');
+    if (pill) {
+      pill.setAttribute('x', cx - Number(pill.getAttribute('width')) / 2);
+      pill.setAttribute('y', cy - Number(pill.getAttribute('height')) / 2);
+    }
     const label = edge.querySelector('text');
-    if (label) { label.setAttribute('x', mid); label.setAttribute('y', (y1 + y2) / 2 - 6); }
+    if (label) { label.setAttribute('x', cx); label.setAttribute('y', cy + 3.8); }
   }
 }
 
@@ -253,10 +270,12 @@ wrap.addEventListener('click', e => {
     return;
   }
 
-  // A step chosen from the list is also brought into view on the flow: a reader who could not find
-  // it by scanning still needs to know where it sits, or the list answers only half the question.
-  const line = e.target.closest('.index button');
+  // A step chosen from the list, or from the step a setting says feeds this one, is also brought into
+  // view on the flow: a reader who could not find it by scanning still needs to know where it sits, or
+  // the list answers only half the question.
+  const line = e.target.closest('[data-goto]');
   if (line) {
+    e.preventDefault();
     choose(line.dataset.goto);
     const found = wrap.querySelector('#node-' + line.dataset.goto);
     if (found) found.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
@@ -439,8 +458,12 @@ function mark(m) {
   return td;
 }
 
-function cell(v) {
+// How each column's cells are set, read off the table: n a number, m a date or true/false, t text.
+function kindsOf(table) { return (table.dataset.kinds || '').split(' '); }
+
+function cell(v, kind) {
   const td = document.createElement('td');
+  if (kind === 'n' || kind === 'm') td.className = kind;
   if (v === null) {
     const s = document.createElement('span');
     s.className = 'nul';
@@ -450,15 +473,41 @@ function cell(v) {
   return td;
 }
 
-async function live(table) {
-  const port = table.dataset.port;
-  const qs = new URLSearchParams({ port, offset: table.dataset.offset, limit: table.dataset.limit });
+// What the reader has narrowed a port to: its column filters, a level and the entity being followed.
+// The rows on the page and a download ask the server with the same words, so they hold the same rows.
+function narrowing(table) {
+  const qs = new URLSearchParams({ port: table.dataset.port });
   for (const b of boxesOf(table)) if (b.value.trim()) qs.set('f.' + b.dataset.col, b.value.trim());
   // The level is its own parameter, not a column filter: as a substring, 'warn' would match 'warning',
   // and a data column called level would confuse it. The server accepts only published levels.
   const levelPick = table.querySelector('tr.flts select.lvl');
   if (levelPick && levelPick.value) qs.set('level', levelPick.value);
   if (picked) qs.set('focus', picked);
+  return qs;
+}
+
+// Every row the narrowing leaves, as a CSV file, not only the window on screen. Fetched rather than
+// followed as a link, so a refusal is said under the table instead of replacing the page.
+async function download(table) {
+  const note = table.closest('.tbl').querySelector('.match');
+  try {
+    const r = await fetch('api/csv?' + narrowing(table));
+    if (!r.ok) throw new Error((await r.json()).error);
+    const name = (/filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '') || [])[1] || 'rows.csv';
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await r.blob());
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  } catch (err) { note.hidden = false; note.textContent = String(err.message || err); }
+}
+
+async function live(table) {
+  const qs = narrowing(table);
+  qs.set('offset', table.dataset.offset);
+  qs.set('limit', table.dataset.limit);
   const note = table.closest('.tbl').querySelector('.match');
   const pager = table.closest('.tbl').querySelector('.pager');
   let answer;
@@ -466,12 +515,13 @@ async function live(table) {
   catch (err) { note.hidden = false; note.textContent = String(err.message || err); return; }
 
   const body = table.tBodies[0];
+  const kinds = kindsOf(table);
   // Each mark is taken at its row's index in the window, since that is all that lines them up, and
   // goes before the cells so the status is the first column.
   body.replaceChildren(...answer.rows.map((row, i) => {
     const tr = document.createElement('tr');
     if (answer.status) tr.append(mark(answer.status[i]));
-    tr.append(...row.map(cell));
+    tr.append(...row.map((v, at) => cell(v, kinds[at])));
     return tr;
   }));
 
@@ -523,6 +573,8 @@ wrap.addEventListener('click', e => {
       side.hidden = side.dataset.side !== f.dataset.side;
     return;
   }
+  const save = e.target.closest('.pager [data-csv]');
+  if (save) { download(save.closest('.tbl').querySelector('table')); return; }
   const b = e.target.closest('.pager button');
   if (!b) return;
   const table = b.closest('.tbl').querySelector('table');

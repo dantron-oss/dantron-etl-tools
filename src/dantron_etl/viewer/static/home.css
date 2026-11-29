@@ -1,23 +1,28 @@
 /* The home page: one row per pipeline in the project. */
 body { margin:0; }
-.home { max-width:72rem; margin:2rem auto; padding:0 1.25rem; }
-.home h1 { font-size:1.4rem; margin:0 0 .3rem; letter-spacing:-.01em; }
-.home .root { margin:0; color:var(--muted); font-size:.85rem; }
-.home .links { margin:.4rem 0 1.2rem; }
-.home a { color:var(--accent); text-decoration:none; font-weight:600; }
-.home a:hover { text-decoration:underline; }
-table.pipelines { width:100%; border-collapse:collapse; background:var(--surface);
-  border:1px solid var(--line); border-radius:9px; font-size:.88rem; }
-.pipelines th { text-align:left; font:600 .66rem var(--sans); text-transform:uppercase;
-  letter-spacing:.1em; color:var(--muted); padding:.6rem .7rem; border-bottom:1px solid var(--line); }
-.pipelines td { padding:.6rem .7rem; border-bottom:1px solid var(--line); vertical-align:top; }
-.pipelines td code { display:block; font-size:.75rem; color:var(--muted); }
-.pipelines .num { text-align:right; }
-.pipelines .note { margin:.3rem 0 0; color:var(--bad); font-size:.78rem; white-space:pre-wrap; }
-.outcome.finished { color:var(--good); }
-.outcome.failed, .outcome.refused { color:var(--bad); }
-.outcome.never { color:var(--muted); }
-.home .hint { color:var(--muted); font-size:.8rem; }
-.problems h2 { font-size:1rem; margin:1.5rem 0 .4rem; }
-.problems li { font-size:.85rem; margin-bottom:.3rem; white-space:pre-wrap; }
-.home h2.chains { font-size:1.1rem; margin:1.8rem 0 .2rem; }
+.home { max-width:1120px; margin:0 auto; padding:40px 24px 48px; }
+.home .title { display:flex; flex-wrap:wrap; align-items:flex-end; gap:16px; margin-bottom:24px; }
+.home h1 { font-size:28px; font-weight:600; letter-spacing:-.02em; line-height:1.2; margin:0 0 6px; }
+.home .root { margin:0; color:var(--muted); font-size:14px; }
+.home .root code { font:400 13px var(--mono); color:var(--ink); background:var(--subtle); padding:2px 6px;
+  border-radius:5px; overflow-wrap:anywhere; }
+.home .links { margin:0; }
+.card { background:var(--surface); border:1px solid var(--line); border-radius:12px; overflow-x:auto; }
+table.pipelines { width:100%; border-collapse:collapse; font-size:14px; }
+.pipelines th { text-align:left; font:600 12px var(--sans); text-transform:uppercase; letter-spacing:.04em;
+  color:var(--muted); padding:12px 18px; background:var(--head); border-bottom:1px solid var(--line); white-space:nowrap; }
+.pipelines td { padding:16px 18px; border-top:1px solid var(--rule); vertical-align:top; }
+.pipelines tbody tr:first-child td { border-top:0; }
+.pipelines td > a { font-size:15px; font-weight:600; color:var(--ink); text-decoration:none; }
+.pipelines td > a:hover { text-decoration:underline; }
+.pipelines td code { display:block; font:400 12px var(--mono); color:var(--muted); margin-top:2px; }
+.pipelines .num { text-align:right; font-variant-numeric:tabular-nums; }
+.pipelines td.num { font-size:15px; font-weight:500; }
+.pipelines .note { margin:6px 0 0; color:var(--bad); font-size:13px; white-space:pre-wrap; }
+.pipelines .note a { color:var(--ink); font-weight:600; }
+.pipelines [data-run] { height:34px; font-size:13px; }
+.home .hint { color:var(--muted); font-size:14px; line-height:1.55; max-width:760px; margin:14px 0 0; }
+.problems h2 { font-size:17px; font-weight:600; margin:32px 0 8px; }
+.problems li { font-size:14px; margin-bottom:6px; white-space:pre-wrap; }
+.home h2.chains { font-size:20px; font-weight:600; margin:40px 0 4px; }
+.home .chains + .hint { margin:0 0 14px; }

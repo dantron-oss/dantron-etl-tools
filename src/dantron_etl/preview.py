@@ -256,15 +256,56 @@ class PortStore:
 
         Why: docs/design/loading-and-running.md#searching-a-saved-run
         """
+        if offset < 0:
+            raise PreviewError(f"offset must not be negative; got {offset}")
+        if not 1 <= limit <= MAX_WINDOW:
+            raise PreviewError(f"limit must be between 1 and {MAX_WINDOW}; got {limit}")
+        entry, scan, beside, narrowed = self._narrowed(port, filters, level, match)
+        columns: list[str] = entry["columns"]
+        matched = int(scan.select(pl.len()).collect().item()) if narrowed else int(entry["rows"])
+        page = scan.slice(offset, limit).collect()
+        # Only the port's own columns, so the status column is not shown as data.
+        as_text = page.select(pl.col(name).cast(pl.String, strict=False) for name in columns)
+
+        return Window(
+            columns=tuple(columns),
+            dtypes=tuple(entry["dtypes"]),
+            rows=tuple(tuple(row) for row in as_text.iter_rows()),
+            total=int(entry["rows"]),
+            matched=matched,
+            offset=offset,
+            status=tuple(page.get_column(beside).to_list()) if entry.get("status") is not None else None,
+        )
+
+    def csv(
+        self,
+        port: str,
+        *,
+        filters: dict[str, str] | None = None,
+        level: str | None = None,
+        match: Mapping[str, Collection[str]] | None = None,
+    ) -> bytes:
+        """Every row of ``port`` left after the same narrowing as :meth:`window`, as CSV with a header line.
+
+        The port's own columns only, in its own order, with each value as the saved run holds it.
+        """
+        entry, scan, _, _ = self._narrowed(port, filters, level, match)
+        return scan.select(entry["columns"]).collect().write_csv().encode("utf-8")
+
+    def _narrowed(
+        self,
+        port: str,
+        filters: dict[str, str] | None,
+        level: str | None,
+        match: Mapping[str, Collection[str]] | None,
+    ) -> tuple[dict[str, Any], pl.LazyFrame, str, bool]:
+        """``port``'s saved rows with the narrowings applied: its manifest entry, the rows, the name of the
+        status column beside them, and whether anything narrowed them."""
         entry = self.manifest.get(port)
         if entry is None:
             raise PreviewError(f"no port {port!r} in this run; it has: {', '.join(sorted(self.manifest))}")
         if entry.get("file") is None:
             raise PreviewError(f"the rows of port {port!r} were not saved with this run")
-        if offset < 0:
-            raise PreviewError(f"offset must not be negative; got {offset}")
-        if not 1 <= limit <= MAX_WINDOW:
-            raise PreviewError(f"limit must be between 1 and {MAX_WINDOW}; got {limit}")
 
         columns: list[str] = entry["columns"]
         wanted = {name: text for name, text in (filters or {}).items() if text.strip()}
@@ -307,21 +348,7 @@ class PortStore:
         for name, texts in exact.items():
             scan = scan.filter(pl.col(name).cast(pl.String, strict=False).is_in(texts))
 
-        narrowed = bool(wanted) or bool(exact) or level is not None
-        matched = int(scan.select(pl.len()).collect().item()) if narrowed else int(entry["rows"])
-        page = scan.slice(offset, limit).collect()
-        # Only the port's own columns, so the status column is not shown as data.
-        as_text = page.select(pl.col(name).cast(pl.String, strict=False) for name in columns)
-
-        return Window(
-            columns=tuple(columns),
-            dtypes=tuple(entry["dtypes"]),
-            rows=tuple(tuple(row) for row in as_text.iter_rows()),
-            total=int(entry["rows"]),
-            matched=matched,
-            offset=offset,
-            status=tuple(page.get_column(beside).to_list()) if marks is not None else None,
-        )
+        return entry, scan, beside, bool(wanted) or bool(exact) or level is not None
 
 
 PAGE_NAME = "page.html"

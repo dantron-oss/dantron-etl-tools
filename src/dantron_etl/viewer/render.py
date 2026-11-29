@@ -11,6 +11,7 @@ from typing import Any
 
 import polars as pl
 
+from ..contract import TERMINAL_CATEGORIES
 from ..focus import FocusSpec
 from ..preview import type_label
 from ..spec import Pipeline
@@ -19,7 +20,8 @@ from ..trace import PipelineTrace
 from .assets import escape as _e
 from .assets import page, page_data
 from .files import file_settings
-from .layout import canvas
+from .icons import icon
+from .layout import canvas, step_numbers, tool_category
 from .project import ROWS_NOT_SAVED
 
 # Rows drawn into the page for a slice of one entity, which the service cannot serve.
@@ -78,17 +80,34 @@ def _table(frame: pl.DataFrame, port: str | None = None, marked: bool = False) -
     # here are the first paint and the fallback: opened as a file with no service answering, the page
     # still shows what it always showed.
     names = f' data-port="{_e(port)}" data-offset="0" data-limit="{WINDOW}" data-lazy="1"' if port else ""
+    # How each column's cells are set, one letter per column, so the script can line up the rows it
+    # fetches: numbers right-aligned in mono (n), dates and true/false in mono (m), text as text (t).
+    kinds = " ".join(_kind(frame.schema[c]) for c in frame.columns)
     pager = (
         '<p class="more pager" hidden><button data-page="prev">previous</button>'
-        '<button data-page="next">next</button><span class="at"></span></p>'
+        '<button data-page="next">next</button>'
+        # Every row of the port that the filters leave, not only the window on screen.
+        '<button class="dl" data-csv title="Download these rows as a CSV file" '
+        'aria-label="Download these rows as a CSV file"><svg class="ico" viewBox="0 0 24 24" width="16" '
+        'height="16" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5"/>'
+        '<path d="M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></svg></button><span class="at"></span></p>'
         if port
         else ""
     )
     return (
-        f'<div class="tbl"><div class="scroll"><table class="data" data-drawn="{drawn}"{names}>'
+        f'<div class="tbl"><div class="scroll"><table class="data" data-drawn="{drawn}"{names} data-kinds="{kinds}">'
         f'<thead><tr>{head}</tr><tr class="flts">{boxes}</tr></thead>'
         f'<tbody>{body}</tbody></table></div>{more}<p class="more match" hidden></p>{pager}</div>'
     )
+
+
+def _kind(dtype: pl.DataType) -> str:
+    """How a column's cells are set on the page: a number (n), a date, time or true/false (m), or text (t)."""
+    if dtype.is_numeric():
+        return "n"
+    if dtype.is_temporal() or dtype == pl.Boolean:
+        return "m"
+    return "t"
 
 
 def _columns_only(frame: pl.DataFrame) -> str:
@@ -155,7 +174,7 @@ def _event_if_ran(trace: PipelineTrace, step_id: str) -> Any:
     return trace.event(step_id) if any(event.step_id == step_id for event in trace.events) else None
 
 
-def _index(spec: Pipeline, trace: PipelineTrace) -> str:
+def _index(spec: Pipeline, trace: PipelineTrace, numbers: Mapping[str, str]) -> str:
     """Every step as a line, grouped by lane, in the order the run took them, for finding a step by name."""
     lanes: dict[str, list[str]] = {}
     for step_id in spec.order():
@@ -164,7 +183,7 @@ def _index(spec: Pipeline, trace: PipelineTrace) -> str:
         mark = ' class="notrun"' if event is None else ' class="flag"' if event.level == "warning" else ""
         lanes.setdefault(step.lane or "", []).append(
             f'<li><button data-goto="{_e(step_id)}"{mark}>'
-            f"<span>{_e(step_id)}</span><em>{_e(step.tool)}</em></button></li>"
+            f'<span><i class="num">{numbers[step_id]}</i> {_e(step_id)}</span><em>{_e(step.tool)}</em></button></li>'
         )
 
     labels = {lane.id: lane.title for lane in spec.lanes}
@@ -186,7 +205,29 @@ def _files(spec: Pipeline, step_id: str) -> tuple[str, ...]:
     return file_settings(registry.get(spec.step(step_id).tool).config_template())
 
 
-def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str) -> str:
+def _rows_out(spec: Pipeline, event: Any) -> str:
+    """For a step with more than one way out: how many rows left by each port, as a figure, a bar and a key.
+
+    A port some step reads carries its rows on; one nothing reads sets them aside.
+    """
+    if event is None or len(event.outputs) < 2:
+        return ""
+    shapes = [(shape.port.port, shape.rows, bool(spec.consumers(shape.port))) for shape in event.outputs]
+    total = sum(rows for _, rows, _ in shapes)
+    kept = sum(rows for _, rows, on in shapes if on)
+    bar = "".join(
+        f'<span class="{"on" if on else "aside"}" style="flex:{rows}"></span>' for _, rows, on in shapes if rows
+    )
+    key = "".join(
+        f'<span class="{"on" if on else "aside"}">{_e(port)} &middot; {rows:,}</span>' for port, rows, on in shapes
+    )
+    return (
+        f'<h5 class="caps">Rows out</h5><div class="rowsout"><p class="kept"><b>{kept:,} of {total:,}</b> '
+        f'<span>kept</span></p><div class="meter" aria-hidden="true">{bar}</div><p class="key">{key}</p></div>'
+    )
+
+
+def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str) -> str:
     """What this step is: why it exists, how it is configured, what feeds it, what it cost."""
     step = spec.step(step_id)
     event = _event_if_ran(trace, step_id)
@@ -196,18 +237,25 @@ def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str) -> str:
         else ""
     )
     level = event.level if event is not None else "notrun"
-    cost = f"{event.duration_ms:.1f} ms" if event is not None else "did not run: the run stopped before this step"
+    category = tool_category(spec, step.tool)
+    kind = f" cat-{_e(category)}" if category else ""
+    cost = f"ran in {event.duration_ms:.1f} ms" if event is not None else "did not run: the run stopped before this step"
+    where = " &middot; ".join(_e(part) for part in (step.tool, step.lane, step.stage, cost) if part)
+    # The step a port comes from is a link: following a figure back is what the page is for.
     feeds = "".join(
-        f"<li><code>{_e(name)}</code> &larr; <code>{_e(ref)}</code></li>" for name, ref in step.inputs.items()
+        f'<span class="feed"><code>{_e(name)}</code> &larr; '
+        f'<a href="#step-{_e(ref.step)}" data-goto="{_e(ref.step)}">{_e(ref.step)}.{_e(ref.port)}</a></span>'
+        for name, ref in step.inputs.items()
     )
+    fed_by = f'<div class="cfg feeds"><span class="ck">fed by</span><span>{feeds}</span></div>' if feeds else ""
     return (
-        f'<section class="detail {level}" data-step="{_e(step_id)}" hidden>'
-        f'<header><h3><code>{_e(step_id)}</code><span class="tool">{_e(step.tool)}</span></h3>'
-        f'<p class="where">{_e(step.lane or "")} &middot; {_e(step.stage or "")} &middot; '
-        f"{cost}</p>"
-        f"{f'<p class=why>{_e(step.why)}</p>' if step.why else ''}{notes}</header>"
-        f"<h5>configuration, as written</h5>{_config(step.config, _files(spec, step_id))}"
-        f"{f'<h5>fed by</h5><ul class=feeds>{feeds}</ul>' if feeds else ''}"
+        f'<section class="detail {level}{kind}" data-step="{_e(step_id)}" hidden>'
+        f'<header><span class="chip dchip">{icon(step.tool, category, 20)}</span>'
+        f'<div><h3>{_e(step_id)}<span class="num">step {number}</span></h3>'
+        f'<p class="where">{where}</p></div></header>'
+        f"{f'<p class=why>{_e(step.why)}</p>' if step.why else ''}{notes}"
+        f'<h5 class="caps">Settings</h5>{_config(step.config, _files(spec, step_id))}{fed_by}'
+        f"{_rows_out(spec, event)}"
         f"</section>"
     )
 
@@ -224,6 +272,7 @@ def _step_data(
     # What went in and what came out, side by side, both served by name so search and paging work on
     # each.
     leaving = [(shape.port, shape.rows, _e(shape.port.port)) for shape in event.outputs] if event is not None else []
+    terminal = tool_category(spec, step.tool) in TERMINAL_CATEGORIES
     arriving = [
         (ref, trace.shapes[ref].rows if ref in trace.shapes else None, f"{_e(name)} &larr; {_e(ref.port)}")
         for name, ref in step.inputs.items()
@@ -252,7 +301,7 @@ def _step_data(
                         # drawn as the next step's input carries the same marks it carries as an
                         # output: it is the same port and the same rows.
                         body = _table(frame, port=f"{ref.step}.{ref.port}", marked=ref in trace.status)
-                    count = "&mdash;" if rows is None else f"{rows:,} rows"
+                    count = "&mdash;" if rows is None else f"{rows:,}"
                 # Shut by default, and `details` rather than a script: a closed one is not laid out,
                 # so a page of wide tables costs the browser almost nothing until a port is opened,
                 # and what a reader came to see -- which port carries how many rows -- stays readable
@@ -262,14 +311,17 @@ def _step_data(
                     f'<summary><span class="pill">{label}</span><span>{count}</span></summary>'
                     f"{body}</details></div>"
                 )
-            ports.append(f'<div class="port">{"".join(panes)}</div>')
+            # A port nothing reads, out of a step that is not a writer, is rows set aside, and wears the
+            # canvas's colour for that.
+            aside = side == "out" and not terminal and not spec.consumers(ref)
+            ports.append(f'<div class="port{" aside" if aside else ""}">{"".join(panes)}</div>')
         sides.append(f'<div class="side" data-side="{side}"{"" if side == "out" else " hidden"}>{"".join(ports)}</div>')
 
     # No toggle on a source: there is no "in" to flip to, and a control that does nothing is worse
     # than none.
     flip = (
-        '<div class="flip"><button data-side="out" aria-pressed="true">out</button>'
-        '<button data-side="in" aria-pressed="false">in</button></div>'
+        '<div class="flip"><button data-side="out" aria-pressed="true">Out</button>'
+        '<button data-side="in" aria-pressed="false">In</button></div>'
         if arriving
         else ""
     )
@@ -293,21 +345,37 @@ def _page_data(spec: Pipeline, focus: FocusSpec | None, run: Mapping[str, Any] |
     return page_data({"pipeline": spec.name, "focus": focus.label if focus is not None else None, **(run or {})})
 
 
-def _banner(run: Mapping[str, Any] | None) -> str:
-    """What a reader must know about this run before reading it: a preview, or where it stopped."""
-    if not run:
+def _notice(run: Mapping[str, Any] | None) -> str:
+    """The line in the top bar saying a run was a preview, and which steps it held back."""
+    if not run or run.get("kind") != "preview":
         return ""
-    lines = []
-    if run.get("kind") == "preview":
-        held = list(run.get("held_back") or ())
-        text = "This was a preview. Nothing was written."
-        if held:
-            text += f" Held back: {', '.join(held)}"
-        lines.append(f'<p class="banner preview">{_e(text)}</p>')
-    if run.get("outcome") == "failed":
-        text = f"The run stopped at step {run.get('failed_step')}: {run.get('message')}"
-        lines.append(f'<p class="banner failed">{_e(text)}</p>')
-    return "".join(lines)
+    held = list(run.get("held_back") or ())
+    named = f" Held back: {', '.join(f'<code>{_e(step)}</code>' for step in held)}" if held else ""
+    return f'<p class="banner preview"><span class="dot" aria-hidden="true"></span>Preview. Nothing was written.{named}</p>'
+
+
+def _banner(run: Mapping[str, Any] | None) -> str:
+    """What a reader must know about this run before reading it: where it stopped, if it stopped."""
+    if not run or run.get("outcome") != "failed":
+        return ""
+    text = f"The run stopped at step {run.get('failed_step')}: {run.get('message')}"
+    return f'<p class="banner failed">{_e(text)}</p>'
+
+
+def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) -> str:
+    """The figures under the top bar: steps run, ports, rows in, ports nothing reads, and when it ran."""
+    total_in = sum(s.rows for r, s in trace.shapes.items() if not spec.step(r.step).inputs)
+    published = [r for r in trace.shapes if not spec.consumers(r)]
+    figures = [
+        ("Steps", f"{len(trace.events):,}"),
+        ("Ports", f"{len(trace.shapes):,}"),
+        ("Rows in", f"{total_in:,}"),
+        ("Ports nothing reads further", f"{len(published):,}"),
+    ]
+    started = (run or {}).get("started")
+    if started:
+        figures.append(("Last run", str(started)[:16].replace("T", " ")))
+    return "".join(f'<div class="stat"><span>{_e(label)}</span><b>{value}</b></div>' for label, value in figures)
 
 
 def build(
@@ -322,20 +390,15 @@ def build(
     steps' panels are fetched when opened (see `build_panels`). `run` is the saved run's record; it goes
     into the page data and decides the banner.
     """
-    total_in = sum(s.rows for r, s in trace.shapes.items() if not spec.step(r.step).inputs)
-    published = [r for r in trace.shapes if not spec.consumers(r)]
     order = spec.order()
-    details = "".join(_step_detail(spec, trace, step_id) for step_id in order)
+    numbers = step_numbers(spec)
+    details = "".join(_step_detail(spec, trace, step_id, numbers[step_id]) for step_id in order)
     # One name for the step the page opens on and the one panel it ships, because they have to be
     # the same step: named without shipping, the page opens on an empty pane until a fetch answers,
     # and shipped without naming, it carries a panel nothing ever shows.
     opening = order[0] if order else ""
     rows_saved = (run or {}).get("rows_saved", True) is not False
     panel = _step_data(spec, trace, opening, EVERYONE, rows_saved) if opening else ""
-    summary = (
-        f"<b>{len(trace.events)}</b> steps &middot; <b>{len(trace.shapes)}</b> ports &middot; "
-        f"<b>{total_in}</b> rows in &middot; <b>{len(published)}</b> ports nothing reads further"
-    )
     picker = (
         f'<div class="picker"><label><span class="plabel">{_e(focus.label)}</span>'
         f'<input type="search" class="pick" placeholder="find a {_e(focus.label)}" '
@@ -353,13 +416,14 @@ def build(
         "walkthrough",
         scripts=("files", "runbar", "walkthrough"),
         name=_e(spec.name),
-        summary=summary,
+        summary=_stats(spec, trace, run),
         canvas=canvas(spec, trace),
         picker=picker,
         banner=_banner(run),
+        notice=_notice(run),
         pagedata=_page_data(spec, focus, run),
         details=details,
         panel=panel,
         first=_e(opening),
-        index=_index(spec, trace),
+        index=_index(spec, trace, numbers),
     )

@@ -17,6 +17,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import threading
@@ -60,7 +61,7 @@ MAX_BODY = 64 * 1024
 
 LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 SLOTS = ("good", "failed")
-SLOT_APIS = frozenset({"ports", "rows", "panel", "entities"})
+SLOT_APIS = frozenset({"ports", "rows", "csv", "panel", "entities"})
 DONE = ("finished", "failed", "refused")
 DEFAULT_ENTITY_LIMIT = 50
 MAX_ENTITY_LIMIT = 500
@@ -320,12 +321,14 @@ def _entities(directory: Path, query: Mapping[str, list[str]]) -> dict[str, Any]
     return found
 
 
-def _rows(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> dict[str, Any]:
-    """One window of a saved port, narrowed by the column filters, a level and one entity.
+def _narrowing(
+    store: PortStore, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]
+) -> tuple[str, dict[str, Any], str | None]:
+    """What a request asks of a port: its name, the narrowings to hand the store, and why one entity
+    could not be followed, when it could not.
 
     ``focus`` is the one the run was saved with, so a later change to the settings does not change it.
     """
-    store = PortStore(directory)
     port = _one(query, "port")
     filters = {key[len(FILTER_PREFIX) :]: values[0] for key, values in query.items() if key.startswith(FILTER_PREFIX)}
     level = _one(query, "level") or None
@@ -340,13 +343,15 @@ def _rows(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[st
             match = found
         else:
             no_grain = found
+    return port, {"filters": filters, "level": level, "match": match}, no_grain
+
+
+def _rows(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> dict[str, Any]:
+    """One window of a saved port, narrowed by the column filters, a level and one entity."""
+    store = PortStore(directory)
+    port, narrowing, no_grain = _narrowing(store, name, focus, query)
     window = store.window(
-        port,
-        offset=_whole(query, "offset", 0),
-        limit=_whole(query, "limit", 100),
-        filters=filters,
-        level=level,
-        match=match,
+        port, offset=_whole(query, "offset", 0), limit=_whole(query, "limit", 100), **narrowing
     )
     return {
         "columns": list(window.columns),
@@ -358,6 +363,20 @@ def _rows(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[st
         "status": list(window.status) if window.status is not None else None,
         "no_grain": no_grain,
     }
+
+
+def _csv(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> tuple[bytes, str]:
+    """Every row of a saved port left by the same narrowing as the rows on the page, as CSV, and a file name.
+
+    The whole port, not the window on screen: a reader downloads to look further than the page shows.
+    """
+    store = PortStore(directory)
+    port, narrowing, _ = _narrowing(store, name, focus, query)
+    body = store.csv(port, **narrowing)
+    # The port's name made safe for a file name: step and port names are identifiers, but the name is
+    # still the reader's text, and a header is no place for a quote or a line break.
+    stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{name}-{port}").strip("._") or "rows"
+    return body, f"{stem}.csv"
 
 
 def _one(query: Mapping[str, list[str]], key: str) -> str:
@@ -446,13 +465,13 @@ def _chains(project: Project | None) -> str:
             "<tr>"
             f'<td><a href="/{_e(name)}/">{_e(entry.title)}</a><code>{_e(name)}</code>{note}</td>'
             f"<td>{_e(_when(last.started if last else None))}</td>"
-            f'<td class="outcome {_e(outcome)}">{_e(outcome if last else "never run")}</td>'
+            f'<td class="outcome {_e(outcome)}"><span class="tag {_e(outcome)}">{_e(outcome if last else "never run")}</span></td>'
             "</tr>"
         )
     return (
         '<h2 class="chains">Chains</h2><p class="hint">A chain runs several pipelines in order. Open one to see '
-        'its pipelines as a graph.</p><table class="pipelines"><thead><tr><th>Chain</th><th>Last run</th>'
-        f"<th>Outcome</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        'its pipelines as a graph.</p><div class="card"><table class="pipelines"><thead><tr><th>Chain</th>'
+        f"<th>Last run</th><th>Outcome</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 
 
@@ -474,13 +493,15 @@ def _home(state: _State) -> str:
                 f'<p class="note">The last good run, from {_e(_when(last["previous_good"]))}, is kept. '
                 f'<a href="/{_e(name)}/good/">Open it</a></p>'
             )
+        kind = f'<span class="tag">{_e(last["kind"])}</span>' if last and last["kind"] else ""
         rows.append(
             "<tr>"
             f'<td><a href="/{_e(name)}/">{_e(item["title"])}</a><code>{_e(name)}</code>{note}</td>'
             f'<td class="num">{item["steps"]}</td>'
             f"<td>{_e(_when(last['started'] if last else None))}</td>"
-            f'<td class="outcome {_e(last["outcome"] if last else "never")}">{_e(_outcome(last))}</td>'
-            f"<td>{_e(last['kind'] if last else '')}</td>"
+            f'<td class="outcome {_e(last["outcome"] if last else "never")}">'
+            f'<span class="tag {_e(last["outcome"] if last else "never")}">{_e(_outcome(last))}</span></td>'
+            f"<td>{kind}</td>"
             f'<td><button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
             f"{_progress_line(name, item['running'])}</td>"
             "</tr>"
@@ -522,8 +543,8 @@ def _runbar(name: str, running: bool, kept: RunRecord | None = None) -> str:
     )
     return (
         f'<div class="runbar" data-pipeline="{_e(name)}">'
-        f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f'<button type="button" class="real" data-run="real" data-pipeline="{_e(name)}">Real run&hellip;</button>'
+        f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f"{_progress_line(name, running, f'/{name}/')}"
         f'<ol class="steps" data-steps="{_e(name)}"></ol>{kept_line}</div>'
     )
@@ -768,7 +789,7 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
             if what == "entities" and not record.rows_saved:
                 self._json(200, {"label": None, "total": 0, "matched": 0, "values": [], "reason": ROWS_NOT_SAVED})
                 return
-            if what == "rows" and not record.rows_saved:
+            if what in ("rows", "csv") and not record.rows_saved:
                 raise _Refused(409, ROWS_NOT_SAVED)
             if what == "entities":
                 self._json(200, _entities(directory, query))
@@ -779,9 +800,18 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 raise _Refused(404, str(missing)) from missing
             if what == "ports":
                 self._json(200, {"ports": store.ports()})
-            elif what == "rows":
+            elif what in ("rows", "csv"):
                 focus = record.focus if record.kind != "unknown" else entry.focus
-                self._json(200, _rows(directory, entry.name, focus, query))
+                if what == "rows":
+                    self._json(200, _rows(directory, entry.name, focus, query))
+                else:
+                    body, filename = _csv(directory, entry.name, focus, query)
+                    self._send(
+                        200,
+                        body,
+                        "text/csv; charset=utf-8",
+                        {"Content-Disposition": f'attachment; filename="{filename}"'},
+                    )
             else:
                 self._html(store.panel(_one(query, "step")).encode("utf-8"))
 
