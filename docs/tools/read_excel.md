@@ -15,7 +15,9 @@ Use read_excel to start a flow from an Excel workbook. Name the sheet in 'sheet'
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `path` | string | required |  | The workbook to read. It must end in .xlsx or .xls. |
+| `path` | string | optional |  | The workbook to read. It must end in .xlsx or .xls. Give this or 'paths_matching'. |
+| `paths_matching` | string | optional |  | A pattern instead of one workbook, such as 'in/deductions_*.xlsx': every workbook it matches is read, in name order, and the rows are stacked. |
+| `file_column` | string | optional |  | With 'paths_matching': the name of a column saying which workbook each row came from. |
 | `sheet` | string | optional |  | The name of the one sheet to read, such as 'Sales'. Give this or 'sheets_matching'. |
 | `sheets_matching` | string | optional |  | A pattern instead of a name: every sheet whose name matches is read, and the sheets are stacked in workbook order. |
 | `sheet_column` | string | optional |  | With 'sheets_matching': the name of a column saying which sheet each row came from. |
@@ -28,6 +30,8 @@ Use read_excel to start a flow from an Excel workbook. Name the sheet in 'sheet'
 More on some settings:
 
 - `path`: For example 'data/sales.xlsx' or 'data/sales.xls'.
+- `paths_matching`: For example 'inbox/deductions_*.xlsx'.
+- `file_column`: For example 'file'. It is added after the other columns.
 - `sheet`: For example 'Sales'. It must match exactly.
 - `skip_rows`: For example 3, to skip a title block. Not negative.
 - `header_row_containing`: For example ['Client Name', 'Deduction Amount']. Two or three headings that only the header row holds are enough.
@@ -58,6 +62,9 @@ More on some settings:
 - as_text makes every column text, each cell as what it stores, not as Excel displays it: 12, never 12.0; other figures as the shortest text that converts back exactly.
 - With as_text, a date reads YYYY-MM-DD, a date with a time YYYY-MM-DDTHH:MM:SS, true/false as true or false, and a blank as null. In a mixed column, each cell keeps its own text.
 - Excel stores dates and times as one number, so with as_text a time of exactly midnight reads as a date, and a cell holding only a time reads as that time on 31 December 1899 (14:05 reads 1899-12-31T14:05:00), or on 1 January 1904 in a workbook whose dates are counted from 1904.
+- paths_matching reads every workbook a pattern matches, such as 'in/deductions_*.xlsx', each exactly as naming it in 'path' would: the same sheet or sheets, the same header.
+- A pattern that matches no workbook is refused. So is a lock file ('~$name.xlsx'), which a spreadsheet program leaves while someone has the workbook open. Workbooks are read in name order, character by character.
+- Every workbook must give the same columns, in any order; one that differs is refused, naming it. file_column holds each workbook's name, and the saved run records each one's name, rows and SHA-256 hash.
 - as_text reads the sheet four times (as text, figures, true/false and dates) and takes each cell from the right reading, so a large sheet takes a few times longer.
 - The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes back 99999999999.990005493.
 

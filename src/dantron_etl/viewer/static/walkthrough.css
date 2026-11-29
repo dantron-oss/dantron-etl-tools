@@ -357,3 +357,8 @@ table.data td.lvl.error { color:var(--bad); font-weight:700; background:var(--ba
 .pager button:hover:not(:disabled) { background:var(--subtle); }
 .pager button:disabled { opacity:.4; cursor:default; }
 .pager .dl { width:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+
+table.filesread { width:100%; border-collapse:collapse; margin:6px 0 0; font-size:13px; }
+table.filesread th { text-align:left; font-weight:600; color:var(--muted); padding:4px 8px 4px 0; }
+table.filesread td { padding:4px 8px 4px 0; border-top:1px solid var(--line); vertical-align:top; }
+table.filesread td.n { font-variant-numeric:tabular-nums; text-align:right; }

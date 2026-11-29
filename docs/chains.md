@@ -87,6 +87,7 @@ table it reads and writes. The chain is refused, naming the pipeline, the file a
 - a pipeline is not in the project or does not load.
 
 Every disagreement is listed at once. A file is matched by its full path, after rules are filled in.
+A pattern read (`paths_matching: stage/bank_*.csv`) is matched with every file it could take in.
 A table is matched by its connection's environment variable name, its schema and its name, without
 regard to capitals; a table written without a schema matches the same table in any schema. Two
 different variable names that point at the same database are not seen as the same database.

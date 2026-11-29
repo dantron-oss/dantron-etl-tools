@@ -1426,6 +1426,15 @@
           "required": false,
           "type": "string"
         },
+        "file_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "has_header": {
           "default": true,
           "enum": null,
@@ -1441,7 +1450,16 @@
           "fields": null,
           "items": null,
           "non_empty": true,
-          "required": true,
+          "required": false,
+          "type": "string"
+        },
+        "paths_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
           "type": "string"
         },
         "skip_rows": {
@@ -1470,6 +1488,15 @@
           "non_empty": false,
           "required": false,
           "type": "boolean"
+        },
+        "file_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
         },
         "has_header": {
           "default": true,
@@ -1503,7 +1530,16 @@
           "fields": null,
           "items": null,
           "non_empty": true,
-          "required": true,
+          "required": false,
+          "type": "string"
+        },
+        "paths_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
           "type": "string"
         },
         "sheet": {

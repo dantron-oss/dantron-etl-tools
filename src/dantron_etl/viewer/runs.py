@@ -466,7 +466,8 @@ def _write_record(directory: Path, record: Mapping[str, Any]) -> None:
 
 
 def _record(directory: Path, data: Mapping[str, Any]) -> RunRecord:
-    fields = {key: value for key, value in data.items() if key != "chain"}
+    # Kept in run.json for a reader, not on the record: the chain's values and the files each step read.
+    fields = {key: value for key, value in data.items() if key not in ("chain", "files_read")}
     fields.update(held_back=tuple(data["held_back"]), directory=directory)
     fields["rows_saved"] = data.get("rows_saved", True) is not False
     fields["focus"] = _saved_focus(data, str(data["pipeline"]))
@@ -603,6 +604,13 @@ def _save_trace(
         data.update(outcome="failed", failed_step=failure.step_id, message=_failure_text(failure, rows))
     data["steps_ran"] = sum(1 for event in trace.events if event.step_id != data["failed_step"])
     data["focus"] = _focus_data(focus)
+    read = {
+        event.step_id: [{"file": one.name, "rows": one.rows, "sha256": one.sha256} for one in event.files_read]
+        for event in trace.events
+        if event.files_read
+    }
+    if read:
+        data["files_read"] = read
 
     def fill(into: Path) -> None:
         persist_trace(trace, into, rows=rows)

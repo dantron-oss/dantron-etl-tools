@@ -36,12 +36,21 @@ from ..authoring import (
     ConfigError,
     ConfigField,
     DataError,
+    FileRead,
     Ports,
     ToolHelp,
     WorkedExample,
+    check_output_column,
     scratch_path,
 )
-from ._files import require_file_to_read, validate_delimiter
+from ._files import (
+    check_source_fields,
+    file_read,
+    matching_files,
+    require_file_to_read,
+    stacked_files,
+    validate_delimiter,
+)
 
 _INT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?\d+")
 _FLOAT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
@@ -90,10 +99,26 @@ class ReadCsv:
         return {
             "path": ConfigField(
                 type="string",
-                description="The file to read. It must end in .csv or .tsv.",
-                required=True,
+                description="The file to read. It must end in .csv or .tsv. Give this or 'paths_matching'.",
+                required=False,
+                default=None,
                 non_empty=True,
                 file_path=True,
+            ),
+            "paths_matching": ConfigField(
+                type="string",
+                description="A pattern instead of one file, such as 'in/bank_*.csv': every file it matches "
+                "is read, in name order, and the rows are stacked.",
+                required=False,
+                default=None,
+                non_empty=True,
+                file_path=True,
+            ),
+            "file_column": ConfigField(
+                type="string",
+                description="With 'paths_matching': the name of a column saying which file each row came from.",
+                required=False,
+                default=None,
             ),
             "delimiter": ConfigField(
                 type="string",
@@ -186,9 +211,24 @@ class ReadCsv:
                 "The encoding is a fact about the file. A byte order mark is accepted and dropped. Bytes "
                 "that are invalid in the stated encoding are refused, never read lossily.",
                 "An empty file, or one with nothing left after 'skip_rows', is refused.",
+                "paths_matching reads every file a pattern matches, such as 'in/bank_*.csv'. '*' stands "
+                "for any characters in a name, '?' for one. Each file is read exactly as naming it in "
+                "'path' would, with the same settings.",
+                "A pattern that matches no file is refused, never read as no rows. Files are read in "
+                "name order, character by character, so the order is the same on every computer.",
+                "Every file must have the same columns, in any order; a file that differs is refused, "
+                "naming it. A column empty in one file takes the others' type, whole numbers and "
+                "decimals together become decimals, and any other difference is refused.",
+                "file_column holds each file's name from the pattern's folder, such as 'bank_june.csv'. "
+                "The saved run records each file's name, rows and SHA-256 hash, so it says exactly "
+                "which version of each file the figures came from.",
+                "A name starting '~$', the lock file a spreadsheet program leaves while a file is open, "
+                "is refused rather than skipped.",
             ),
             field_help={
                 "path": "For example 'data/orders.csv'. It must end in .csv or .tsv.",
+                "paths_matching": "For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.",
+                "file_column": "For example 'file'. It is added after the other columns.",
                 "delimiter": "For example ';' or a tab. One character.",
                 "encoding": "For example 'cp1252' for a file saved by older Windows programs.",
                 "column_types": "For example [{column: zip, type: String}, {column: price, type: Decimal, "
@@ -199,79 +239,100 @@ class ReadCsv:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse the wrong extension, a bad delimiter, a negative skip, and a bad column_types list."""
-        path = config["path"]
-        if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
-            raise ConfigError(f"read_csv only reads {' or '.join(_ACCEPTED_EXTENSIONS)} files; got path '{path}'")
+        if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) is None:
+            path = config["path"]
+            if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
+                raise ConfigError(f"read_csv only reads {' or '.join(_ACCEPTED_EXTENSIONS)} files; got path '{path}'")
         validate_delimiter(config["delimiter"])
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
         _validate_column_types(config["column_types"] or [])
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        """Refuse a file that is missing or empty, before the run starts."""
+        """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
+        if config.get("paths_matching") is not None:
+            for name, path in matching_files("read_csv", "paths_matching", config["paths_matching"]):
+                if path.stat().st_size == 0:
+                    raise ConfigError(f"read_csv found no bytes in '{name}', matched by '{config['paths_matching']}'")
+            return
         require_file_to_read("read_csv", config["path"])
         path = Path(config["path"])
         if path.stat().st_size == 0:
             raise ConfigError(f"read_csv found no bytes in '{config['path']}'")
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        path = config["path"]
-        delimiter = config["delimiter"]
-        encoding = config["encoding"]
-        has_header = config["has_header"]
-        skip_rows = config["skip_rows"]
-        column_types = config["column_types"] or []
+        pattern = config.get("paths_matching")
+        if pattern is None:
+            return Ports({"rows": _read_file(Path(config["path"]).read_bytes(), config["path"], config)})
+        frames: list[tuple[str, pl.DataFrame]] = []
+        files: list[FileRead] = []
+        for name, path in matching_files("read_csv", "paths_matching", pattern):
+            data = path.read_bytes()
+            frame = _read_file(data, name, config)
+            check_output_column(frame, config["file_column"], "file_column", replace=None)
+            frames.append((name, frame))
+            files.append(file_read(name, data, frame.height))
+        return Ports({"rows": stacked_files("read_csv", frames, config["file_column"])}, files_read=files)
 
-        text = _decode(Path(path).read_bytes(), encoding, path)
-        text = _strip_bom(text)
-        text = _normalise_newlines(text)
-        remainder = _skip_lines(text, skip_rows)
 
-        records = _parse_records(remainder, delimiter, skip_rows)
-        if not records:
-            raise ConfigError(f"read_csv found nothing to read in '{path}' after skipping {skip_rows} row(s)")
+def _read_file(data: bytes, path: str, config: Mapping[str, Any]) -> pl.DataFrame:
+    """One file's bytes read as the settings say. ``path`` is how the file is named in a refusal."""
+    delimiter = config["delimiter"]
+    encoding = config["encoding"]
+    has_header = config["has_header"]
+    skip_rows = config["skip_rows"]
+    column_types = config["column_types"] or []
 
-        header_fields = records[0][1]
-        expected_fields = len(header_fields)
-        for line_number, fields in records[1:]:
-            if len(fields) != expected_fields:
-                raise DataError(
-                    f"read_csv refuses line {line_number}: found {len(fields)} field(s), the header "
-                    f"has {expected_fields}",
-                    offending=pl.DataFrame({"line": [line_number], "fields_found": [len(fields)]}),
-                    total=len(records) - 1,
-                )
+    text = _decode(data, encoding, path)
+    text = _strip_bom(text)
+    text = _normalise_newlines(text)
+    remainder = _skip_lines(text, skip_rows)
 
-        if has_header:
-            _validate_header(header_fields)
-            columns = list(header_fields)
-            data_records = records[1:]
-        else:
-            columns = [f"column_{index + 1}" for index in range(expected_fields)]
-            data_records = records
+    records = _parse_records(remainder, delimiter, skip_rows)
+    if not records:
+        raise ConfigError(f"read_csv found nothing to read in '{path}' after skipping {skip_rows} row(s)")
 
-        declared_by_column = {entry["column"]: entry for entry in column_types}
-        unknown = [name for name in declared_by_column if name not in columns]
-        if unknown:
-            raise ConfigError(
-                f"read_csv declares column_types for column(s) {', '.join(unknown)} not present in the "
-                f"header; the header has: {', '.join(columns)}"
+    header_fields = records[0][1]
+    expected_fields = len(header_fields)
+    for line_number, fields in records[1:]:
+        if len(fields) != expected_fields:
+            raise DataError(
+                f"read_csv refuses line {line_number}: found {len(fields)} field(s), the header "
+                f"has {expected_fields}",
+                offending=pl.DataFrame({"line": [line_number], "fields_found": [len(fields)]}),
+                total=len(records) - 1,
             )
 
-        grid: dict[str, list[str | None]] = {name: [] for name in columns}
-        for _, fields in data_records:
-            for name, raw in zip(columns, fields):
-                grid[name].append(raw if raw != "" else None)
+    if has_header:
+        _validate_header(header_fields)
+        columns = list(header_fields)
+        data_records = records[1:]
+    else:
+        columns = [f"column_{index + 1}" for index in range(expected_fields)]
+        data_records = records
 
-        line_numbers = [line_number for line_number, _ in data_records]
-        series = [
-            _declared_series(name, grid[name], declared_by_column[name])
-            if name in declared_by_column
-            else _infer_series(name, grid[name], line_numbers)
-            for name in columns
-        ]
+    declared_by_column = {entry["column"]: entry for entry in column_types}
+    unknown = [name for name in declared_by_column if name not in columns]
+    if unknown:
+        raise ConfigError(
+            f"read_csv declares column_types for column(s) {', '.join(unknown)} not present in the "
+            f"header; the header has: {', '.join(columns)}"
+        )
 
-        return Ports({"rows": pl.DataFrame(series)})
+    grid: dict[str, list[str | None]] = {name: [] for name in columns}
+    for _, fields in data_records:
+        for name, raw in zip(columns, fields):
+            grid[name].append(raw if raw != "" else None)
+
+    line_numbers = [line_number for line_number, _ in data_records]
+    series = [
+        _declared_series(name, grid[name], declared_by_column[name])
+        if name in declared_by_column
+        else _infer_series(name, grid[name], line_numbers)
+        for name in columns
+    ]
+
+    return pl.DataFrame(series)
 
 
 def _validate_column_types(column_types: Sequence[Mapping[str, Any]]) -> None:

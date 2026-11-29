@@ -19,13 +19,21 @@ from ..authoring import (
     ConfigError,
     ConfigField,
     DataError,
+    FileRead,
     Ports,
     ToolHelp,
     WorkedExample,
     check_output_column,
     scratch_path,
 )
-from ._files import require_file_to_read
+from ._files import (
+    check_source_fields,
+    file_read,
+    matching_files,
+    require_file_to_read,
+    stacked_files,
+    stacked_type,
+)
 
 _EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/rows.xlsx"
 _MONTHS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/months.xlsx"
@@ -59,10 +67,26 @@ class ReadExcel:
         return {
             "path": ConfigField(
                 type="string",
-                description="The workbook to read. It must end in .xlsx or .xls.",
-                required=True,
+                description="The workbook to read. It must end in .xlsx or .xls. Give this or 'paths_matching'.",
+                required=False,
+                default=None,
                 non_empty=True,
                 file_path=True,
+            ),
+            "paths_matching": ConfigField(
+                type="string",
+                description="A pattern instead of one workbook, such as 'in/deductions_*.xlsx': every "
+                "workbook it matches is read, in name order, and the rows are stacked.",
+                required=False,
+                default=None,
+                non_empty=True,
+                file_path=True,
+            ),
+            "file_column": ConfigField(
+                type="string",
+                description="With 'paths_matching': the name of a column saying which workbook each row came from.",
+                required=False,
+                default=None,
             ),
             "sheet": ConfigField(
                 type="string",
@@ -175,6 +199,14 @@ class ReadExcel:
                 "reads as a date, and a cell holding only a time reads as that time on 31 December 1899 "
                 "(14:05 reads 1899-12-31T14:05:00), or on 1 January 1904 in a workbook whose dates are "
                 "counted from 1904.",
+                "paths_matching reads every workbook a pattern matches, such as 'in/deductions_*.xlsx', "
+                "each exactly as naming it in 'path' would: the same sheet or sheets, the same header.",
+                "A pattern that matches no workbook is refused. So is a lock file ('~$name.xlsx'), which "
+                "a spreadsheet program leaves while someone has the workbook open. Workbooks are read in "
+                "name order, character by character.",
+                "Every workbook must give the same columns, in any order; one that differs is refused, "
+                "naming it. file_column holds each workbook's name, and the saved run records each "
+                "one's name, rows and SHA-256 hash.",
                 "as_text reads the sheet four times (as text, figures, true/false and dates) and takes "
                 "each cell from the right reading, so a large sheet takes a few times longer.",
                 "The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes "
@@ -182,6 +214,8 @@ class ReadExcel:
             ),
             field_help={
                 "path": "For example 'data/sales.xlsx' or 'data/sales.xls'.",
+                "paths_matching": "For example 'inbox/deductions_*.xlsx'.",
+                "file_column": "For example 'file'. It is added after the other columns.",
                 "sheet": "For example 'Sales'. It must match exactly.",
                 "skip_rows": "For example 3, to skip a title block. Not negative.",
                 HEADER_ROW_CONTAINING: "For example ['Client Name', 'Deduction Amount']. Two or three "
@@ -196,12 +230,13 @@ class ReadExcel:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a path that is not .xlsx or .xls, a negative skip, and a sheet setting that is missing, doubled or misplaced."""
-        path = config["path"]
-        if not path.lower().endswith(_FORMATS):
-            raise ConfigError(
-                f"read_excel reads only .xlsx and .xls workbooks; got path '{path}'. Read a delimited "
-                f"text file with read_csv, or save another kind of workbook as .xlsx"
-            )
+        if check_source_fields("read_excel", config, _FORMATS) is None:
+            path = config["path"]
+            if not path.lower().endswith(_FORMATS):
+                raise ConfigError(
+                    f"read_excel reads only .xlsx and .xls workbooks; got path '{path}'. Read a delimited "
+                    f"text file with read_csv, or save another kind of workbook as .xlsx"
+                )
         if not isinstance(config.get(AS_TEXT, False), bool):
             raise ConfigError(f"config field '{AS_TEXT}' must be true or false, got {config[AS_TEXT]!r}")
         if config["skip_rows"] < 0:
@@ -238,34 +273,52 @@ class ReadExcel:
             ) from error
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        """Refuse a workbook that is not there, before the run starts."""
+        """Refuse a workbook that is not there, or a pattern matching none, before the run starts."""
+        if config.get("paths_matching") is not None:
+            matching_files("read_excel", "paths_matching", config["paths_matching"])
+            return
         require_file_to_read("read_excel", config["path"])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        path = config["path"]
-        sheet = config.get("sheet")
-        has_header = config["has_header"]
-        skip_rows = config["skip_rows"]
+        pattern = config.get("paths_matching")
+        if pattern is None:
+            return Ports({"rows": _read_workbook(config["path"], config)})
+        frames: list[tuple[str, pl.DataFrame]] = []
+        files: list[FileRead] = []
+        for name, path in matching_files("read_excel", "paths_matching", pattern):
+            data = path.read_bytes()
+            frame = _read_workbook(str(path), config)
+            check_output_column(frame, config["file_column"], "file_column", replace=None)
+            frames.append((name, frame))
+            files.append(file_read(name, data, frame.height))
+        return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files)
 
-        fastexcel = _import_fastexcel()
-        try:
-            reader = fastexcel.read_excel(path)
-        except Exception as error:
-            mismatch = _what_the_file_holds(path)
-            reason = mismatch if mismatch is not None else str(error)
-            raise ConfigError(f"read_excel could not open '{path}' as an Excel workbook: {reason}") from error
 
-        sheet_names = reader.sheet_names
-        if sheet is None:
-            return Ports({"rows": _read_matching(reader, config)})
-        if sheet not in sheet_names:
-            raise ConfigError(
-                f"read_excel found no sheet named {sheet!r} in '{path}'; the sheets present are: "
-                f"{', '.join(sheet_names)}"
-            )
-        if config[HEADER_ROW_CONTAINING] is not None:
-            skip_rows = _header_row(reader, path, sheet, config[HEADER_ROW_CONTAINING])
-        return Ports({"rows": _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT])})
+def _read_workbook(path: str, config: Mapping[str, Any]) -> pl.DataFrame:
+    """One workbook read as the settings say: its one sheet, or its matching sheets stacked."""
+    sheet = config.get("sheet")
+    has_header = config["has_header"]
+    skip_rows = config["skip_rows"]
+
+    fastexcel = _import_fastexcel()
+    try:
+        reader = fastexcel.read_excel(path)
+    except Exception as error:
+        mismatch = _what_the_file_holds(path)
+        reason = mismatch if mismatch is not None else str(error)
+        raise ConfigError(f"read_excel could not open '{path}' as an Excel workbook: {reason}") from error
+
+    sheet_names = reader.sheet_names
+    if sheet is None:
+        return _read_matching(reader, path, config)
+    if sheet not in sheet_names:
+        raise ConfigError(
+            f"read_excel found no sheet named {sheet!r} in '{path}'; the sheets present are: "
+            f"{', '.join(sheet_names)}"
+        )
+    if config[HEADER_ROW_CONTAINING] is not None:
+        skip_rows = _header_row(reader, path, sheet, config[HEADER_ROW_CONTAINING])
+    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT])
 
 
 def _import_fastexcel() -> Any:
@@ -318,9 +371,8 @@ def _xlsxwriter() -> Any:
     return xlsxwriter
 
 
-def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
+def _read_matching(reader: Any, path: str, config: Mapping[str, Any]) -> pl.DataFrame:
     """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order."""
-    path = config["path"]
     pattern = config["sheets_matching"]
     column = config["sheet_column"]
     sheet_names: list[str] = list(reader.sheet_names)
@@ -344,7 +396,7 @@ def _read_matching(reader: Any, config: Mapping[str, Any]) -> pl.DataFrame:
     order: list[str] = []
     for _, frame in frames:
         order.extend(item for item in frame.columns if item not in order)
-    types = {item: _stacked_type(item, frames) for item in order}
+    types = {item: stacked_type("read_excel", item, frames, "sheet") for item in order}
 
     stacked = [
         frame.select(
@@ -424,29 +476,6 @@ def _header_row(reader: Any, path: str, sheet: str, wanted: Sequence[str]) -> in
     raise ConfigError(
         f"read_excel found no row on sheet {sheet!r} in '{path}' holding every one of {listed}, so it cannot "
         f"tell where the header is. Each heading must match a cell exactly, capitals and spaces included.{near}"
-    )
-
-
-def _stacked_type(column: str, frames: Sequence[tuple[str, pl.DataFrame]]) -> pl.DataType:
-    """The one type ``column`` takes once every sheet is stacked, or a refusal naming two sheets that disagree.
-
-    A sheet where the column holds no values says nothing about its type, so it is left out. Whole
-    and fractional figures together become fractional figures. Anything else that differs is refused.
-    """
-    present = [(name, frame[column]) for name, frame in frames if column in frame.columns]
-    typed = [(name, values.dtype) for name, values in present if values.null_count() < values.len()]
-    if not typed:
-        return present[0][1].dtype
-    first_name, first_type = typed[0]
-    if all(dtype == first_type for _, dtype in typed):
-        return first_type
-    if all(dtype.is_numeric() for _, dtype in typed):
-        return pl.Float64 if any(dtype.is_float() for _, dtype in typed) else pl.Int64
-    other_name, other_type = next((name, dtype) for name, dtype in typed if dtype != first_type)
-    raise ConfigError(
-        f"read_excel cannot stack column {column!r}: sheet {first_name!r} holds it as {first_type} and "
-        f"sheet {other_name!r} holds it as {other_type}; converting one to the other would change what "
-        f"every later step compares it with"
     )
 
 

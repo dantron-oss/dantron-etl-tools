@@ -1,6 +1,6 @@
 """What files and tables a pipeline reads and writes, so a chain can check its order against them.
 
-A file is matched by its full path, from the project folder. A table is matched by the environment
+A file is matched by its full path, from the project folder; a pattern by the files it could match. A table is matched by the environment
 variable naming its connection, its schema and its name. Both are compared without regard to
 capitals, and a table written without a schema matches the same table in any schema: a hand-off
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
@@ -10,6 +10,7 @@ Why: docs/design/chains.md#after-is-written-down-and-checked-against-the-hand-of
 
 from __future__ import annotations
 
+import fnmatch
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -37,9 +38,18 @@ class Target:
     where: str
     schema: str | None = None
     table: str | None = None
+    #: A file named by a pattern, such as ``in/bank_*.csv``, rather than one name.
+    pattern: bool = False
 
     def matches(self, other: Target) -> bool:
-        """Whether the two name the same file or the same table."""
+        """Whether the two name the same file or the same table, or a pattern could take in the other's file.
+
+        Two patterns are taken to meet when either could match the other as written, or when they
+        name files in the same folder with the same ending: a hand-off taken for one that is not
+        there costs a refusal, one missed costs a wrong figure.
+        """
+        if self.kind == "file" and other.kind == "file" and (self.pattern or other.pattern):
+            return _files_meet(self, other)
         if self.kind != other.kind or self.where.casefold() != other.where.casefold():
             return False
         if self.kind == "file":
@@ -88,8 +98,20 @@ def touches(spec: Pipeline, root: Path) -> tuple[tuple[Touch, ...], tuple[Touch,
     return tuple(reads), tuple(written), tuple(unknown)
 
 
+def _files_meet(one: Target, other: Target) -> bool:
+    """Whether a pattern could take in the other file, or two patterns could take in one file."""
+    first, second = one.where.casefold(), other.where.casefold()
+    if fnmatch.fnmatchcase(second, first) or fnmatch.fnmatchcase(first, second):
+        return True
+    if not (one.pattern and other.pattern):
+        return False
+    return os.path.dirname(first) == os.path.dirname(second) and os.path.splitext(first)[1] == os.path.splitext(second)[1]
+
+
 def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
     """The files or tables one step's settings name."""
+    if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
+        return [_file(config["paths_matching"], root, pattern=True)]
     if isinstance(config.get("path"), str) and config["path"]:
         return [_file(config["path"], root)]
     connection = config.get("connection")
@@ -108,10 +130,10 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
     return []
 
 
-def _file(written: str, root: Path) -> Target:
+def _file(written: str, root: Path, *, pattern: bool = False) -> Target:
     full = os.path.normpath(Path(root) / written)
     shown = full if Path(written).is_absolute() else Path(os.path.normpath(written)).as_posix()
-    return Target("file", shown, full)
+    return Target("file", shown, full, pattern=pattern)
 
 
 def _table(connection: str, schema: Any, table: str) -> Target:

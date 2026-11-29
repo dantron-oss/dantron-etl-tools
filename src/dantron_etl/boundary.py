@@ -116,11 +116,12 @@ def run_tool(tool: Tool, inputs: Ports, config: Mapping[str, Any]) -> Ports:
 
     _check_status(tool, result, declared_outputs)
 
-    # Rebuilt in declared order. The notes and status must be carried across.
+    # Rebuilt in declared order. The notes, status and files read must be carried across.
     return Ports(
         {name: result[name] for name in declared_outputs},
         notes=result.notes,
         status=result.status,
+        files_read=result.files_read,
     )
 
 

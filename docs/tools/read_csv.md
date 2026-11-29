@@ -15,7 +15,9 @@ Use read_csv to start a flow from a .csv or .tsv file. The whole file is read to
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `path` | string | required |  | The file to read. It must end in .csv or .tsv. |
+| `path` | string | optional |  | The file to read. It must end in .csv or .tsv. Give this or 'paths_matching'. |
+| `paths_matching` | string | optional |  | A pattern instead of one file, such as 'in/bank_*.csv': every file it matches is read, in name order, and the rows are stacked. |
+| `file_column` | string | optional |  | With 'paths_matching': the name of a column saying which file each row came from. |
 | `delimiter` | string | default `,` |  | The character between fields. Left out, a comma. |
 | `encoding` | string | default `utf8` | `utf8`, `utf-8`, `utf-8-sig`, `latin1`, `latin-1`, `iso-8859-1`, `cp1252`, `windows-1252`, `ascii`, `utf-16`, `utf-16-le`, `utf-16-be` | The text encoding the file was saved in. Left out, UTF-8. |
 | `has_header` | boolean | default `true` |  | Whether the first line (after skip_rows) holds the column names. |
@@ -29,6 +31,8 @@ Use read_csv to start a flow from a .csv or .tsv file. The whole file is read to
 More on some settings:
 
 - `path`: For example 'data/orders.csv'. It must end in .csv or .tsv.
+- `paths_matching`: For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.
+- `file_column`: For example 'file'. It is added after the other columns.
 - `delimiter`: For example ';' or a tab. One character.
 - `encoding`: For example 'cp1252' for a file saved by older Windows programs.
 - `column_types`: For example [{column: zip, type: String}, {column: price, type: Decimal, places: 2}, {column: ordered_on, type: Date, format: '%d/%m/%Y'}].
@@ -47,6 +51,11 @@ More on some settings:
 - A header with a blank or repeated name is refused. Without a header, columns are named column_1, column_2 and so on.
 - The encoding is a fact about the file. A byte order mark is accepted and dropped. Bytes that are invalid in the stated encoding are refused, never read lossily.
 - An empty file, or one with nothing left after 'skip_rows', is refused.
+- paths_matching reads every file a pattern matches, such as 'in/bank_*.csv'. '*' stands for any characters in a name, '?' for one. Each file is read exactly as naming it in 'path' would, with the same settings.
+- A pattern that matches no file is refused, never read as no rows. Files are read in name order, character by character, so the order is the same on every computer.
+- Every file must have the same columns, in any order; a file that differs is refused, naming it. A column empty in one file takes the others' type, whole numbers and decimals together become decimals, and any other difference is refused.
+- file_column holds each file's name from the pattern's folder, such as 'bank_june.csv'. The saved run records each file's name, rows and SHA-256 hash, so it says exactly which version of each file the figures came from.
+- A name starting '~$', the lock file a spreadsheet program leaves while a file is open, is refused rather than skipped.
 
 ## Example 1
 

@@ -662,6 +662,8 @@ class TestReadExcelInTheCatalog:
 
         assert set(template) == {
             "path",
+            "paths_matching",
+            "file_column",
             "sheet",
             "sheets_matching",
             "sheet_column",
@@ -670,7 +672,7 @@ class TestReadExcelInTheCatalog:
             "header_row_containing",
             "as_text",
         }
-        assert template["path"].required is True
+        assert template["path"].required is False, "'path' or 'paths_matching', and naming neither is refused"
         assert template["path"].non_empty is True
         assert template["sheet"].required is False, "never guessed: naming neither a tab nor a pattern is refused"
         assert template["sheet"].non_empty is True

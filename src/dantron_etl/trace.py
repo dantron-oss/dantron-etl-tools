@@ -15,6 +15,7 @@ from typing import Any, Literal
 import polars as pl
 
 from .errors import RunError, name_choices
+from .ports import FileRead
 from .spec import PortRef
 
 __all__ = [
@@ -73,6 +74,7 @@ class StepEvent:
     - ``cached``: the step's frames came from an earlier run. Its ``inputs`` is empty, because it
       read nothing in this run. ``supplied`` and ``cached`` are never both true.
     - ``released``: ports whose frames were freed after this step under ``retain="live"``.
+    - ``files_read``: each file the step read, with its hash, for a step reading several files.
     """
 
     pipeline: str
@@ -92,6 +94,7 @@ class StepEvent:
     notes: tuple[str, ...] = ()
     error: str | None = None
     run_id: str | None = None
+    files_read: tuple[FileRead, ...] = ()
 
 
 class StepFailedError(RunError):
