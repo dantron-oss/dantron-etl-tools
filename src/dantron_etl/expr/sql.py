@@ -156,10 +156,10 @@ class _Builder:
         column = self._column(left)
         candidates = right.elts if isinstance(right, ast.Tuple) else [right]
         if not candidates:
-            raise self._refuse(
-                "an empty list of values cannot be asked of a database: there is no SQL that says it. Name at "
-                "least one value"
-            )
+            # No value to match: 'in' is false and 'not in' true, and both are null on a null, as they
+            # are in memory. Why: docs/design/sql-target.md#an-empty-list
+            answer = "1 = 1" if negated else "1 = 0"
+            return f"(case when {column} is null then null else {answer} end)"
         marks = []
         for candidate in candidates:
             value = self._value(candidate)

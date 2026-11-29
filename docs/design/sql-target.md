@@ -105,13 +105,22 @@ number with a word, is refused before the read rather than after reading million
 
 ## Null in a list
 
-**Decided.** A null inside an `in` or `not in` list is refused, and so is an empty list, which SQL
-cannot write.
+**Decided.** A null inside an `in` or `not in` list is refused.
 
 **Why.** `[code] not in ('A', null)` keeps no row at all in SQL, because a null in the list leaves
 `NOT IN` unknown for every row that does not match. In this library it keeps every row that is not
 `'A'`. Writing the null test on its own (`[code] is null or [code] in ('A')`) means the same thing
 everywhere.
+
+## An empty list
+
+**Decided.** An empty list, which a list parameter with no values gives, is allowed. `in ()` is sent
+as false and `not in ()` as true, each null on a row whose column is null.
+
+**Why.** SQL has no way to write an empty list: Postgres refuses `in ()`. In this library `in` on a
+null gives null whatever the list holds, so a filter drops that row both ways. Sending a constant
+wrapped in a null test keeps the database's answer equal to the library's on every row, which the
+recheck after the read then confirms.
 
 ## Every row is tested again
 

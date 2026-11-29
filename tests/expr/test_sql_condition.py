@@ -30,6 +30,8 @@ class TestTheClause:
             ("[n] is not null", '("n" is not null)', '("n" is not null)'),
             ("[n] in (1, 2)", '("n" in (%s, %s))', '("n" in (?, ?))'),
             ("[n] not in (1)", '("n" not in (%s))', '("n" not in (?))'),
+            ("[n] in ()", '(case when "n" is null then null else 1 = 0 end)', '(case when "n" is null then null else 1 = 0 end)'),
+            ("[n] not in ()", '(case when "n" is null then null else 1 = 1 end)', '(case when "n" is null then null else 1 = 1 end)'),
             ("[flag]", '"flag"', '"flag"'),
             ("not [flag]", '(not "flag")', '(not "flag")'),
             (
@@ -149,8 +151,6 @@ class TestRefusedWithTheAdviceToFilterAfter:
             ("true", "is not a condition a database can be asked"),
             ("1 = 1", "names no column"),
             ("contains([code], 'x')", "uses the function contains()"),
-            ("[code] in ()", "an empty list"),
-            ("[code] not in ()", "an empty list"),
         ],
     )
     def test_each_is_refused_naming_what_was_found(self, text: str, reason: str) -> None:
