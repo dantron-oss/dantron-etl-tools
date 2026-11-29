@@ -1003,6 +1003,43 @@ type and is read as before.
 **Rows come in no particular order.** A database promises none without ORDER BY; a step that needs
 order sorts first.
 
+<a id="one-file-per-value"></a>
+## One file per value (write_csv and write_excel)
+
+**A setting on the writers, not a tool.** `file_name_from` names a text column, and each of its
+values takes the place of the one `*` in `path`: `out/partners/*.xlsx` and `Acme_2026-06` give
+`out/partners/Acme_2026-06.xlsx`. The client computes the whole name in a step (partner, window
+dates, debit date), so one setting covers every naming scheme, and the column itself is not written
+into the files. `write_excel` takes exactly one sheet entry with it: every partner gets the same tab,
+from the same template.
+
+**Every file is checked before any file is touched.** A refusal half way would leave some partners
+with this week's file and some with last week's. So the names, the rows of each workbook, the files
+in the folder and a template tab that needs `overwrite` are all settled first; only then are
+matching files removed (when asked) and the files written.
+
+**A value must be a safe file name.** The column's value becomes part of a path, so `/`, `\`, `..`,
+the characters Windows refuses, control characters, a space at either end, a full stop at the end,
+Windows' device names (CON, LPT1 ...) and names past 200 characters are refused, as is a blank. A
+value starting `~$` is refused too: it would look like a lock file. Two values that differ only in
+capitals are refused, because Windows and macOS treat them as one file and the second write would
+replace the first.
+
+**Excel's row limit is per workbook.** All the partners together may hold more than 1,048,575 rows;
+each workbook may not. Every workbook is measured before any is written.
+
+**Files left from an earlier run stop the run.** A file in the folder that fits the path's pattern
+but that this run does not write (a partner with nothing this week) would sit beside this run's
+files as if it were one of them. The client's ruling: never delete silently, refuse by default, and
+offer `clear_matching_files: true` to remove every matching file first. A file this run writes again
+needs `overwrite`, as a single file does. A file differing from one of this run's only in capitals is
+treated as left over, since on Linux both would stay. A spreadsheet's lock file stops the run even
+with `clear_matching_files`, because someone has that workbook open. A template that fits the
+pattern is refused, so clearing can never remove it.
+
+**No rows writes no file.** With `allow_empty`, an empty frame writes nothing, and the folder check
+still applies, so last week's files are not left behind looking current.
+
 ## write_table
 
 **`replace` is one transaction.** It empties the table and loads the frame as one unit, so a write that

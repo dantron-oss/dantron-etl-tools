@@ -28,6 +28,14 @@ things; each such release says how to upgrade.
   file's name, rows and SHA-256 hash, on the step's page and in `run.json`. A chain treats the
   pattern as every file it could match when it checks the order.
 
+- **`write_excel` and `write_csv` can write one file per value of a column.** `file_name_from:
+  file_name` with `path: output/partners/*.xlsx` writes one workbook per value, the value taking the
+  place of the `*`; the column is not written into the files. `write_excel` writes the one tab its
+  sheet entry names, from the template if there is one. Before any file is written, every value is
+  checked as a safe file name (no `/`, `..`, blank, or names that differ only in capitals), every
+  workbook against the 1,048,575 rows a tab holds, and the folder for files this run would leave
+  behind: those stop the run unless `clear_matching_files: true` removes every matching file first.
+
 ### Documentation
 
 - **A cookbook recipe splits a cell holding several values into rows**, such as `A; B;C` into three
