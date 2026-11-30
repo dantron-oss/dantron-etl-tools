@@ -7,6 +7,17 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **The library is on PyPI.** Install it with `uv add dantron-etl-tools==0.11.1`, or
+  `pip install dantron-etl-tools`. Installing from GitHub still works. README.md's links and picture
+  are full addresses, so they work on PyPI's page too.
+
+### Fixed
+
+- **The month-end demo printed paths with backslashes on Windows** (`output\revenue_2026-11.csv`).
+  It now writes them as the viewer and the docs do, `output/revenue_2026-11.csv`.
+
 ## [0.11.0] - 2026-11-30
 
 Finance staff can now start a project's real runs from the viewer instead of a terminal. Nothing an

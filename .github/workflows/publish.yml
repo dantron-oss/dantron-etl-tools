@@ -1,0 +1,71 @@
+# Publishes a released version to PyPI when its tag is pushed (v0.11.1 and so on).
+#
+# 1. build: checks the tag names the version in src/dantron_etl/__init__.py, runs lint and the tests,
+#    builds the wheel and the source package, and tries the wheel from a clean environment.
+# 2. publish: waits for approval in the `pypi` environment (Settings, Environments), then uploads.
+#
+# No password or token is stored anywhere. PyPI trusts this workflow by name ("trusted publishing"):
+# on pypi.org the project names owner dantron-oss, repository dantron-etl-tools, workflow
+# publish.yml and environment pypi. A version on PyPI can never be replaced, so the approval is the
+# last chance to stop one. See CONTRIBUTING.md, "Releasing a version".
+
+name: Publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: the tag names the version in the code
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/dantron_etl/__init__.py)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME but the code says $version. Nothing was published."
+            exit 1
+          fi
+      - run: uv sync --locked --extra dev
+      - run: uv run --no-sync ruff check src tests docs/_build
+      - run: uv run --no-sync pytest tests/ -q
+      - run: uv build --out-dir dist
+      - run: uv venv "$RUNNER_TEMP/user-env"
+      - run: uv pip install --python "$RUNNER_TEMP/user-env" dist/*.whl
+      - name: the command works on a new project
+        working-directory: ${{ runner.temp }}
+        run: |
+          source user-env/bin/activate
+          dantron-etl --version
+          dantron-etl new demo
+          cd demo
+          dantron-etl check pipelines/example.yaml
+          dantron-etl run example
+      # Only the wheel and the source package: uv also writes a .gitignore into dist/.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/dantron-etl-tools/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - run: ls -la dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

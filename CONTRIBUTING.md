@@ -200,9 +200,10 @@ Work happens on a `feature/<name>` branch and merges into `develop`.
 ## Releasing a version
 
 Work merges into `develop`. `main` holds the latest released version and moves only when a version
-is released, because projects install `@main` to get the latest release. Each release is also a tag
-on `main`, named `v` and the version, such as `v0.2.0`, so a project can stay on one version. The
-code under a tag never changes once it is pushed; a fix goes out as a new version.
+is released. Each release is also a tag on `main`, named `v` and the version, such as `v0.2.0`, and
+pushing the tag publishes that version to [PyPI](https://pypi.org/project/dantron-etl-tools/), where
+projects install it from (`uv add dantron-etl-tools==0.11.1`). The code under a tag never changes
+once it is pushed, and a version on PyPI can never be replaced: a fix goes out as a new version.
 
 1. Merge everything for the release into `develop`, and check the suite passes.
 2. Set `__version__` in `src/dantron_etl/__init__.py` to the new version. `pyproject.toml` reads it
@@ -217,6 +218,17 @@ code under a tag never changes once it is pushed; a fix goes out as a new versio
    git tag -a v0.3.0 -m "Version 0.3.0"
    git push origin v0.3.0
    ```
+
+6. The tag starts the **Publish** workflow (`.github/workflows/publish.yml`). It checks the tag names
+   the version in the code, runs lint and the tests, builds the package and tries it in a clean
+   environment. Then it waits: open the run under the repository's Actions tab, check it, and
+   approve the `pypi` environment. Only then is the version uploaded. If anything is wrong, reject
+   it, fix it, and release the next version number.
+
+PyPI trusts the workflow by name, so no password or token is stored anywhere. On pypi.org the
+project's trusted publisher names owner `dantron-oss`, repository `dantron-etl-tools`, workflow
+`publish.yml` and environment `pypi`. Renaming any of those stops publishing until it is changed
+there too.
 
 ## Licence
 
