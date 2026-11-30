@@ -7,10 +7,11 @@ rows at every step, and a viewer in your browser lets anyone see what each step 
 It is for people who need to answer "why is this number what it is?": the answer names a step,
 shows the rows that went in and came out, and can be checked by someone who does not program.
 
-![A pipeline in the viewer: its steps drawn as a flow, one step open with the rows it set aside](https://raw.githubusercontent.com/dantron-oss/dantron-etl-tools/main/docs/images/tour/02-pipeline.png)
+![A pipeline in the viewer: its steps drawn as a flow, the join step open on the loan whose card is not on the member list](https://raw.githubusercontent.com/dantron-oss/dantron-etl-tools/main/docs/images/tour/02-pipeline.png)
 
-[See the tour](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) of the viewer, page by page. [`examples/month_end`](https://github.com/dantron-oss/dantron-etl-tools/blob/main/examples/month_end/README.md)
-is a complete project to try: four pipelines, a chain and an action that closes a month.
+[See the tour](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) of the viewer, page by page. [`examples/library`](https://github.com/dantron-oss/dantron-etl-tools/blob/main/examples/library/README.md)
+is a complete project to try: a lending library's weekly report, with four pipelines, a chain and an
+action that publishes the week.
 
 ## Quick start (5 minutes)
 
@@ -151,7 +152,7 @@ the period are set once, and the viewer draws the chain as a graph. It runs from
 command line or under Prefect. See [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md).
 
 **Your own scripts start from the viewer too.** When a run needs checks before or after its chain
-(which database it is connected to, a ledger of what was sent), keep them in your script and list
+(where it reads from, a record of what each run produced), keep them in your script and list
 the script under `actions:` in `etl-project.yaml`. The viewer shows it as a form with Preview and
 Run, and shows what it prints. See [Actions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/actions.md).
 
@@ -178,7 +179,7 @@ in the terminal. Every tool's worked examples are run by the test suite.
 
 | page | what it covers |
 |---|---|
-| [A tour of the viewer](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) | What the viewer shows and what you can do there, in pictures, from the demo in `examples/month_end`. |
+| [A tour of the viewer](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) | What the viewer shows and what you can do there, in pictures, from the demo in `examples/library`. |
 | [Your first pipeline](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/quickstart.md) | Write a pipeline from nothing: read, filter, join, total, write. |
 | [Concepts](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/concepts.md) | Pipelines, steps, ports, containers, rules, runs, preview and real runs. |
 | [The pipeline file](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/pipeline-file.md) | Every key the file may hold, rules, paths and the YAML traps. |

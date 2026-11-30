@@ -17,8 +17,8 @@ import xlsxwriter
 from dantron_etl.authoring import ConfigError, Ports, run_tool
 from dantron_etl.tools.read_excel import ReadExcel
 
-HEADINGS = ["Client ID", "Client Name", "Employee ID", "Pay Date", "Deduction Code", "Deduction Amount"]
-WANTED = ["Client Name", "Deduction Amount"]
+HEADINGS = ["Store ID", "Store Name", "Item ID", "Sale Date", "Item Code", "Sales Total"]
+WANTED = ["Store Name", "Sales Total"]
 
 
 def _workbook(path: Path, sheets: Mapping[str, Sequence[tuple[int, Sequence[Any]]]]) -> Path:
@@ -45,16 +45,16 @@ def _report(title_rows: Sequence[tuple[int, Sequence[Any]]], header_at: int, hea
     def row(values: Mapping[str, Any]) -> list[Any]:
         return [values.get(heading) for heading in order]
 
-    first = {"Client ID": "C001", "Client Name": "First client", "Employee ID": "E1", "Pay Date": dt.date(2026, 6, 5),
-             "Deduction Code": "ZZ", "Deduction Amount": 120}
-    second = {"Client ID": "C002", "Client Name": "Second client", "Employee ID": "E2",
-              "Pay Date": dt.date(2026, 6, 12), "Deduction Code": "ZZ", "Deduction Amount": 290}
+    first = {"Store ID": "C001", "Store Name": "First client", "Item ID": "E1", "Sale Date": dt.date(2026, 6, 5),
+             "Item Code": "ZZ", "Sales Total": 120}
+    second = {"Store ID": "C002", "Store Name": "Second client", "Item ID": "E2",
+              "Sale Date": dt.date(2026, 6, 12), "Item Code": "ZZ", "Sales Total": 290}
     return [
         *title_rows,
         (header_at, order),
         (header_at + 1, row(first)),
         (header_at + 2, row(second)),
-        (header_at + 4, row({"Deduction Amount": 410})),
+        (header_at + 4, row({"Sales Total": 410})),
     ]
 
 
@@ -70,19 +70,19 @@ def _refused(path: Path, **config: Any) -> str:
 
 EXPECTED = pl.DataFrame(
     {
-        "Client ID": ["C001", "C002", None],
-        "Client Name": ["First client", "Second client", None],
-        "Employee ID": ["E1", "E2", None],
-        "Pay Date": [dt.date(2026, 6, 5), dt.date(2026, 6, 12), None],
-        "Deduction Code": ["ZZ", "ZZ", None],
-        "Deduction Amount": [120, 290, 410],
+        "Store ID": ["C001", "C002", None],
+        "Store Name": ["First client", "Second client", None],
+        "Item ID": ["E1", "E2", None],
+        "Sale Date": [dt.date(2026, 6, 5), dt.date(2026, 6, 12), None],
+        "Item Code": ["ZZ", "ZZ", None],
+        "Sales Total": [120, 290, 410],
     }
 )
 
 TITLE_BLOCKS = {
     "no title": ([], 1),
-    "the client's title block": ([(1, ["EMPLOYEE DEDUCTION CODE REPORT"]), (3, ["Pay Date Range: 06/01/2026 through 06/30/2026"])], 5),
-    "a taller title block": ([(1, ["REPORT"]), (2, ["Run on 2026-07-01"]), (3, ["Client: all"]), (7, ["Page 1"])], 9),
+    "a title block of two lines": ([(1, ["STORE SALES REPORT"]), (3, ["Sale Date Range: 06/01/2026 through 06/30/2026"])], 5),
+    "a taller title block": ([(1, ["REPORT"]), (2, ["Run on 2026-07-01"]), (3, ["Stores: all"]), (7, ["Page 1"])], 9),
     "blank rows before the title": ([(4, ["REPORT"])], 6),
     "a title in a later column": ([(2, [None, None, "REPORT"])], 4),
 }
@@ -97,20 +97,20 @@ class TestTheHeaderIsFound:
         frame = _read(path, header_row_containing=WANTED)
 
         assert frame.equals(EXPECTED), frame
-        assert frame.schema["Pay Date"] == pl.Date and frame.schema["Deduction Amount"] == pl.Int64
+        assert frame.schema["Sale Date"] == pl.Date and frame.schema["Sales Total"] == pl.Int64
 
     def test_the_headings_may_be_in_any_column_and_listed_in_any_order(self, tmp_path: Path) -> None:
-        shuffled = ["Deduction Amount", "Pay Date", "Client ID", "Deduction Code", "Employee ID", "Client Name"]
+        shuffled = ["Sales Total", "Sale Date", "Store ID", "Item Code", "Item ID", "Store Name"]
         path = _workbook(tmp_path / "report.xlsx", {"Report": _report([(1, ["REPORT"])], 3, shuffled)})
 
-        frame = _read(path, header_row_containing=["Deduction Amount", "Client Name"])
+        frame = _read(path, header_row_containing=["Sales Total", "Store Name"])
 
         assert frame.columns == shuffled
         assert frame.select(HEADINGS).equals(EXPECTED)
 
     def test_a_row_holding_only_some_of_the_headings_is_not_the_header(self, tmp_path: Path) -> None:
-        """A title such as 'Client Name' alone, above the real header, must be passed over."""
-        title = [(1, ["Client Name", "of the report"]), (2, [None, "Deduction Amount"])]
+        """A title such as 'Store Name' alone, above the real header, must be passed over."""
+        title = [(1, ["Store Name", "of the report"]), (2, [None, "Sales Total"])]
         path = _workbook(tmp_path / "report.xlsx", {"Report": _report(title, 4)})
 
         assert _read(path, header_row_containing=WANTED).equals(EXPECTED)
@@ -123,14 +123,14 @@ class TestTheHeaderIsFound:
 
         frame = _read(path, header_row_containing=WANTED, as_text=True)
 
-        assert frame.height == 4 and frame["Client Name"].to_list()[-1] == "Client Name"
+        assert frame.height == 4 and frame["Store Name"].to_list()[-1] == "Store Name"
 
     def test_text_in_the_title_block_never_reaches_a_column(self, tmp_path: Path) -> None:
         """Title text above a column of figures would make it text if it were read."""
         title = [(1, [None, None, None, None, None, "Amounts in dollars"])]
         path = _workbook(tmp_path / "report.xlsx", {"Report": _report(title, 3)})
 
-        assert _read(path, header_row_containing=WANTED).schema["Deduction Amount"] == pl.Int64
+        assert _read(path, header_row_containing=WANTED).schema["Sales Total"] == pl.Int64
 
     def test_a_number_heading_is_matched_by_its_digits(self, tmp_path: Path) -> None:
         path = _workbook(tmp_path / "report.xlsx", {"Report": [(1, ["Title"]), (3, ["key", 2026]), (4, ["a", 5])]})
@@ -144,8 +144,8 @@ class TestTheHeaderIsFound:
 
         frame = _read(path, header_row_containing=WANTED, as_text=True)
 
-        assert frame["Pay Date"].to_list() == ["2026-06-05", "2026-06-12", None]
-        assert frame["Deduction Amount"].to_list() == ["120", "290", "410"]
+        assert frame["Sale Date"].to_list() == ["2026-06-05", "2026-06-12", None]
+        assert frame["Sales Total"].to_list() == ["120", "290", "410"]
 
     def test_each_matching_sheet_finds_its_own_header(self, tmp_path: Path) -> None:
         path = _workbook(
@@ -170,18 +170,18 @@ class TestNoHeaderIsFound:
     def test_no_row_holding_every_heading_is_refused_naming_them(self, tmp_path: Path) -> None:
         path = _workbook(tmp_path / "report.xlsx", {"Report": _report([(1, ["REPORT"])], 3)})
 
-        message = _refused(path, header_row_containing=["Client Name", "Gross Pay"])
+        message = _refused(path, header_row_containing=["Store Name", "Gross Pay"])
 
-        assert "'Client Name', 'Gross Pay'" in message and "no row" in message and "'Report'" in message
+        assert "'Store Name', 'Gross Pay'" in message and "no row" in message and "'Report'" in message
         assert "ignored" not in message
 
     def test_a_near_miss_in_capitals_or_spaces_names_the_row(self, tmp_path: Path) -> None:
         path = _workbook(tmp_path / "report.xlsx", {"Report": _report([(1, ["REPORT"])], 3)})
 
-        message = _refused(path, header_row_containing=["client name", "Deduction Amount "])
+        message = _refused(path, header_row_containing=["store name", "Sales Total "])
 
         assert "Row 3 holds them once capitals and spaces are ignored" in message
-        assert "'Client Name'" in message
+        assert "'Store Name'" in message
 
     def test_an_empty_sheet_is_refused(self, tmp_path: Path) -> None:
         path = _workbook(tmp_path / "report.xlsx", {"Report": []})
@@ -195,9 +195,9 @@ class TestTheSettingIsChecked:
         [
             ({"skip_rows": 2}, "'skip_rows'"),
             ({"has_header": False}, "'has_header'"),
-            ({"header_row_containing": ["Client Name", "Client Name"]}, "more than once"),
+            ({"header_row_containing": ["Store Name", "Store Name"]}, "more than once"),
             ({"header_row_containing": []}, "header_row_containing"),
-            ({"header_row_containing": ["Client Name", ""]}, "header_row_containing"),
+            ({"header_row_containing": ["Store Name", ""]}, "header_row_containing"),
         ],
     )
     def test_a_setting_that_cannot_work_is_refused_before_the_file_is_read(self, extra: Mapping[str, Any], named: str) -> None:

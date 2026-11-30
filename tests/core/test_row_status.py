@@ -27,7 +27,7 @@ run, one flag per row across 915 ports and 7,194,044 rows is 0.9 MB against 148.
 under 1%. A cap would fail the feature exactly where it matters, on the frame too large to eyeball,
 which is the same class of defect as a filter that quietly runs over the visible window.
 
-**A blank is not a failure.** ``column_95`` held 97 blanks and 595 client names. The blanks did not
+**A blank is not a failure.** ``column_95`` held 97 blanks and 595 names. The blanks did not
 *fail to read* -- there was nothing there to read, which is why the existing warning's percentages
 look partial and why they are right to. A refactor that collapsed the two would turn 595 into 692
 and tell a reader that data was lost where none existed.

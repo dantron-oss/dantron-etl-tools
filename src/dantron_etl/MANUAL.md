@@ -123,14 +123,14 @@ Five capabilities that each replace a shape you would otherwise build badly:
   `read_excel` with `paths_matching: inbox/bank_*.csv` and a `file_column`. Files are read in name
   order and must have the same columns; no match is refused, and the saved run records each file's
   hash. Not one read step per file and a `union`, which has to be edited every week.
-- **One file per partner, or per any value** — `write_excel` or `write_csv` with
-  `file_name_from: file_name` and a `*` in `path` (`output/partners/*.xlsx`). Each value of the
+- **One file per region, or per any value** — `write_excel` or `write_csv` with
+  `file_name_from: file_name` and a `*` in `path` (`output/regions/*.xlsx`). Each value of the
   column is a whole file name; make it in a `formula` step first. Every file is checked before any
   is written, and a matching file this run does not write stops the run unless
-  `clear_matching_files: true`. Not one write step per partner, which goes stale the week a partner
+  `clear_matching_files: true`. Not one write step per region, which goes stale the week a region
   is added.
 - **A header under a title block whose height changes** — `read_excel` with
-  `header_row_containing: [Client Name, Deduction Amount]`: the header is the first row holding
+  `header_row_containing: [Store Name, Sales Total]`: the header is the first row holding
   every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.
 - **A value that reads the row above or below** (the change from the last row, a fill-down, a
   running balance) — `multi_row_formula`, Alteryx's Multi-Row Formula. `[Row-1:amount]` is the
@@ -459,7 +459,7 @@ And the same step, rewritten:
 > on its own row.
 >
 > The melt is told which columns hold figures. The columns to the right of the months hold notes and
-> client names, so they come back empty here and are dropped by the join below, which keeps only
+> names, so they come back empty here and are dropped by the join below, which keeps only
 > columns whose header is a date. The count of emptied cells is reported rather than hidden.
 
 ### The rules
@@ -543,10 +543,10 @@ Each of these has caught a real pipeline.
   the boolean before the loader saw it. That is refused by name at load rather than resolved to the
   five characters `False`, which would match nothing while reporting success. Quote the value in
   the rules file.
-- **A list rule is written as a list after `in`.** `[partner] in ${rules.partners}` with
-  `partners: [A, B]` becomes `[partner] in ('A', 'B')`. An empty list is allowed and becomes
+- **A list rule is written as a list after `in`.** `[region] in ${rules.regions}` with
+  `regions: [A, B]` becomes `[region] in ('A', 'B')`. An empty list is allowed and becomes
   `in ()`, which keeps no row; `not in ()` keeps every row with a value. A chain parameter holding a
-  list takes `--set partners="A;B"` for one run, and `--set partners=` for none.
+  list takes `--set regions="A;B"` for one run, and `--set regions=` for none.
 - **A reference that is the whole field takes the rule's value and its type, in any field.** A list
   stays a list, a number stays a number, and a string arrives exactly as written — including a
   string that is itself an expression, which is how a whole predicate can be stated as a rule.
@@ -1021,15 +1021,15 @@ script that runs them in turn, and do not look for a tool that runs a pipeline. 
 YAML file in the project's `chains/` folder that names the pipelines and what each runs after.
 
 ```yaml chain
-title: Month-end close
+title: Weekly branch report
 parameters:
-  period: "2026-11"
+  week: "2026-W47"
 pipelines:
-  - name: load_ledger
-  - name: clean_ledger
-    after: [load_ledger]
-  - name: revenue
-    after: [clean_ledger]
+  - name: load_loans
+  - name: clean_loans
+    after: [load_loans]
+  - name: loans_by_branch
+    after: [clean_loans]
 ```
 
 - **Hand-offs are files and tables.** One pipeline writes, the next reads. Nothing passes in memory.
@@ -1039,7 +1039,7 @@ pipelines:
   the refusal names; never work round it.
 - **Start from `dantron-etl chain suggest <name> [pipelines]`.** It writes the order the files and
   tables show. Read it before running.
-- **A value every pipeline must agree on is a parameter**, such as the period. It replaces each
+- **A value every pipeline must agree on is a parameter**, such as the week. It replaces each
   pipeline's own `${rules.<name>}` value for that run. A parameter no pipeline uses is refused.
 - **Run it:** `dantron-etl run <chain>` checks it and prints the plan; `--write` runs it for real
   after listing every write; `--set name=value`, `--from <pipeline>`, `--until <pipeline>`.

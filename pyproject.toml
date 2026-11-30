@@ -118,9 +118,9 @@ exclude = [
 # named here because .gitignore leaves out every data/ folder and the demo's own .gitignore is not
 # read by the build.
 [tool.hatch.build.targets.sdist.force-include]
-"examples/month_end/data/ledger.csv" = "examples/month_end/data/ledger.csv"
-"examples/month_end/data/customers.csv" = "examples/month_end/data/customers.csv"
-"examples/month_end/output/.gitkeep" = "examples/month_end/output/.gitkeep"
+"examples/library/data/loans.csv" = "examples/library/data/loans.csv"
+"examples/library/data/members.csv" = "examples/library/data/members.csv"
+"examples/library/output/.gitkeep" = "examples/library/output/.gitkeep"
 
 [tool.ruff]
 line-length = 120

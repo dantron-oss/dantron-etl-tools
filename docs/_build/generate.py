@@ -105,7 +105,7 @@ ACTION_MEANINGS: dict[str, dict[str, str]] = {
         "title": "The action's name on the viewer's pages. Default: the action's own name.",
         "chain": "The chain the script runs, when it runs one. The chain's page then links here and offers no real "
         "run of its own, and a real run holds the chain's pipelines so none of them starts alone meanwhile.",
-        "command": "The command, as a list of words: `[python, scripts/run_month_end.py, --yes]`. It runs in the "
+        "command": "The command, as a list of words: `[python, scripts/publish_week.py, --yes]`. It runs in the "
         "project folder, never through a shell. A first word `python` is the Python the viewer runs on.",
         "inputs": "The fields of the action's form, one entry each. Each value is added to the command after its flag.",
         "preview": "Words added to the command for a preview, such as `[--dry-run]`. With a preview, Run opens only "
@@ -114,7 +114,7 @@ ACTION_MEANINGS: dict[str, dict[str, str]] = {
     },
     "an input": {
         "name": "The field's name. Letters, digits and `_`.",
-        "flag": "The option the script takes the value with, such as `--period`.",
+        "flag": "The option the script takes the value with, such as `--week`.",
         "type": "What the field holds: `text`, `number`, `date` (written 2026-11-30), `choice`, `switch` (on or off; "
         "on adds the flag alone) or `folder`. Default `text`.",
         "optional": "`true` lets the field be left blank; the flag is then left out. Default `false`, except for a "

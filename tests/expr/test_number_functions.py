@@ -60,7 +60,7 @@ class TestFloorAndCeil:
         assert _dtype(NUMBERS, "floor([x])") == pl.Float64 and _dtype(NUMBERS, "ceil([f32])") == pl.Float32
 
     def test_a_zero_never_carries_a_minus_sign(self) -> None:
-        """ceil(-0.5) is 0, not -0: a minus sign on a zero reads as a debit in a written file."""
+        """ceil(-0.5) is 0, not -0: a minus sign on a zero reads as a negative figure in a written file."""
         for text in ("ceil([x])", "floor([x])"):
             zeros = [value for value in _values(NUMBERS, text)[:5] if value == 0]
             assert zeros and all(math.copysign(1.0, value) == 1.0 for value in zeros), text

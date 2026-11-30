@@ -1,0 +1,16 @@
+title: The week's lending report
+
+parameters:
+  week: 2026-11-09          # the Monday the week starts on; change it for one run with --set week=2026-11-16
+
+pipelines:
+  - name: load_loans
+    why: Checks the loans and writes them out with the week each one belongs to.
+  - name: load_members
+    why: Writes the member list with each library card once.
+  - name: loans_by_branch
+    after: [load_loans, load_members]
+    why: Counts the week's loans by branch and lists the overdue ones and the unknown cards.
+  - name: report_workbook
+    after: [loans_by_branch]
+    why: Puts the week's figures into one workbook for the branch managers.

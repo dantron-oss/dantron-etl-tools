@@ -1,0 +1,39 @@
+# The member list, with each library card once.
+name: Load the members
+
+lanes:
+  - {id: received, title: As received, order: 1}
+  - {id: checked,  title: Checked,     order: 2}
+
+steps:
+  - id: members
+    tool: read_csv
+    lane: received
+    stage: read
+    why: The member list as exported, with each member's name and home branch.
+    config:
+      path: data/members.csv
+      column_types:
+        - {column: card_number, type: String}
+
+  - id: once_each
+    tool: remove_duplicates
+    lane: checked
+    stage: tidy
+    why: >
+      Keeps one row per library card. The export lists one member twice, and a card listed twice
+      would count each of that member's loans twice. The repeated rows are kept aside so they can
+      be checked.
+    config:
+      by: [card_number]
+    inputs: {rows: members.rows}
+
+  - id: save
+    tool: write_csv
+    lane: checked
+    stage: write
+    why: The member list, one row per card, for the loans_by_branch pipeline to read.
+    config:
+      path: output/members_checked.csv
+      overwrite: true
+    inputs: {rows: once_each.unique}

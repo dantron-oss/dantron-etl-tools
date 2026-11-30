@@ -1,0 +1,31 @@
+loan_id,card_number,title,branch,borrowed_on,due_on,returned_on
+L001,1101,The Hobbit,Central,2026-11-09,2026-11-23,2026-11-18
+L002,1102,Moby-Dick,Riverside,2026-11-09,2026-11-23,
+L003,1103,Pride and Prejudice,Central,2026-11-10,2026-11-24,2026-11-20
+L004,1104,Dune,Hillcrest,2026-11-10,2026-11-24,
+L005,1105,Little Women,Riverside,2026-11-11,2026-11-25,2026-11-22
+L006,1199,Treasure Island,Central,2026-11-11,2026-11-25,
+L007,1106,Middlemarch,Hillcrest,2026-11-12,2026-11-26,2026-11-19
+L008,1107,The Odyssey,Central,2026-11-12,2026-11-26,2026-11-25
+L009,1101,Jane Eyre,Central,2026-11-13,2026-11-27,
+L010,1108,Frankenstein,Riverside,2026-11-13,2026-11-27,2026-11-24
+L011,1109,Emma,Hillcrest,2026-11-14,2026-11-28,2026-11-21
+L012,1104,Persuasion,Hillcrest,2026-11-15,2026-11-29,
+L013,1102,Dracula,Central,2026-11-16,2026-11-30,2026-11-27
+L014,1103,Walden,Riverside,2026-11-16,2026-11-30,
+L015,1105,Hamlet,Hillcrest,2026-11-17,2026-12-01,2026-11-28
+L016,1106,Ivanhoe,Central,2026-11-17,2026-12-01,
+L017,1107,Kidnapped,Central,2026-11-18,2026-12-02,2026-11-25
+L018,1108,The Iliad,Hillcrest,2026-11-19,2026-12-03,2026-11-26
+L019,1109,Robinson Crusoe,Riverside,2026-11-19,2026-12-03,
+L020,1110,Great Expectations,Central,2026-11-20,2026-12-04,2026-11-29
+L021,1101,Heidi,Riverside,2026-11-21,2026-12-05,2026-11-28
+L022,1104,Black Beauty,Hillcrest,2026-11-22,2026-12-06,
+L023,1102,Peter Pan,Riverside,2026-11-23,2026-12-07,
+L024,1103,Anne of Green Gables,Central,2026-11-23,2026-12-07,2026-11-28
+L025,1105,The Secret Garden,Hillcrest,2026-11-24,2026-12-08,2026-11-21
+L026,1106,Bleak House,Central,2026-11-25,2026-12-09,
+L027,1107,Silas Marner,Hillcrest,2026-11-26,2026-12-10,
+L028,1199,Kim,Central,2026-11-27,2026-12-11,
+L029,1108,Oliver Twist,Riverside,2026-11-27,2026-12-11,2026-11-29
+L030,1110,The Jungle Book,Hillcrest,2026-11-28,2026-12-12,

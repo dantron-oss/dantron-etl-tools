@@ -42,7 +42,7 @@ __all__ = [
     "text_of",
 ]
 
-#: A query key ``set.period=2026-12`` gives the parameter ``period`` the value ``2026-12``.
+#: A query key ``set.week=2026-W48`` gives the parameter ``week`` the value ``2026-W48``.
 PARAMETER_PREFIX = "set."
 #: What a chain's run from the page can be doing. Idle: not run since the viewer started.
 STATES = ("idle", "running", "finished", "failed", "refused", "stopped")
@@ -120,7 +120,7 @@ def action_sentence(action: Action, *, link: bool) -> str:
 
 
 def asked_values(query: Mapping[str, list[str]]) -> dict[str, str]:
-    """The parameter values a query gives, as text: ``set.period=2026-12`` is ``{"period": "2026-12"}``."""
+    """The parameter values a query gives, as text: ``set.week=2026-W48`` is ``{"week": "2026-W48"}``."""
     return {key[len(PARAMETER_PREFIX) :]: values[0] for key, values in query.items() if key.startswith(PARAMETER_PREFIX)}
 
 

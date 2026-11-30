@@ -91,7 +91,7 @@ More on some settings:
 - A table on a port with no rows covers the headings and one empty row, the smallest table a spreadsheet accepts.
 - Two tables with the same name, ignoring case, are refused. So is a table name the template already uses on a tab this step does not replace. A replaced tab loses its old table.
 - 'header' makes the headings bold, a given size, or both. Anything it does not set keeps the cell's own font.
-- file_name_from writes one workbook per value of a text column, such as one per partner, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet entry names, laid out the same way. The column names the file and is not written.
+- file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet entry names, laid out the same way. The column names the file and is not written.
 - Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
 - A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
@@ -215,16 +215,16 @@ The Figures tab becomes a table called 'Figures', with filter dropdowns on bold 
 
 ## Example 4
 
-write one workbook per partner, each with the same tab
+write one workbook per region, each with the same tab
 
 ```yaml fragment
 tool: write_excel
 config:
-  path: '{scratch}/deductions_*.xlsx'
-  file_name_from: partner
+  path: '{scratch}/sales_*.xlsx'
+  file_name_from: region
   sheets:
   - port: rows
-    sheet: Deductions
+    sheet: Sales
     formats:
     - type: Float64
       format: '#,##0.00'
@@ -234,15 +234,15 @@ Rows in:
 
 `rows`
 
-| partner | amount |
+| region | amount |
 |---|---|
-| Acme | 120.0 |
-| Birch | 290.0 |
-| Acme | 15.5 |
+| North | 120.0 |
+| South | 290.0 |
+| North | 15.5 |
 
 Rows out:
 
-Two partners give two workbooks, deductions_Acme.xlsx and deductions_Birch.xlsx, each with one tab named Deductions holding that partner's rows in the order they came. The 'partner' column names the file and is not written into it.
+Two regions give two workbooks, sales_North.xlsx and sales_South.xlsx, each with one tab named Sales holding that region's rows in the order they came. The 'region' column names the file and is not written into it.
 
 ---
 
