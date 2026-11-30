@@ -59,7 +59,7 @@ def chain_page(project: Project, name: str, running: bool = False) -> str:
     title = plan.title if plan else entry.title
     return page(
         "chain",
-        scripts=("runbar", "chainrun"),
+        scripts=("runbar", "chainrun", "pan"),
         title=_e(title),
         name=_e(name),
         path=_e(_shown(project, entry.path)),
