@@ -44,3 +44,12 @@ def test_every_address_into_the_repository_names_a_file_that_is_here() -> None:
         elif target.startswith(("https://github.com/dantron-oss/dantron-etl-tools/", RAW)):
             missing.append(f"{target} (an image must use {RAW}, a link {REPOSITORY})")
     assert not missing, missing
+
+
+def test_the_version_the_readme_installs_is_this_version() -> None:
+    """The README is PyPI's page for each release, so the version it tells you to install is that one."""
+    from dantron_etl import __version__
+
+    text = (ROOT / "README.md").read_text(encoding="utf8")
+    named = set(re.findall(r"dantron-etl-tools==([0-9][0-9.]*[0-9])", text)) | set(re.findall(r"`==([0-9][0-9.]*[0-9])`", text))
+    assert named == {__version__}, f"README.md names {sorted(named)}; this is {__version__}"

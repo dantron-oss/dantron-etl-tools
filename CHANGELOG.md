@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-11-30
+
+Two things that make the viewer easier to move around in. Nothing a pipeline does changes.
+
 ### Added
 
 - **Drag the drawing to move around it.** On a pipeline's page and a chain's page, press and drag
@@ -561,7 +565,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...v0.10.0

@@ -202,12 +202,13 @@ Work happens on a `feature/<name>` branch and merges into `develop`.
 Work merges into `develop`. `main` holds the latest released version and moves only when a version
 is released. Each release is also a tag on `main`, named `v` and the version, such as `v0.2.0`, and
 pushing the tag publishes that version to [PyPI](https://pypi.org/project/dantron-etl-tools/), where
-projects install it from (`uv add dantron-etl-tools==0.11.1`). The code under a tag never changes
+projects install it from (`uv add dantron-etl-tools==0.11.2`). The code under a tag never changes
 once it is pushed, and a version on PyPI can never be replaced: a fix goes out as a new version.
 
 1. Merge everything for the release into `develop`, and check the suite passes.
 2. Set `__version__` in `src/dantron_etl/__init__.py` to the new version. `pyproject.toml` reads it
-   from there. Before 1.0, raise the middle number (0.2 to 0.3) when pipeline files or results
+   from there. Set the same version in README.md's install lines (`uv add dantron-etl-tools==...`);
+   a test fails while they differ. Before 1.0, raise the middle number (0.2 to 0.3) when pipeline files or results
    change, and the last number (0.2.0 to 0.2.1) for a fix that changes neither.
 3. In `CHANGELOG.md`, rename the `[Unreleased]` heading to the version and today's date, start a new
    empty `[Unreleased]` above it, and update the comparison links at the bottom.
