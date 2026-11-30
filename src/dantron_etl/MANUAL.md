@@ -1050,6 +1050,21 @@ pipelines:
 - **Under Prefect**, use the recipe in the docs page `docs/chains.md`: `load_chain` once for the check,
   then one task per pipeline calling `run_member`, with `after` as `wait_for`. The library never
   imports Prefect.
+- **From the viewer**, a chain's page has a form for its parameters, **Check**, and **Real run**,
+  which asks for the chain's name. It is the same run as `--write`.
+
+### Setting up a project, and the work around a chain
+
+- **In a repo that already exists**, run `dantron-etl init` from its top folder. It adds
+  `etl-project.yaml`, the launchers, a `viewer` target in the Makefile and a `.gitignore` line for
+  saved runs, and never overwrites a file. Then `make viewer` opens the viewer. For a new folder,
+  `dantron-etl new <folder>` writes all of that plus an example.
+- **Work before or after a chain that no tool does** (checking which database a session is on,
+  recording what was sent so it is not sent twice) belongs in the project's own script, not in a
+  pipeline and not in a new tool. Have the script run the chain with `load_chain` and `run_chain`,
+  give it a `--dry-run`, and list it under `actions:` in `etl-project.yaml`. The viewer then shows it
+  as a form with Preview and Run. The script must still never reshape data: the figures come from
+  the chain. See `docs/actions.md`.
 
 ---
 

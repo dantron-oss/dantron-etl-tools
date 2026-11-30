@@ -7,6 +7,40 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+Finance staff can now start a project's real runs from the viewer instead of a terminal. Nothing an
+existing pipeline or chain does changes, and no figure moves.
+
+### Added
+
+- **Actions: a project's own scripts, started from the viewer.** List a script under `actions:` in
+  `etl-project.yaml`, with the fields it takes. The viewer shows it as a form with **Preview** and
+  **Run**, and shows what the script prints as it runs, with its exit code. Run opens only after a
+  preview with the same values ended well, and asks for the action's name to be typed. The script
+  stays the one way the run is done, so every check it makes still applies. The command is a list of
+  words, never a shell line, and each value is passed as a word of its own; a value starting with `-`
+  is refused. A run keeps going if the viewer is stopped. See [Actions](docs/actions.md).
+
+- **A chain can be run from its page in the viewer**, with a form for its parameters, filled in with
+  the defaults. **Check** shows the plan and everything it will write; **Real run** asks for the
+  chain's name. It is the same run as `dantron-etl run <chain> --write`: the same records, the same
+  `max_parallel`, the same stop on a failure. A chain that an action names offers no real run of its
+  own: the action's page is where it starts.
+
+- **`dantron-etl init` adds the viewer to a repo that already exists.** It writes `etl-project.yaml`,
+  the "Open ETL viewer" launchers and the VS Code task when they are missing, adds a `viewer` target
+  to the Makefile, and makes sure saved runs are ignored by git. It never overwrites a file, and says
+  what it left alone. `dantron-etl new` now writes a Makefile too, so `make viewer` opens the viewer.
+
+- **A demo project and a tour of the viewer.** `examples/month_end/` is a complete month-end close to
+  try: four pipelines, a chain, and an action whose script checks the month before running the
+  chain and records it after. [The tour](docs/tour.md) shows each page of the viewer with
+  screenshots taken from that project.
+
+### Changed
+
+- **A pipeline or chain can no longer be called `actions`**, because the viewer uses `/actions/` for
+  action pages. A file with that name is skipped and listed as a problem; rename it.
+
 ## [0.10.0] - 2026-11-29
 
 Six smaller requests from a client: list parameters, reading files by pattern, finding a header row,

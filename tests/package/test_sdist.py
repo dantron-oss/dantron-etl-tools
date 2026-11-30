@@ -26,6 +26,9 @@ PLANTED = (
     "src/dantron_etl/.env",
     "tests/.env.test",
     "output_files/run.parquet",
+    "examples/month_end/output/revenue_2026-11.csv",
+    "examples/month_end/output_files/runs/revenue/run.json",
+    "examples/month_end/data/real_ledger.csv",
     "notes.txt",
     ".forbidden-terms",
 )
@@ -80,9 +83,16 @@ def test_a_local_file_lying_in_the_checkout_is_left_out(sdist_names: set[str], n
         "tests/fixtures/read_excel_1900.xls",
         "src/dantron_etl/viewer/templates/walkthrough.html",
         "src/dantron_etl/viewer/scaffold/pipelines/example.yaml",
+        "src/dantron_etl/viewer/scaffold/Makefile",
+        "src/dantron_etl/viewer/init_files/etl-project.yaml",
+        "src/dantron_etl/viewer/init_files/viewer-target.mk",
         "pipelines/fixture.yaml",
         "pipelines/fixture/settings.yaml",
         "pipelines/fixture/entries.csv",
+        "examples/month_end/etl-project.yaml",
+        "examples/month_end/data/ledger.csv",
+        "examples/month_end/scripts/close_month.py",
+        "examples/month_end/output/.gitkeep",
     ],
 )
 def test_the_library_its_tests_and_its_example_are_in(sdist_names: set[str], name: str) -> None:
@@ -119,6 +129,8 @@ def test_git_ignores_a_local_secret_or_data_file(name: str) -> None:
     [
         ".env.example",
         "pipelines/fixture.yaml",
+        "examples/month_end/data/ledger.csv",
+        "examples/month_end/data/customers.csv",
         "tests/fixtures/workbook_with_pivot.xlsx",
         "tests/fixtures/read_excel_1900.xls",
     ],

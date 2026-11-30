@@ -4,6 +4,8 @@
 - A block fenced ``yaml fragment`` is part of one (a list of steps, an ``inputs:`` map, a settings
   file). It must still parse as YAML.
 - A block fenced ``yaml chain`` is a whole chain file: the chain reader must accept it.
+- A block fenced ``yaml project`` is a whole ``etl-project.yaml``: the project must load, and every
+  action in it must read without a problem.
 - A block fenced ``python`` must compile, and every name it uses must be imported or defined in
   the block (a missing import is the commonest way a copied example fails). A block fenced ``python fragment`` continues an earlier one, so only compiling is
   required.
@@ -46,7 +48,7 @@ _FAILING_TODAY: dict[str, str] = {}
 def _blocks() -> list[tuple[str, str, str, str]]:
     """(id, language, kind, body) for every ``yaml`` and ``python`` block in the docs.
 
-    The kind is ``fragment``, ``chain`` or ``whole``, from the word after the language.
+    The kind is ``fragment``, ``chain``, ``project`` or ``whole``, from the word after the language.
     """
     found: list[tuple[str, str, str, str]] = []
     for document in DOCUMENTS:
@@ -59,7 +61,7 @@ def _blocks() -> list[tuple[str, str, str, str]]:
             number = counts.get(language, 0)
             counts[language] = number + 1
             name = document.relative_to(PROJECT_ROOT).as_posix() if document.is_relative_to(DOCS) else document.name
-            kind = next((word for word in ("fragment", "chain") if word in words[1:]), "whole")
+            kind = next((word for word in ("fragment", "chain", "project") if word in words[1:]), "whole")
             found.append((f"{name} {language} #{number}", language, kind, match["body"]))
     return found
 
@@ -104,12 +106,31 @@ def test_a_yaml_example_loads_as_a_pipeline_or_is_marked_a_fragment(
     if kind == "chain":
         parse_chain(document, "example", Path("chains/example.yaml"))
         return
+    if kind == "project":
+        _check_project(body, document, tmp_path)
+        return
     assert isinstance(document, dict) and "steps" in document, (
         "not a whole pipeline file; fence it as `yaml fragment` if it is meant as a part of one"
     )
     (tmp_path / "output").mkdir()
     monkeypatch.chdir(tmp_path)
     load_pipeline(document)
+
+
+def _check_project(body: str, document: Any, root: Path) -> None:
+    """Load ``body`` as a project's settings, with a one-pipeline chain file for each chain an action names."""
+    from dantron_etl.viewer.project import load_project
+
+    assert isinstance(document, dict), "a project settings file is a mapping of settings"
+    (root / "pipelines").mkdir()
+    (root / "chains").mkdir()
+    for action in (document.get("actions") or {}).values():
+        if isinstance(action, dict) and isinstance(action.get("chain"), str):
+            (root / "chains" / f"{action['chain']}.yaml").write_text("pipelines:\n  - name: one\n", encoding="utf8")
+    (root / "etl-project.yaml").write_text(body, encoding="utf8")
+    project = load_project(root)
+    problems = {name: action.problem for name, action in project.actions.items() if action.problem}
+    assert not problems, problems
 
 
 @pytest.mark.parametrize(("kind", "body"), _params("python"))
@@ -129,5 +150,6 @@ def test_the_examples_are_found() -> None:
     assert any(block_id.startswith("MANUAL.md python") for block_id in found)
     assert any(block_id.startswith("docs/cookbook.md yaml") for block_id in found)
     assert any(kind == "chain" for _, _, kind, _ in _blocks())
+    assert any(kind == "project" for _, _, kind, _ in _blocks())
     stale = sorted(set(_FAILING_TODAY) - found)
     assert not stale, f"_FAILING_TODAY names blocks that no longer exist: {stale}"

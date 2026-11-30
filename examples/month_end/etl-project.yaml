@@ -1,0 +1,34 @@
+# Settings for the month-end demo. Every key is optional; see docs/pipeline-file.md, "The project file".
+
+# today() and the close_month script read the date in this zone.
+time_zone: America/New_York
+
+pipelines:
+  load_ledger:
+    # Follow one customer through every step on the viewer's page.
+    focus: customer_id
+  load_customers:
+    focus: customer_id
+  revenue:
+    # The month a pipeline run on its own works on. The month_end chain gives its own value instead.
+    rules:
+      period: "2026-11"
+    focus: customer_id
+  report_pack:
+    rules:
+      period: "2026-11"
+    focus: customer_id
+
+# The project's own script, shown in the viewer as a form with Preview and Run. See docs/actions.md.
+actions:
+  close_month:
+    title: Close a month
+    chain: month_end
+    command: [python, scripts/close_month.py]
+    inputs:
+      - name: period
+        flag: --period
+        type: text
+        default: "2026-11"
+        help: The month to close, written 2026-11. A month already closed, or one still to come, is refused.
+    preview: [--dry-run]

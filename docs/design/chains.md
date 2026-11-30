@@ -141,7 +141,9 @@ once, for the whole chain, is the only way to be sure every pipeline used the sa
 **Rejected.** Silently letting the chain's value win with nothing shown. Refusing any rule a
 pipeline also sets itself: that would rule out the main thing parameters are for.
 
-## The chain's page is a graph and nothing more
+<a id="the-chains-page-is-a-graph-and-nothing-more"></a>
+
+## The chain's page draws the chain and runs it
 
 **Decided.** The viewer lists chains beside pipelines. A chain's page draws one box per pipeline and
 one line per `after`, labelled with the files and tables passed along it. The page shows no rows.
@@ -154,6 +156,25 @@ the pipeline's saved run.
 
 **Why.** The owner asked for it: "a preview just shows the workflow in a graph ... all the detail can
 be opened and previewed individually".
+
+**Decided 2026-11-30 with the owner: the page also runs the chain.** The page has a form with one
+field per parameter, read from the chain file so it shows even when the chain is refused. **Check**
+shows the plan for those values and runs nothing. **Real run** lists every write and asks for the
+chain's name to be typed, the same as a real run of one pipeline. The page sends the values as text,
+and they are checked by the same code as `--set`. The run is the same `run_chain` the command calls,
+so the records saved, `max_parallel` and what a failure stops are the same wherever it was started.
+The confirmation is tied to the plan shown: the page sends back the plan's digest, and a run whose
+digest no longer matches is refused with the new plan. While a chain runs, the viewer holds the chain
+and every one of its pipelines, so neither the chain nor one of its pipelines can be started again
+until it ends.
+
+**Why.** Finance staff start runs from the viewer, not from a terminal. A chain they can see but not
+run sends them to a command line they do not use.
+
+**A chain an action names offers no real run.** When a project action names the chain, the page
+links to the action instead, and a real run sent to the server is refused. The action's script makes
+checks before and after the chain that the chain alone does not make; starting the chain from its
+page would skip them. Check still works, because it runs nothing.
 
 ## Running a chain
 

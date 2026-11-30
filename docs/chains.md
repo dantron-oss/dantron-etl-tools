@@ -101,7 +101,8 @@ A parameter is a value the whole chain shares, such as the period. Each one is h
 pipeline in the chain that writes `${rules.<name>}`, in place of the value the pipeline's own settings
 give, and only for that run.
 
-- Change one for a run: `dantron-etl run month_end --set period=2026-12`.
+- Change one for a run: `dantron-etl run month_end --set period=2026-12`, or in the form on the
+  chain's page in the viewer.
 - The value given is read as the same kind as the default: a date where the default is a date, a
   number where it is a number, text where it is text. A value of another kind is refused.
 - A parameter whose default is a list holds several values in one run. Give them between
@@ -171,6 +172,30 @@ After a chain has run, each box says how its pipeline did in the chain's latest 
 failed, or not started because something before it failed. The page also shows the parameters, the
 latest run, what passes between the pipelines, and what comes from and goes outside the chain. When
 a pipeline has been run again since, on its own, the page says so.
+
+### Running a chain from its page
+
+Below the graph is a form with one field per parameter, filled in with the defaults from the chain
+file. A date has a date picker, true or false is a tick box, and a list is written `A;B`. A value is
+checked the same way as `--set`, so a value of the wrong kind is refused by name before anything
+runs.
+
+- **Check** shows what a run with those values would do: the values, the order, every file and table
+  each pipeline writes, and the date today() gives when a pipeline calls it. It runs nothing. When
+  the chain cannot run as written, it says why.
+- **Real run** lists every write of every pipeline and asks you to type the chain's name. The chain
+  then runs exactly as `dantron-etl run <chain> --write` runs it: the same order, the same
+  `max_parallel`, and a failure stops the same pipelines. Each line of progress shows on the page as
+  it happens. When the run ends, the page loads again and the boxes show how each pipeline did.
+- If anything the chain runs or writes changes between being shown and being confirmed, the run is
+  refused and the new list is shown. Look again and confirm that.
+- While the chain runs, it cannot be started again, and none of its pipelines can be run on its own.
+  A chain is not started while one of its pipelines is running on its own.
+
+**A chain that an action starts.** When an action in `etl-project.yaml` names the chain
+(`chain: month_end`), the page has no Real run button. It links to the action instead. The action's
+script makes its own checks before and after the chain, and running the chain alone would skip them.
+Check still works.
 
 ## What is saved
 

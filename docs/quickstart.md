@@ -21,7 +21,9 @@ mkdir output
 ```
 
 Create an empty `etl-project.yaml` in `shop` with your editor. (`dantron-etl new` makes a project
-with an example already in it. Here you build one by hand, so you see every part.)
+with an example already in it. Here you build one by hand, so you see every part. Afterwards,
+`dantron-etl init` adds the double-click launchers and a `make viewer` target to a folder like
+this one.)
 
 ## 2. Put the data in
 

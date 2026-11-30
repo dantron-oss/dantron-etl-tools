@@ -104,6 +104,7 @@ def run_chain(
     executor: Callable[[int], Executor] | None = None,
     echo_steps: bool = True,
     as_of: date | None = None,
+    as_of_zone: str | None = None,
 ) -> ChainRun:
     """Run a chain for real and save the run. Returns how each pipeline did.
 
@@ -116,7 +117,8 @@ def run_chain(
 
     ``as_of`` is the date today() gives. Left out, today's date is read once, in the project's
     time_zone, before any pipeline starts, and every pipeline gets that one date. When the chain has an
-    ``as_of`` parameter, the two must be the same date.
+    ``as_of`` parameter, the two must be the same date. ``as_of_zone`` names the zone ``as_of`` was read
+    in, when it was read from the clock rather than given, so the saved run says so.
     """
     project = load_project(open_project(where).root)
     plan = load_chain(project, name, parameters)
@@ -126,7 +128,7 @@ def run_chain(
             f"Look at the plan again and confirm that. Nothing was run."
         )
     covered = plan.select(start_from, until)
-    day, zone = chain_date(project, plan, covered, as_of)
+    day, zone = chain_date(project, plan, covered, as_of, as_of_zone)
     say = report or (lambda line: None)
     make = executor or _process_pool
     started = _now()
@@ -186,7 +188,7 @@ def run_chain(
 
 
 def chain_date(
-    project: Project, plan: ChainPlan, covered: Collection[str], as_of: date | None
+    project: Project, plan: ChainPlan, covered: Collection[str], as_of: date | None, as_of_zone: str | None = None
 ) -> tuple[date | None, str | None]:
     """The one date every today() in the chain gives, and the zone it was read in, before anything runs.
 
@@ -196,7 +198,7 @@ def chain_date(
     dated = [(member, plan.members[member].dated[0]) for member in covered if plan.members[member].dated]
     if not dated:
         return None, None
-    day, zone = (as_of, None) if as_of is not None else today_in(project)
+    day, zone = (as_of, as_of_zone) if as_of is not None else today_in(project)
     member, step = dated[0]
     if day is None:
         raise ChainError(

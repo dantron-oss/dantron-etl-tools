@@ -1,8 +1,8 @@
 """The command: one name, and a word after it saying what to do.
 
 ``view`` opens the viewer, ``run`` runs a pipeline or a chain, ``check`` loads one without running
-it, ``chain suggest`` writes a first chain file, ``new`` writes a starter project. The rest print
-the catalog.
+it, ``chain suggest`` writes a first chain file, ``new`` writes a starter project, ``init`` adds the
+viewer's launchers to a repo that already exists. The rest print the catalog.
 
 This module imports only the standard library at the top, so ``--help`` answers quickly. Each
 command imports what it needs when it runs.
@@ -224,6 +224,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     new.add_argument("folder", help="the folder to make")
     new.set_defaults(action=_new)
+
+    init = command(
+        "init",
+        "Add the viewer's settings and launchers to a repo you already have.",
+        "Writes etl-project.yaml, the launchers and the VS Code task when they are missing, adds a\n"
+        "'viewer' target to the Makefile, and makes .gitignore leave out saved runs. It never\n"
+        "overwrites a file, so running it again changes nothing.",
+        f"{COMMAND} init",
+    )
+    init.add_argument("folder", nargs="?", default=".", help="the repo's folder (default: the folder you are in)")
+    init.set_defaults(action=_init)
     return parser
 
 
@@ -254,7 +265,8 @@ def _view(arguments: argparse.Namespace) -> int:
     if host not in LOOPBACK:
         print(
             f"Warning: the viewer is listening on {host or 'every address'}. Anyone who can reach this "
-            f"computer on the network can open it and read every row of every run."
+            f"computer on the network can open it, read every row of every run, and start real runs of "
+            f"pipelines, chains and the project's actions."
         )
     # On this computer, or on every address: the viewer is reached, and opened, at 127.0.0.1.
     reached_locally = host in ANY_ADDRESS or host in LOOPBACK
@@ -490,6 +502,12 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
     except (ChainError, ProjectError) as error:
         return _refuse(error)
     print(_plan_text(plan, covered))
+    for action in project.actions.values():
+        if action.chain == name:
+            print(
+                f"Note: this chain is usually started by the action '{action.name}' ({action.title}), which makes "
+                f"its own checks before and after the chain. Running the chain here skips them."
+            )
     if day is not None:
         print(f"today() gives {day.isoformat()} in every pipeline ({zone or 'given with --as-of'}).")
     if not arguments.write:
@@ -708,7 +726,7 @@ def _check_chain(project: Project, name: str, *, shown: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# The catalog, migrate and new
+# The catalog, migrate, new and init
 # ---------------------------------------------------------------------------
 
 
@@ -774,4 +792,44 @@ def _new(arguments: argparse.Namespace) -> int:
     print("Next:")
     print(f"  cd {folder}")
     print(f"  {COMMAND} view")
+    return 0
+
+
+def _init(arguments: argparse.Namespace) -> int:
+    from .viewer.project import ProjectError
+    from .viewer.scaffold import init_project
+
+    folder = Path(arguments.folder)
+    try:
+        report = init_project(folder)
+    except ProjectError as error:
+        return _refuse(error)
+
+    def shown(path: Path) -> str:
+        return path.relative_to(folder).as_posix()
+
+    print(f"Set up the viewer in {folder.resolve()}.")
+    if report.written:
+        print("Written:")
+        for path in report.written:
+            print(f"  {shown(path)}")
+    if report.added:
+        print("Added to:")
+        for path in report.added:
+            ignore = path.name == ".gitignore"
+            what = "the runs folder, so saved runs stay out of git" if ignore else "a viewer target"
+            print(f"  {shown(path)} ({what})")
+    if report.skipped:
+        print("Left alone, already there:")
+        for path in report.skipped:
+            print(f"  {shown(path)}")
+    print("Next:")
+    for missing in report.missing_pipeline_folders:
+        print(
+            f"  Put your pipeline files in {shown(missing)}/, or change pipeline_folders in etl-project.yaml "
+            f"to the folder that holds them."
+        )
+    if folder.resolve() != Path.cwd().resolve():
+        print(f"  cd {folder}")
+    print(f"  make viewer   (or: {COMMAND} view)")
     return 0
