@@ -43,7 +43,8 @@ pipeline's name to see its steps.
 
 This is the pipeline that counts the week's loans by branch. The top half draws its steps as boxes,
 in lanes, with the number of rows on each line. Red lines are rows a step set aside: the loans of
-other weeks, and the member who borrowed nothing that week.
+other weeks, and the member who borrowed nothing that week. Drag the drawing with the mouse to move
+around it, and hold ctrl (command on a Mac) while turning the wheel to zoom.
 
 Click a step to open it. On the left is what the step is for, in a sentence, and its settings. On
 the right are the rows it gave out. Here the join step is open on `left_only`: the one loan made on

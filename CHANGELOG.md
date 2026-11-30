@@ -7,6 +7,14 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **Drag the drawing to move around it.** On a pipeline's page and a chain's page, press and drag
+  anywhere on the drawing and it follows the mouse, as a map does. A click still opens a step; a drag
+  never does. The scrollbars, the arrow keys and the zoom controls work as before.
+- **A step's column names stay in view.** In the data pane, a port's rows scroll inside their own
+  box, and the column names and the filter boxes stay pinned at its top while you scroll down.
+
 ## [0.11.1] - 2026-11-30
 
 The library is on PyPI, and every example uses everyday names. Nothing a pipeline does changes.

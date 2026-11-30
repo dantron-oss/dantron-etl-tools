@@ -1,0 +1,3 @@
+/* A drawing that can be dragged shows an open hand, and a closed one while it is dragged. */
+.flowpane .canvas, .chain .graph { cursor:grab; }
+.flowpane .canvas.panning, .chain .graph.panning, .panning * { cursor:grabbing !important; user-select:none; }
