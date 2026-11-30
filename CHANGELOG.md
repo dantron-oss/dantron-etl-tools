@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-30
+
+`join` can pair every row with every row, with `how: cross`. Existing pipelines run as before.
+
 ### Added
 
 - **`join` with `how: cross` pairs every left row with every right row**, with no key, as SQL's
@@ -614,7 +618,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...v0.11.2
