@@ -9,14 +9,14 @@
 #     .venv\Scripts\pytest tests/ -q
 
 .DEFAULT_GOAL := help
-.PHONY: help setup lint test test-all db-up db-down check run view tools catalog docs build
+.PHONY: help setup lint test test-all db-up db-down check run view viewer tools catalog docs screenshots build
 
 ETL := .venv/bin/dantron-etl
 TEST_DB := postgresql://etl_test:etl_test@localhost:5434/etl_test
 
 help: ## list these commands
 	@echo "make <command>, where <command> is one of:"
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-10s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-12s %s\n", $$1, $$2}'
 
 setup: ## install everything this repository uses into .venv
 	uv sync --extra dev --extra postgres
@@ -45,6 +45,9 @@ run: ## preview a pipeline and save the run for the viewer: make run p=<name>
 view: ## open the viewer for this project (ctrl-c to stop)
 	$(ETL) view
 
+viewer: ## the same as view: open the viewer (ctrl-c to stop)
+	$(ETL) view
+
 tools: ## list every tool
 	$(ETL) tools
 
@@ -53,6 +56,9 @@ catalog: ## write the catalog of every tool to output_files/
 
 docs: ## rewrite the generated pages under docs/ (tools, functions, keys, command help)
 	.venv/bin/python docs/_build/generate.py
+
+screenshots: ## retake the viewer screenshots in docs/images/tour/ (Playwright, added for this command only)
+	uv run --with playwright==1.64.0 python docs/_build/screenshots.py
 
 build: ## build the wheel and the source package into dist/
 	uv build

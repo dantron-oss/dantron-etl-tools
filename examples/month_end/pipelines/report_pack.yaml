@@ -1,0 +1,87 @@
+# The month's figures as one workbook for the finance team.
+name: Month-end report pack
+
+lanes:
+  - {id: sources, title: Sources,    order: 1}
+  - {id: report,  title: The report, order: 2}
+
+steps:
+  - id: revenue
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The month's revenue by customer, as the revenue pipeline wrote it.
+    config:
+      path: output/revenue_${rules.period}.csv
+      column_types:
+        - {column: revenue, type: Decimal, places: 2}
+        - {column: customer_id, type: String}
+
+  - id: unmatched
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The month's entries for customers not on the list. Often there are none.
+    config:
+      path: output/unmatched_${rules.period}.csv
+      column_types:
+        - {column: entry_id, type: String}
+        - {column: posted_on, type: Date}
+        - {column: customer_id, type: String}
+        - {column: description, type: String}
+        - {column: amount, type: Decimal, places: 2}
+        - {column: period, type: String}
+
+  - id: by_region
+    tool: group_by
+    lane: report
+    stage: total
+    why: The month's revenue for each sales region, from the customer totals.
+    config:
+      by: [region]
+      aggregations:
+        - {name: revenue, function: sum, value: "[revenue]"}
+        - {name: customers, function: count}
+    inputs: {rows: revenue.rows}
+
+  - id: regions_in_order
+    tool: sort
+    lane: report
+    stage: total
+    why: Regions in alphabetical order, so the tab reads the same way every month.
+    config:
+      by:
+        - {column: region}
+    inputs: {rows: by_region.rows}
+
+  - id: pack
+    tool: write_excel
+    lane: report
+    stage: write
+    why: >
+      One workbook for the month with three tabs. The unmatched tab may be empty, and then it
+      shows only its headings.
+    config:
+      path: output/month_end_${rules.period}.xlsx
+      overwrite: true
+      sheets:
+        - port: customers
+          sheet: By customer
+          formats: [{type: Decimal, format: "#,##0.00"}]
+          fit_widths: true
+          header: {bold: true}
+        - port: regions
+          sheet: By region
+          formats: [{type: Decimal, format: "#,##0.00"}]
+          fit_widths: true
+          header: {bold: true}
+        - port: unmatched
+          sheet: Unmatched entries
+          allow_empty: true
+          formats: [{type: Decimal, format: "#,##0.00"}]
+          fit_widths: true
+          header: {bold: true}
+    inputs:
+      customers: revenue.rows
+      regions: regions_in_order.rows
+      unmatched: unmatched.rows

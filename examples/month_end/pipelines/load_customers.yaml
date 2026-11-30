@@ -1,0 +1,39 @@
+# The customer list, with each customer once.
+name: Load the customer list
+
+lanes:
+  - {id: received, title: As received, order: 1}
+  - {id: checked,  title: Checked,     order: 2}
+
+steps:
+  - id: customers
+    tool: read_csv
+    lane: received
+    stage: read
+    why: The customer list as exported, with each customer's name and sales region.
+    config:
+      path: data/customers.csv
+      column_types:
+        - {column: customer_id, type: String}
+
+  - id: once_each
+    tool: remove_duplicates
+    lane: checked
+    stage: tidy
+    why: >
+      Keeps one row per customer. The export lists one customer twice, and a customer listed twice
+      would count each of their entries twice in the totals. The repeated rows are kept aside so
+      they can be checked.
+    config:
+      by: [customer_id]
+    inputs: {rows: customers.rows}
+
+  - id: save
+    tool: write_csv
+    lane: checked
+    stage: write
+    why: The customer list, one row per customer, for the revenue pipeline to read.
+    config:
+      path: output/customers_checked.csv
+      overwrite: true
+    inputs: {rows: once_each.unique}

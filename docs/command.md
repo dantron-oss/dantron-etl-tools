@@ -9,6 +9,7 @@ Run it from anywhere inside a project. A project is a folder with an `etl-projec
 | command | what it does |
 |---|---|
 | `dantron-etl new <folder>` | Makes a new project with a working example, and launchers you can double-click. |
+| `dantron-etl init [folder]` | Adds the settings file, the launchers, a `viewer` target in the Makefile and a `.gitignore` line for saved runs to a repo you already have. Writes only what is missing and never overwrites a file. |
 | `dantron-etl view` | Starts the viewer on this computer only, opens your browser, and prints the address. Runs until ctrl-c. A second `view` for the same project opens the one already running. |
 | `dantron-etl run <pipeline>` | Runs a preview: every step except the writers and the steps after them. Prints each step and saves the run for the viewer. |
 | `dantron-etl run <pipeline> --write` | A real run. Lists every file and table it will write and asks you to type the pipeline's name first. `--yes` skips the question, for scheduled jobs. |
@@ -30,7 +31,17 @@ command itself with 2.
 
 `dantron-etl new` writes two launchers into the project: double-click `Open ETL viewer.cmd` on
 Windows or `Open ETL viewer.command` on macOS. In VS Code, run the task **Open ETL viewer**
-(Terminal, Run Task).
+(Terminal, Run Task). It also writes a Makefile, so on macOS and Linux `make viewer` opens the viewer
+from a terminal. It uses the project's own `.venv` when there is one. Windows has no `make`, so use
+the launcher there.
+
+For a repo that already has its own layout, run `dantron-etl init` in its top folder. It writes the
+same launchers and VS Code task, an `etl-project.yaml` with no example pipeline, and a Makefile.
+When the repo already has a Makefile, it adds a `viewer` target to the end of it instead, unless
+there is one already. It also adds the runs folder to `.gitignore`: saved runs are copies of the
+data, so they must not be committed. It writes only what is missing and never changes a line that
+is already there, so running it twice is safe. It prints what it wrote, what it added to and what it
+left alone.
 
 ## The viewer and your network
 
@@ -38,7 +49,8 @@ The viewer listens on `127.0.0.1`, so only your computer can reach it. It refuse
 address is not this computer, and a run can only be started from a page the viewer itself served.
 The same goes for **Open location**, which shows a file a step names in your file manager: the page
 says which step and setting, never a path, so the viewer opens only files your pipelines name.
-`--host 0.0.0.0` opens it to your network, and then anyone who can reach it can read every row.
+`--host 0.0.0.0` opens it to your network, and then anyone who can reach it can read every row and
+start real runs of pipelines, chains and the project's actions.
 Inside a dev container, leave the host alone: VS Code forwards the port for you.
 
 ## Saving a run from your own script
@@ -88,6 +100,7 @@ commands:
     catalog    Write the tool catalog as a page you can open in a browser.
     migrate    Rewrite older pipeline files in the current tool and setting names.
     new        Make a new project folder with a working example.
+    init       Add the viewer's settings and launchers to a repo you already have.
 
 Start here:  dantron-etl new my-project   then   cd my-project   then   dantron-etl view
 Help on one command:  dantron-etl <command> --help
@@ -111,6 +124,27 @@ options:
 
 Example:
   dantron-etl new my-project
+```
+
+### `dantron-etl init`
+
+```text
+usage: dantron-etl init [-h] [folder]
+
+Add the viewer's settings and launchers to a repo you already have.
+
+Writes etl-project.yaml, the launchers and the VS Code task when they are missing, adds a
+'viewer' target to the Makefile, and makes .gitignore leave out saved runs. It never
+overwrites a file, so running it again changes nothing.
+
+positional arguments:
+  folder      the repo's folder (default: the folder you are in)
+
+options:
+  -h, --help  show this help message and exit
+
+Example:
+  dantron-etl init
 ```
 
 ### `dantron-etl view`

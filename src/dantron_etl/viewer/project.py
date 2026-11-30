@@ -25,6 +25,7 @@ from ..focus import FocusSpec
 from ..loader import read_pipeline
 from ..paths import project_root
 from ..spec import Pipeline
+from .actions import Action, parse_actions
 from .project_settings import (
     SETTINGS_FILE,
     ProjectError,
@@ -64,7 +65,7 @@ DEFAULT_RUNS_FOLDER = "output_files/runs"
 PIPELINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 #: Names the viewer uses for its own addresses, so a pipeline cannot have them.
-RESERVED_NAMES = frozenset({"api", "catalog"})
+RESERVED_NAMES = frozenset({"api", "catalog", "actions"})
 
 #: The older settings file, kept beside a pipeline's inputs: ``<folder>/<name>/settings.yaml``.
 OLD_SETTINGS_FILE = "settings.yaml"
@@ -76,7 +77,7 @@ ROWS_NOT_SAVED = (
     "Its steps, row counts and columns are."
 )
 TIME_ZONE = "time_zone"
-_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", SAVE_ROWS, TIME_ZONE, "pipelines")
+_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", SAVE_ROWS, TIME_ZONE, "pipelines", "actions")
 _ENTRY_KEYS = ("rules", "rules_file", "rules_loader", "focus", SAVE_ROWS)
 _RULES_KEYS = ("rules", "rules_file", "rules_loader")
 _OLD_KEYS = ("rules", "focus")
@@ -131,6 +132,8 @@ class Project:
     chains: Mapping[str, ChainEntry] = field(default_factory=lambda: MappingProxyType({}))
     #: The time zone today() is read in, such as 'America/New_York'. None when the settings state none.
     time_zone: str | None = None
+    #: The project's own commands the viewer can start, by name. Each says why it cannot run, when it cannot.
+    actions: Mapping[str, Action] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def find_project(start: Path | str) -> Project:
@@ -172,6 +175,7 @@ def load_project(root: Path) -> Project:
             )
     # A chain folder that is missing is a problem only when the settings name it.
     chains = _discover_chains(root, chain_folders, entries, problems, named="chain_folders" in settings)
+    actions = parse_actions(settings.get("actions"), settings_path, tuple(chains))
     return Project(
         root=root,
         settings_path=settings_path,
@@ -182,6 +186,7 @@ def load_project(root: Path) -> Project:
         chain_folders=chain_folders,
         chains=MappingProxyType(chains),
         time_zone=time_zone,
+        actions=MappingProxyType(actions),
     )
 
 

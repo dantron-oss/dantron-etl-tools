@@ -223,6 +223,7 @@ YAML is forgiving in ways that change what you wrote. These are the ones that bi
 | `save_rows` | At the top, or under a pipeline to override the top: `false` saves no rows of a run, only its steps, counts and columns. Default `true`. |
 | `time_zone` | The time zone `today()` reads the date in, such as `America/New_York`. The date is read once when a run starts and saved with it. A pipeline calling `today()` needs this or `--as-of`. |
 | `pipelines` | Settings for each pipeline, under its name (the file name without `.yaml`). |
+| `actions` | Your project's own scripts, which the viewer shows as forms and can start. One entry per action name. See [Actions](actions.md). |
 | `rules` | Under a pipeline: the values its `${rules.name}` references take. |
 | `rules_file` | Under a pipeline: a YAML file of rule values, relative to the project folder. |
 | `rules_loader` | Under a pipeline: `module:function` in your project that returns the rule values. |

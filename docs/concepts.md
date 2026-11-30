@@ -124,6 +124,14 @@ pipelines:
     focus: customer_id
 ```
 
+The project file can also list **actions**: the project's own scripts, which the viewer shows as a
+form and can start. An action is for a run that needs checks before or after its chain that no
+pipeline can make. See [Actions](actions.md).
+
+`dantron-etl new <folder>` makes a project with an example in it. `dantron-etl init` turns a repo you
+already have into one: it adds `etl-project.yaml`, the launchers and a `make viewer` target, and
+leaves every file that is already there alone.
+
 **Focus** names the column that identifies the thing you want to follow, such as a customer. In
 the viewer you can then pick one customer and see only their rows at every step.
 

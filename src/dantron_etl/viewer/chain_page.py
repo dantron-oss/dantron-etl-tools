@@ -1,10 +1,15 @@
-"""A chain's page: its pipelines as boxes, the order as lines, and what passes along each line.
+"""A chain's page: its pipelines as boxes, the order as lines, and a form to check and run it.
 
 The page shows no rows. Each box opens that pipeline's own page, where its steps and rows are. When
 the chain has run, each box says how its pipeline did in the chain's latest run. Drawing the page
 loads the chain's pipelines, the way checking it does, and runs nothing.
 
-Why: docs/design/chains.md#the-chains-page-is-a-graph-and-nothing-more
+Below the graph is a form with one field per parameter. **Check** shows what a run with those values
+would do and runs nothing. **Real run** lists every write, asks for the chain's name to be typed, and
+runs the chain the way the command does (chain_web.py). A chain that a project action names has no
+real run here: the page links to the action instead.
+
+Why: docs/design/chains.md#the-chains-page-draws-the-chain-and-runs-it
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from ..cli import COMMAND
 from ..chains.chain_file import read_chain_file, run_order
 from .assets import escape as _e
 from .assets import page, page_data
+from .chain_web import Field, action_for, action_sentence, fields
 from .project import Project
 from .runs import last_runs, latest
 
@@ -35,8 +41,11 @@ class _Box:
     after: tuple[str, ...]
 
 
-def chain_page(project: Project, name: str) -> str:
-    """The page for one chain of ``project``: its graph, its values, its hand-offs and its last run."""
+def chain_page(project: Project, name: str, running: bool = False) -> str:
+    """The page for one chain of ``project``: its graph, its form, its values, its hand-offs and its last run.
+
+    ``running`` says a run started from this page is going, so the page follows it as it loads.
+    """
     entry = project.chains[name]
     plan: ChainPlan | None = None
     refusal: str | None = None
@@ -50,7 +59,7 @@ def chain_page(project: Project, name: str) -> str:
     title = plan.title if plan else entry.title
     return page(
         "chain",
-        scripts=(),
+        scripts=("runbar", "chainrun"),
         title=_e(title),
         name=_e(name),
         path=_e(_shown(project, entry.path)),
@@ -59,9 +68,58 @@ def chain_page(project: Project, name: str) -> str:
         values=_values(plan),
         last=_last(project, last),
         handoffs=_handoffs(plan),
-        command=_e(f"{COMMAND} run {name} --write"),
+        runner=_runner(project, name, running),
         pagedata=page_data({"chain": name, "pipelines": list(order)}),
     )
+
+
+def _runner(project: Project, name: str, running: bool) -> str:
+    """The form, the Check and Real run buttons, the place their answers go, and the terminal hint.
+
+    A chain an action names keeps its form and Check, and says to start it from the action.
+    """
+    found = fields(project, name)
+    if found is None:
+        return ""
+    action = action_for(project, name)
+    inputs = "".join(_field(one) for one in found)
+    form = f'<form class="params">{inputs}</form>' if inputs else ""
+    check = '<button type="button" class="btn primary" data-chain-act="check">Check</button>'
+    if action is not None:
+        buttons = f'<p class="buttons">{check}</p><p class="by-action">{action_sentence(action, link=True)}</p>'
+        hint = ""
+    else:
+        buttons = (
+            f'<p class="buttons">{check}'
+            '<button type="button" class="btn real" data-chain-act="real">Real run&hellip;</button></p>'
+        )
+        hint = (
+            f'<p class="hint">Or in a terminal, in the project folder: <code>{_e(f"{COMMAND} run {name} --write")}'
+            "</code>. Without <code>--write</code> it shows the plan and runs nothing.</p>"
+        )
+    return (
+        f'<section class="chainrun" data-chain="{_e(name)}" data-running="{1 if running else 0}">'
+        '<h2>Check or run</h2><p class="hint">Check shows what a run with these values would do, and runs '
+        f"nothing.</p>{form}{buttons}"
+        '<div class="plan" aria-live="polite"></div><p class="state" aria-live="polite"></p>'
+        f'<ol class="lines"></ol></section>{hint}'
+    )
+
+
+def _field(one: Field) -> str:
+    """One parameter's field, by the kind of its default. Every field sends text."""
+    label = f"<span>{_e(one.name)}</span>"
+    common = f'name="{_e(one.name)}" data-param="{_e(one.name)}" data-default="{_e(one.default)}"'
+    if one.kind == "checkbox":
+        checked = " checked" if one.default == "true" else ""
+        control = f'<input type="checkbox" {common} data-kind="checkbox"{checked}>'
+    elif one.kind == "date":
+        control = f'<input type="date" {common} data-kind="date" value="{_e(one.default)}">'
+    else:
+        placeholder = ' placeholder="A;B"' if one.kind == "list" else ""
+        control = f'<input type="text" {common} data-kind="{_e(one.kind)}" value="{_e(one.default)}"{placeholder}>'
+    note = '<small>values between semicolons, A;B</small>' if one.kind == "list" else ""
+    return f'<label class="param">{label}{control}{note}</label>'
 
 
 def _shown(project: Project, path: Any) -> str:
@@ -177,8 +235,9 @@ def _values(plan: ChainPlan | None) -> str:
         note = f'<p class="note">Replaces: {_e("; ".join(replaced))}</p>' if replaced else ""
         rows.append(f"<tr><td><code>{_e(key)}</code></td><td>{_e(value)}{note}</td><td>{_e(', '.join(users))}</td></tr>")
     return (
-        "<section><h2>Parameters</h2><p class=\"hint\">The default values in the chain file. Change one for a run "
-        "with <code>--set name=value</code>.</p><table><thead><tr><th>Parameter</th><th>Value</th>"
+        "<section><h2>Parameters</h2><p class=\"hint\">The default values in the chain file. To check or run "
+        "with another value, change it in the form above, or give <code>--set name=value</code> in a terminal.</p>"
+        "<table><thead><tr><th>Parameter</th><th>Value</th>"
         f"<th>Used by</th></tr></thead><tbody>{''.join(rows)}</tbody></table></section>"
     )
 

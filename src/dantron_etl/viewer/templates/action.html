@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="run-token" content="">
+<title>@@title@@</title>
+<style>@@css@@</style>
+<script>@@theme@@</script>
+<header class="topbar"><a class="brand" href="/"><span class="logo" aria-hidden="true"></span>Dantron</a>
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Pipelines</a><span aria-hidden="true">/</span><b>@@title@@</b></nav><span class="grow"></span><button class="themetoggle" type="button" title="switch between light and dark" aria-label="switch between light and dark"></button></header>
+<main class="action">
+  <p class="back"><a href="/">All pipelines, chains and actions</a></p>
+  <h1>@@title@@</h1>
+  <p class="name">Action <code>@@name@@</code>, written in <code>@@settings@@</code>. It runs <code>@@command@@</code> in the project folder.</p>
+  @@chainline@@
+  @@problem@@
+  <form class="inputs" autocomplete="off" onsubmit="return false">
+    @@fields@@
+    <p class="buttons">@@buttons@@</p>
+  </form>
+  <p class="status" aria-live="polite"></p>
+  <pre class="output" hidden></pre>
+  <p class="hint">@@hint@@</p>
+</main>
+@@pagedata@@
+<script>@@script@@</script>
