@@ -143,6 +143,67 @@ starts, from the same facts `how_to_open` uses, and a test keeps the two in agre
 A file not written yet has its folder opened instead, and the reader is told. Commands are argument lists, never a shell, every path is
 absolute so a file named `-n.csv` cannot read as an option, and the server waits at most five seconds.
 
+## Actions: a project's own scripts, started from the viewer
+
+Asked for by a client, and agreed with the owner on 2026-11-30. Finance staff start the weekly and
+monthly runs. Each run is a chain started by a project script that does work the library cannot
+express: before the chain, it checks that the database session is read-only and works out the run's
+dates; after it, it lays out the delivered workbooks and records what was billed in a ledger, so
+next week cannot bill it twice. Running the chain alone would skip both.
+
+**Decided.**
+
+- An action is declared in `etl-project.yaml`: a command as a list of words, and typed inputs. The
+  viewer draws a form, runs the command in the project folder and shows what it prints. The script
+  stays the single way the run is done. The library never runs its own copy of the steps around it.
+- **No shell.** The command and every value are separate words. A value starting with `-` is refused,
+  so a typed value can never become another option of the script. Values with a line break or
+  another control character are refused too.
+- **Preview first.** When an action declares `preview` words, a real run is refused unless the last
+  preview this viewer ran for it ended with exit code 0, with the same command and the same values.
+  The page sends back the preview's id. One preview allows one real run. This is the same idea as the
+  digest a pipeline's real run sends back: what was shown is what runs. The approval is held in
+  memory only, so a preview from before the viewer started opens nothing.
+- **The typed name.** A real run needs the action's name typed, as a pipeline's does.
+- **One at a time.** A run holds its action. A real run of an action naming a chain also holds the
+  chain and every pipeline in it, so none of them starts from the viewer while the script runs. A
+  preview holds only the action. Chain runs from the chain's page hold the same names, so the two
+  refuse each other.
+- **A chain an action names offers no real run of its own.** Its page links to the action. Otherwise
+  a reader could start the chain without the checks and the ledger the script adds.
+- **The environment is passed on, unread.** The viewer never reads, shows or saves it. What the
+  script prints is shown and saved as printed, so keeping credentials out of it is the script's job.
+  Reading the output needs the run token.
+- **A run is not cut off when the viewer stops.** The command runs in a session of its own, so the
+  ctrl-c that stops the viewer does not reach it. On Windows it gets a console of its own with no
+  window, so closing the viewer's window does not close it either. It prints into a file in the action's runs folder,
+  which the viewer follows, not into a pipe: with a pipe, the script's next line after the viewer
+  had gone would fail, part way through its writes. A test stops a real viewer process with ctrl-c
+  during a run and checks that the script finishes its write.
+- **A run outlives its viewer, and the next viewer knows.** Each run leaves a marker in its
+  action's runs folder while it goes: its process, its kind, its start and its output file. A viewer
+  that finds a marker whose process is still running shows the run as going, refuses another run of
+  the action, and refuses to start any pipeline of its chain alone. Once the process has ended, it
+  saves the run's record from what it printed, with no exit code (no one saw it), and the outcome
+  "unknown". Without this, a viewer restarted during a real run lost its record and could start a
+  second real run on top of it: exactly the double entry a ledger script exists to prevent. Whether
+  the process still runs is asked of the system without signalling it: on Windows, `os.kill` ends a
+  process. If the number is reused after a restart, the action stays refused with a sentence naming
+  the marker to delete.
+- **Refused as commands:** a Windows batch file, because Windows reads its words through `cmd.exe`
+  even from a list; and an empty `preview`, which would make Preview a real run.
+- **What is kept.** The last preview and the last real run of each action, with every line printed
+  (the last 5,000), in `<runs folder>/<action>.action/`, readable by the owner only.
+
+**Rejected.**
+
+- `before:` and `after:` commands on a chain, run by the library. They would let a chain run any
+  program and hand secrets to the chain's processes. Actions cover the projects that need this, with
+  their own scripts. Revisit when a project needs it without a script.
+- A shell string as the command. It would make every typed value a chance to run something else.
+- Killing the script when the viewer stops. A half-written ledger is worse than a run that finishes
+  with no one watching.
+
 ## Why the page is plain files
 
 A run's page is a template (`templates/*.html`) with markers such as `@@canvas@@`, plus a stylesheet

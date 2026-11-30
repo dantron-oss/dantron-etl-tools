@@ -21,7 +21,7 @@ import re
 import secrets
 import socket
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +35,7 @@ from ..expr import ExpressionError
 from ..focus import FocusError, FocusSpec
 from ..preview import FILTER_PREFIX, PAGE_NAME, PortStore, PreviewError
 from ..trace import StepEvent
+from .action_web import ActionRefused, action_page, action_progress, actions_section, outside_holds, start_action
 from .assets import escape as _e
 from .assets import page, page_data
 from .files import FileRefused, NamedFile, facts, named_file, named_files, preview
@@ -162,6 +163,16 @@ class _State:
         self.opens = opens
         self.lock = threading.Lock()
         self.progress: dict[str, dict[str, Any]] = {}
+        #: What a chain's run or an action holds while it runs, so nothing else starts the same work:
+        #: ``"chain:<name>"``, ``"pipeline:<name>"`` and ``"action:<name>"``, each with who holds it.
+        self.held: dict[str, str] = {}
+        #: Each chain's run started from its page since the server started: its state and its lines.
+        #: See chain_web.py.
+        self.chain_progress: dict[str, dict[str, Any]] = {}
+        #: Each action's run in progress or last run since the server started, and the preview that
+        #: lets a real run start. See action_web.py.
+        self.action_progress: dict[str, dict[str, Any]] = {}
+        self.approved: dict[str, Any] = {}
 
     def project(self) -> Project:
         return load_project(self.root)
@@ -178,13 +189,41 @@ class _State:
                 return _progress("idle", None, steps)
             return {**found, "events": list(found["events"])}
 
-    def claim(self, name: str, kind: str, steps: int) -> bool:
-        """Mark ``name`` as running, unless it already is. Done before a run is answered 202."""
+    def claim(self, name: str, kind: str, steps: int) -> str | None:
+        """Mark pipeline ``name`` as running, or say why it cannot start. Done before a run is answered 202."""
         with self.lock:
             if self.progress.get(name, {}).get("state") == "running":
-                return False
+                return f"pipeline '{name}' is already running"
+            holder = self.held.get(f"pipeline:{name}")
+            if holder is not None:
+                return f"pipeline '{name}' is being run by {holder}. Wait for it to end."
             self.progress[name] = _progress("running", kind, steps)
-            return True
+            return None
+
+    def hold(self, keys: Collection[str], by: str) -> str | None:
+        """Hold every one of ``keys`` for ``by``, or none of them and say why. ``keys`` are
+        ``"chain:<name>"``, ``"pipeline:<name>"`` and ``"action:<name>"``; ``by`` says who holds them,
+        such as ``"chain 'month_end'"``. A pipeline running on its own blocks holding it."""
+        with self.lock:
+            for key in keys:
+                holder = self.held.get(key)
+                if holder is not None:
+                    kind, _, name = key.partition(":")
+                    if holder == f"{kind} '{name}'":
+                        return f"{kind} '{name}' is already running. Wait for it to end."
+                    return f"{kind} '{name}' is being run by {holder}. Wait for it to end."
+                kind, _, name = key.partition(":")
+                if kind == "pipeline" and self.progress.get(name, {}).get("state") == "running":
+                    return f"pipeline '{name}' is running on its own. Wait for it to end."
+            for key in keys:
+                self.held[key] = by
+            return None
+
+    def release(self, by: str) -> None:
+        """Let go of everything ``by`` holds."""
+        with self.lock:
+            for key in [key for key, holder in self.held.items() if holder == by]:
+                del self.held[key]
 
     def update(self, name: str, **changes: Any) -> None:
         with self.lock:
@@ -520,6 +559,7 @@ def _home(state: _State) -> str:
         root=_e(listed["project"]),
         rows=table,
         chains=_chains(project),
+        actions=actions_section(project),
         problems=problem_list,
         pagedata=page_data({"project": listed["project"], "pipelines": [p["name"] for p in listed["pipelines"]]}),
     )
@@ -688,6 +728,8 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 self._json(200, _listing(state, state.project()))
             elif path == "/api/whoami":
                 self._json(200, {"app": VIEWER_APP, "project": str(state.root)})
+            elif path == "/actions" or path.startswith("/actions/"):
+                self._action_route(path.split("/")[2:], query)
             elif path == "/catalog/":
                 self._html(_catalog_page())
             elif path == "/catalog":
@@ -743,13 +785,29 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 raise _Refused(404, f"no page {'/'.join(segments)!r}")
 
         def _chain_route(self, project: Project, name: str, rest: list[str]) -> None:
-            """A chain has one page, its graph. It runs nothing."""
-            from .chain_page import chain_page
+            """A chain's page, the plan its form asks for, and how a run started there is going.
 
+            The plan loads the chain's pipelines, which may run project code, so it needs the run
+            token, and so does the progress. A run itself is a POST to /api/run-chain.
+            """
+            from .chain_page import chain_page
+            from .chain_web import ChainRefused, asked_values, chain_plan, progress, running
+
+            # Blank values are kept: a blank list parameter is the empty list.
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
             if not rest:
                 self._redirect(f"/{name}/")
             elif rest == [""]:
-                self._html(_served(chain_page(project, name), state.token))
+                self._html(_served(chain_page(project, name, running(state, name)), state.token))
+            elif rest == ["api", "plan"]:
+                self._require_token()
+                self._json(200, chain_plan(project, name, asked_values(query)))
+            elif rest == ["api", "progress"]:
+                self._require_token()
+                try:
+                    self._json(200, progress(state, name, _one(query, "since")))
+                except ChainRefused as refusal:
+                    raise _Refused(refusal.status, str(refusal), **refusal.extra) from refusal
             else:
                 raise _Refused(404, f"no page {'/'.join([name, *rest])!r}")
 
@@ -818,7 +876,12 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
         # -- POST ------------------------------------------------------------------------------
 
         def _post(self) -> None:
-            actions = {"/api/run": self._start, OPEN_LOCATION: self._open}
+            actions = {
+                "/api/run": self._start,
+                "/api/run-chain": self._start_chain,
+                "/api/action": self._start_action,
+                OPEN_LOCATION: self._open,
+            }
             act = actions.get(urlsplit(self.path).path)
             if act is None:
                 raise _Refused(404, f"this viewer takes a POST only for {' and '.join(actions)}")
@@ -875,10 +938,53 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                     raise _Refused(
                         409, "what this pipeline writes has changed since it was shown. Look again.", plan=plan
                     )
-            if not state.claim(entry.name, kind, entry.steps):
-                raise _Refused(409, f"pipeline '{entry.name}' is already running")
+            holder = outside_holds(project).get(f"pipeline:{entry.name}")
+            if holder is not None:
+                raise _Refused(409, f"pipeline '{entry.name}' is being run by {holder}. Wait for it to end.")
+            refused = state.claim(entry.name, kind, entry.steps)
+            if refused is not None:
+                raise _Refused(409, refused)
             _run_in_background(state, project, entry, kind, digest)
             self._json(202, {"started": True})
+
+        def _start_chain(self, body: Mapping[str, Any]) -> None:
+            """Start a chain's real run from its page. chain_web.py checks the request."""
+            from .chain_web import ChainRefused, start_chain
+
+            try:
+                start_chain(state, state.project(), body)
+            except ChainRefused as refusal:
+                raise _Refused(refusal.status, str(refusal), **refusal.extra) from refusal
+            self._json(202, {"started": True})
+
+        def _start_action(self, body: Mapping[str, Any]) -> None:
+            """Start a project action's preview or real run. action_web.py checks the request."""
+            try:
+                start_action(state, state.project(), body)
+            except ActionRefused as refusal:
+                raise _Refused(refusal.status, str(refusal)) from refusal
+            self._json(202, {"started": True})
+
+        def _action_route(self, segments: list[str], query: Mapping[str, list[str]]) -> None:
+            """An action's page, ``/actions/<name>/``, and its progress, ``/actions/<name>/api/progress``."""
+            project = state.project()
+            if not segments or segments == [""]:
+                self._redirect("/")
+                return
+            name, rest = segments[0], segments[1:]
+            action = project.actions.get(name)
+            if action is None:
+                raise _Refused(404, f"no action {name!r} in this project")
+            if not rest:
+                self._redirect(f"/actions/{name}/")
+            elif rest == [""]:
+                self._html(_served(action_page(project, action), state.token))
+            elif rest == ["api", "progress"]:
+                # What a script prints can name things a page elsewhere must not read, so it needs the token.
+                self._require_token()
+                self._json(200, action_progress(state, project, action, _whole(query, "since", 0)))
+            else:
+                raise _Refused(404, f"no page {'/'.join(['actions', *segments])!r}")
 
         def _open(self, body: Mapping[str, Any]) -> None:
             """Show a file a step names in this machine's file manager, and say what was done."""

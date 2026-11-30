@@ -24,3 +24,14 @@ pipelines:
     # The column that names one thing you may want to follow through every step, such as a
     # customer. The viewer then lets you pick one customer and shows only their rows.
     focus: customer
+
+# Your project's own scripts, which the viewer shows as a form with Preview and Run. Use one when a
+# run needs checks before or after its chain that a pipeline cannot make. See docs/actions.md.
+# actions:
+#   month_end:
+#     title: Month-end close
+#     chain: month_end
+#     command: [python, scripts/run_month_end.py, --yes]
+#     inputs:
+#       - {name: period, flag: --period, type: text, help: "The month to close, written 2026-11"}
+#     preview: [--dry-run]

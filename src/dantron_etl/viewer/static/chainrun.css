@@ -1,0 +1,25 @@
+/* A chain's form: one field per parameter, the Check and Real run buttons, the plan and the run's lines.
+   The dialog a real run opens uses runbar.css's dialog.confirm. */
+.chainrun form.params { display:flex; flex-wrap:wrap; gap:12px 20px; margin:8px 0 12px; }
+.chainrun .param { display:flex; flex-direction:column; gap:4px; font-size:13px; color:var(--muted); }
+.chainrun .param span { font:600 12px var(--mono); color:var(--ink); }
+.chainrun .param small { font-size:11px; }
+.chainrun .param input[type="text"], .chainrun .param input[type="date"] { font:inherit; color:var(--ink);
+  height:34px; padding:0 10px; min-width:12rem; border:1px solid var(--line-strong); border-radius:8px;
+  background:var(--surface); }
+.chainrun .param input[type="checkbox"] { width:18px; height:18px; margin:8px 0; }
+.chainrun .buttons { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
+.chainrun .by-action { font-size:14px; padding:10px 14px; border-radius:10px; background:var(--subtle); }
+.chainrun .state { font-size:13px; color:var(--muted); min-height:1em; }
+.chainrun .plan h3, dialog.confirm .writes h3 { font-size:14px; font-weight:600; margin:14px 0 6px; }
+.chainrun .plan p { font-size:14px; margin:6px 0; }
+.chainrun .plan table { margin-bottom:8px; }
+.chainrun ol.lines { margin:0; padding-left:1.4rem; font:400 12px/1.6 var(--mono); color:var(--muted);
+  max-height:16rem; overflow:auto; }
+.chainrun ol.lines:empty { display:none; }
+dialog.confirm .writes .none { font-size:13px; color:var(--muted); margin:0 0 8px; }
+/* Break a long path where it can, never in the middle of a step's name or a heading. */
+dialog.confirm .writes th, dialog.confirm .writes td, .chainrun .plan th, .chainrun .plan td { word-break:normal;
+  overflow-wrap:anywhere; }
+dialog.confirm .writes td:nth-child(-n+2), dialog.confirm .writes th, .chainrun .plan td:nth-child(-n+2),
+.chainrun .plan th { white-space:nowrap; }

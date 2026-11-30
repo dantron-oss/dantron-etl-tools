@@ -7,6 +7,11 @@ rows at every step, and a viewer in your browser lets anyone see what each step 
 It is for people who need to answer "why is this number what it is?": the answer names a step,
 shows the rows that went in and came out, and can be checked by someone who does not program.
 
+![A pipeline in the viewer: its steps drawn as a flow, one step open with the rows it set aside](docs/images/tour/02-pipeline.png)
+
+[See the tour](docs/tour.md) of the viewer, page by page. [`examples/month_end`](examples/month_end/README.md)
+is a complete project to try: four pipelines, a chain and an action that closes a month.
+
 ## Quick start (5 minutes)
 
 You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
@@ -40,7 +45,8 @@ cd demo
 dantron-etl view
 ```
 
-The terminal prints the viewer's address and your browser opens on it. The page lists the
+`make viewer` does the same (the project comes with a Makefile). The terminal prints the viewer's
+address and your browser opens on it. The page lists the
 project's pipelines. There is one, **Paid orders by customer**. It has not run yet, so the page
 says so and offers to run it.
 
@@ -99,6 +105,19 @@ Press ctrl-c in the first terminal to stop the viewer.
 If you would rather click than type: the new project has `Open ETL viewer.cmd` (Windows) and
 `Open ETL viewer.command` (macOS) to double-click, and a VS Code task, **Open ETL viewer**.
 
+**Already have a repo?** Install the library into its virtual environment as in step 1, then, from
+the repo's top folder:
+
+```bash
+dantron-etl init
+make viewer
+```
+
+`init` adds what the viewer needs and nothing else: `etl-project.yaml`, the two launchers, the VS
+Code task, a `viewer` target in your Makefile, and a `.gitignore` line so saved runs (copies of your
+data) are never committed. It never overwrites a file, and lists what it left alone. Your pipelines
+go in `pipelines/`, or wherever `pipeline_folders` in `etl-project.yaml` says.
+
 ## Ideas worth knowing
 
 **A pipeline is a file.** It lists steps; each step names a tool and its settings. Nobody writes
@@ -121,8 +140,13 @@ tables. A real run writes, and tells you exactly what before it starts.
 
 **Several pipelines run as a chain.** A short file in `chains/` names the pipelines and what each
 runs after. The order is checked against the files and tables they pass on, shared values such as
-the period are set once, and the viewer draws the chain as a graph. It runs from the command line or
-under Prefect. See [Chains](docs/chains.md).
+the period are set once, and the viewer draws the chain as a graph. It runs from the viewer, from the
+command line or under Prefect. See [Chains](docs/chains.md).
+
+**Your own scripts start from the viewer too.** When a run needs checks before or after its chain
+(which database it is connected to, a ledger of what was sent), keep them in your script and list
+the script under `actions:` in `etl-project.yaml`. The viewer shows it as a form with Preview and
+Run, and shows what it prints. See [Actions](docs/actions.md).
 
 **Mistakes are refused early, by name.** A misspelt tool or setting, a missing input, a step whose
 output nothing uses, a rule with no value: each is refused when the file loads, before any data is
@@ -147,12 +171,14 @@ in the terminal. Every tool's worked examples are run by the test suite.
 
 | page | what it covers |
 |---|---|
+| [A tour of the viewer](docs/tour.md) | What the viewer shows and what you can do there, in pictures, from the demo in `examples/month_end`. |
 | [Your first pipeline](docs/quickstart.md) | Write a pipeline from nothing: read, filter, join, total, write. |
 | [Concepts](docs/concepts.md) | Pipelines, steps, ports, containers, rules, runs, preview and real runs. |
 | [The pipeline file](docs/pipeline-file.md) | Every key the file may hold, rules, paths and the YAML traps. |
 | [Expressions](docs/expressions.md) | The formula language and every function. |
 | [Tools](docs/tools/README.md) | Every tool's ports, settings, rules and worked examples. |
 | [Chains](docs/chains.md) | Several pipelines run in order, from the command line or under Prefect. |
+| [Actions](docs/actions.md) | Your project's own scripts, started from the viewer with a form. |
 | [Cookbook](docs/cookbook.md) | Common shapes, ready to copy. |
 | [Checking your pipeline](docs/checking-your-pipeline.md) | How to know the figures are right. |
 | [The command](docs/command.md) | Every `dantron-etl` command. |

@@ -26,3 +26,6 @@ table.pipelines { width:100%; border-collapse:collapse; font-size:14px; }
 .problems li { font-size:14px; margin-bottom:6px; white-space:pre-wrap; }
 .home h2.chains { font-size:20px; font-weight:600; margin:40px 0 4px; }
 .home .chains + .hint { margin:0 0 14px; }
+.home h2.actions { font-size:20px; font-weight:600; margin:0 0 4px; }
+.home .actions + .hint { margin:0 0 14px; }
+.home .card + h2.chains { margin-top:40px; }
