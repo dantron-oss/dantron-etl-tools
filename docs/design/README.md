@@ -129,6 +129,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [union](tools.md#union)
 - [remove_duplicates](tools.md#remove_duplicates)
 - [record_id](tools.md#record_id)
+- [list_to_rows](tools.md#list_to_rows)
 - [formula](tools.md#formula)
 - [case_when](tools.md#case_when)
 - [assert_rows](tools.md#assert_rows)

@@ -364,6 +364,77 @@ steps:
 - `code_number` counts the codes in each cell from 1, so the first code of each order can be
   picked with `filter` on `[code_number] = 1`.
 
+## Turn a typed list into a table
+
+A run often takes a short list typed by a person, such as the names to add this run, written
+`PARTNER A;PARTNER B`. `list_to_rows` makes it a table, one row per name, ready to join against
+another table. It needs no input. In a real flow `text` is usually a rule,
+`text: "${rules.names_to_add}"`, so the list can change each run.
+
+```yaml
+name: Names to add this run
+
+steps:
+  - id: names_to_add
+    tool: list_to_rows
+    why: The names typed for this run, one row each.
+    config:
+      text: "PARTNER A;PARTNER B"
+      column: name
+
+  - id: partners
+    tool: read_csv
+    config: {path: data/partners.csv}
+
+  - id: add
+    tool: join
+    why: Look up each typed name in the partner list.
+    config:
+      left_keys: [name]
+      right_keys: [partner_name]
+    inputs: {left: names_to_add.rows, right: partners.rows}
+
+  - id: save
+    tool: write_csv
+    config: {path: output/partners_to_add.csv, overwrite: true, allow_empty: true}
+    inputs: {rows: add.joined}
+
+  - id: not_found
+    tool: write_csv
+    why: Names typed that are not in the partner list.
+    config: {path: output/names_not_found.csv, overwrite: true, allow_empty: true}
+    inputs: {rows: add.left_only}
+```
+
+| name |
+|---|
+| PARTNER A |
+| PARTNER B |
+
+- Spaces around each name are removed, and empty places (`A;;B`, or a `;` at the end) give no row.
+- Nothing typed gives zero rows with the `name` column still there. The join then finds nothing,
+  and the run completes. `allow_empty: true` on the writes says an empty file is expected then.
+- For a rule that is a list, such as a chain parameter whose default is `[A, B]`, write
+  `values: "${rules.names_to_add}"` instead of `text`.
+- `position_column: position` numbers the names 1, 2, 3 in the order typed.
+
+**What this replaces.** Before this tool, a typed list was split on another table's rows, because
+every other tool needs rows to start from. The text was copied onto each borrowed row and split, and
+three more steps cleaned up. In the viewer, one name showed as 24 rows beside unrelated columns. If
+a flow has steps like these, they become one `list_to_rows` step:
+
+```yaml fragment
+  - id: split_on_borrowed_rows
+    tool: regex_extract_groups
+    config:
+      source: "'${rules.names_to_add}'"
+      pattern: "\\s*(?P<name>[^;]*[^;\\s])\\s*"
+      all_matches: true
+      match_number_column: name_number
+    inputs: {rows: some_config_table.rows}
+  # then filter out blanks, remove_duplicates on name, select_columns to drop the borrowed columns
+```
+
 ## Remove duplicates, keeping the latest
 
 Sort so the row you want comes first in each group, then keep the first of each.

@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from dantron_etl.chains import ChainError, load_chain
-from dantron_etl.chains.handoffs import READER_CATEGORY, WRITER_CATEGORY, Target, _targets
+from dantron_etl.chains.handoffs import _TARGET_FIELDS, READER_CATEGORY, WRITER_CATEGORY, Target, _targets
 from dantron_etl.registry import REGISTRY
 
 
@@ -237,8 +237,12 @@ class TestEveryReaderAndWriterIsUnderstood:
     def test_each_worked_example_of_a_reader_or_writer_names_its_file_or_table(self) -> None:
         """A tool that reads or writes under a setting this module does not know would be missed."""
         seen = 0
+        touch_nothing = []
         for tool in REGISTRY.tools():
             if tool.category not in (READER_CATEGORY, WRITER_CATEGORY):
+                continue
+            if not _TARGET_FIELDS & set(tool.config_template()):
+                touch_nothing.append(tool.name)
                 continue
             for example in tool.help().examples:
                 found = _targets(example.configuration, Path("/project"))
@@ -246,6 +250,9 @@ class TestEveryReaderAndWriterIsUnderstood:
                 assert all(isinstance(target, Target) for target in found)
                 seen += 1
         assert seen >= 7
+        # A reader or writer with no setting naming a file or table is taken to touch nothing. Only
+        # these do; a new one must be added here on purpose, or given a setting _targets knows.
+        assert touch_nothing == ["list_to_rows"]
 
 
 class TestParameters:

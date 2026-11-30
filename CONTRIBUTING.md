@@ -141,6 +141,8 @@ It needs:
 6. Tests, including the mirror of each rule (see below).
 7. A row in `src/dantron_etl/MANUAL.md` section 3.1, the count updated there and in `README.md`,
    and the generated pages rewritten.
+8. An icon of its own in `src/dantron_etl/viewer/icons.py`, unlike every other tool's. A test
+   checks it.
 
 ### Adding a function
 
@@ -202,7 +204,7 @@ Work happens on a `feature/<name>` branch and merges into `develop`.
 Work merges into `develop`. `main` holds the latest released version and moves only when a version
 is released. Each release is also a tag on `main`, named `v` and the version, such as `v0.2.0`, and
 pushing the tag publishes that version to [PyPI](https://pypi.org/project/dantron-etl-tools/), where
-projects install it from (`uv add dantron-etl-tools==0.11.3`). The code under a tag never changes
+projects install it from (`uv add dantron-etl-tools==0.12.0`). The code under a tag never changes
 once it is pushed, and a version on PyPI can never be replaced: a fix goes out as a new version.
 
 1. Merge everything for the release into `develop`, and check the suite passes.
