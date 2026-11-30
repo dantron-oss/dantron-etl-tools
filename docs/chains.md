@@ -6,25 +6,25 @@ project's `chains/` folder. Each pipeline in it stays an ordinary pipeline: it s
 and opens in the viewer on its own.
 
 ```yaml chain
-# chains/month_end.yaml
-title: Month-end close
+# chains/weekly_report.yaml
+title: Weekly branch report
 
 parameters:
-  period: "2026-11"          # the default; change it for one run with --set period=2026-12
+  week: "2026-W47"          # the default; change it for one run with --set week=2026-W48
 
 pipelines:
-  - name: load_ledger
-  - name: load_customers
-  - name: clean_ledger
-    after: [load_ledger]
-  - name: clean_customers
-    after: [load_customers]
-  - name: revenue
-    after: [clean_ledger, clean_customers]
+  - name: load_loans
+  - name: load_members
+  - name: clean_loans
+    after: [load_loans]
+  - name: clean_members
+    after: [load_members]
+  - name: loans_by_branch
+    after: [clean_loans, clean_members]
 ```
 
-`load_ledger` and `load_customers` start together. `clean_ledger` starts when `load_ledger` has
-finished. `revenue` starts when both cleans have finished.
+`load_loans` and `load_members` start together. `clean_loans` starts when `load_loans` has
+finished. `loans_by_branch` starts when both cleans have finished.
 
 Pipelines pass data to each other the way they do today: one writes a file or a table and the next
 reads it. Nothing is passed in memory, so every hand-off stays on disk where you can open it.
@@ -35,11 +35,11 @@ reads it. Nothing is passed in memory, so every hand-off stays on disk where you
 chain file for you to read:
 
 ```bash
-dantron-etl chain suggest month_end load_ledger load_customers clean_ledger clean_customers revenue
+dantron-etl chain suggest weekly_report load_loans load_members clean_loans clean_members loans_by_branch
 ```
 
 Leave the pipeline names out to put every pipeline of the project in it. Add
-`--set period=2026-11` for a value the pipelines take from the chain. `--print` shows the file
+`--set week=2026-W47` for a value the pipelines take from the chain. `--print` shows the file
 instead of writing it. The file says beside each `after` which files and tables pass along it, and
 lists rules that more than one pipeline uses, which you may want as parameters.
 
@@ -68,7 +68,7 @@ It never overwrites a chain file that is already there.
 
 <!-- chain keys: end -->
 
-An entry can be just the pipeline's name, `- load_ledger`, when it runs after nothing.
+An entry can be just the pipeline's name, `- load_loans`, when it runs after nothing.
 
 A chain cannot have the name of a pipeline, because both are run by name. The folder can be
 changed with `chain_folders` in `etl-project.yaml`.
@@ -97,21 +97,21 @@ the files do not show. The viewer draws that line dashed.
 
 ## Parameters
 
-A parameter is a value the whole chain shares, such as the period. Each one is handed to every
+A parameter is a value the whole chain shares, such as the week. Each one is handed to every
 pipeline in the chain that writes `${rules.<name>}`, in place of the value the pipeline's own settings
 give, and only for that run.
 
-- Change one for a run: `dantron-etl run month_end --set period=2026-12`, or in the form on the
+- Change one for a run: `dantron-etl run weekly_report --set week=2026-W48`, or in the form on the
   chain's page in the viewer.
 - The value given is read as the same kind as the default: a date where the default is a date, a
   number where it is a number, text where it is text. A value of another kind is refused.
 - A parameter whose default is a list holds several values in one run. Give them between
-  semicolons, `--set partners="A;B"`, or as `--set partners="[A, B]"`. A pipeline uses them as
-  `[partner] in ${rules.partners}`. Each value is read as the kind the default's values are, and
+  semicolons, `--set branches="A;B"`, or as `--set branches="[A, B]"`. A pipeline uses them as
+  `[branch] in ${rules.branches}`. Each value is read as the kind the default's values are, and
   stays text where the default is empty.
 - A number is read in base 10 as typed: `0100` is one hundred, never the octal 64 YAML would read,
   and `1:30` or `0x10` is refused rather than read as 90 or 16.
-- `--set partners=` gives the list no values. That is allowed: `in` then keeps no row, and `not in`
+- `--set branches=` gives the list no values. That is allowed: `in` then keeps no row, and `not in`
   keeps every row that has a value. A blank value between two semicolons (`A;;B`) is refused.
 - A parameter no pipeline uses is refused, so a misspelt name cannot quietly do nothing.
 - The plan says which pipelines use each value, and which own setting it replaces.
@@ -120,12 +120,12 @@ give, and only for that run.
 ## Running a chain
 
 ```bash
-dantron-etl run month_end                       # check it and print the plan; nothing runs
-dantron-etl run month_end --write               # list every write, ask for the name, run for real
-dantron-etl run month_end --write --set period=2026-12
-dantron-etl run month_end --write --from clean_ledger    # that pipeline and everything after it
-dantron-etl run month_end --write --until clean_ledger   # that pipeline and everything before it
-dantron-etl check chains/month_end.yaml         # the same check, for a chain file
+dantron-etl run weekly_report                       # check it and print the plan; nothing runs
+dantron-etl run weekly_report --write               # list every write, ask for the name, run for real
+dantron-etl run weekly_report --write --set week=2026-W48
+dantron-etl run weekly_report --write --from clean_loans    # that pipeline and everything after it
+dantron-etl run weekly_report --write --until clean_loans   # that pipeline and everything before it
+dantron-etl check chains/weekly_report.yaml         # the same check, for a chain file
 ```
 
 Without `--write` it checks the chain and prints the order, the values, what passes between the
@@ -193,7 +193,7 @@ runs.
   A chain is not started while one of its pipelines is running on its own.
 
 **A chain that an action starts.** When an action in `etl-project.yaml` names the chain
-(`chain: month_end`), the page has no Real run button. It links to the action instead. The action's
+(`chain: weekly_report`), the page has no Real run button. It links to the action instead. The action's
 script makes its own checks before and after the chain, and running the chain alone would skip them.
 Check still works.
 
@@ -221,7 +221,7 @@ from prefect.task_runners import ThreadPoolTaskRunner
 from dantron_etl.chains import load_chain, run_member
 
 ROOT = Path(__file__).resolve().parent  # the project folder
-CHAIN = "month_end"
+CHAIN = "weekly_report"
 
 
 @task
@@ -253,7 +253,7 @@ if __name__ == "__main__":
 | the chain | a flow |
 | a pipeline in it | a task run, named after the pipeline |
 | `after` | `wait_for` |
-| parameters | the flow's `parameters`, for example `{"period": "2026-12"}` |
+| parameters | the flow's `parameters`, for example `{"week": "2026-W48"}` |
 | a failed pipeline | a failed task; the tasks waiting on it do not run (Prefect shows them as `NotReady`), the others carry on, and the flow ends as failed |
 | each step's message | Prefect's run log |
 | `max_parallel` | the task runner's `max_workers` (2 above) |
@@ -269,9 +269,9 @@ will fail again.
 ```python
 from dantron_etl.chains import load_chain, run_chain
 
-plan = load_chain("path/to/project", "month_end", {"period": "2026-12"})
+plan = load_chain("path/to/project", "weekly_report", {"week": "2026-W48"})
 print(plan.order, [(h.writer, h.target.shown, h.reader) for h in plan.handoffs])
-result = run_chain("path/to/project", "month_end", parameters={"period": "2026-12"}, confirm_digest=plan.digest)
+result = run_chain("path/to/project", "weekly_report", parameters={"week": "2026-W48"}, confirm_digest=plan.digest)
 print(result.outcome, [(m.pipeline, m.outcome) for m in result.members])
 ```
 

@@ -348,7 +348,7 @@ def test_sqlite_agrees_on_an_empty_list(connection: str, condition: str) -> None
 def test_an_empty_list_from_a_rule_reads_no_rows_and_keeps_the_types(connection: str) -> None:
     resolved = load_pipeline(
         {
-            "name": "partners",
+            "name": "regions",
             "steps": [
                 {
                     "id": "read",

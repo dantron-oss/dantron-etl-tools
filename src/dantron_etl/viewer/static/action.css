@@ -30,3 +30,7 @@ body { margin:0; }
   .action .field { grid-template-columns:1fr; }
   .action .field .help { grid-column:1; }
 }
+/* The preview's output again, inside the real-run dialog: wrapped, so a long line stays inside it. */
+dialog.confirm pre.output { font:400 12px/1.5 var(--mono); background:var(--subtle); border:1px solid var(--line);
+  border-radius:8px; padding:10px 12px; max-height:18rem; overflow:auto; white-space:pre-wrap;
+  overflow-wrap:anywhere; margin:0 0 14px; }

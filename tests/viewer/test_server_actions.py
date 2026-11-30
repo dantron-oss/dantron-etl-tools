@@ -38,12 +38,12 @@ import argparse, os, pathlib, sys, time
 parser = argparse.ArgumentParser()
 parser.add_argument("--dry-run", action="store_true")
 parser.add_argument("--period")
-parser.add_argument("--catch-up")
+parser.add_argument("--extras")
 parser.add_argument("--fail", action="store_true")
 parser.add_argument("--wait")
 args = parser.parse_args()
 print("period:", args.period)
-print("catch up:", args.catch_up)
+print("extras:", args.extras)
 print("database address given:", "yes" if os.environ.get("TEST_ACTION_DB_URL") else "no")
 if args.wait:
     deadline = time.time() + 60
@@ -77,7 +77,7 @@ SETTINGS: dict[str, Any] = {
             "command": ["python", "scripts/job.py"],
             "inputs": [
                 {"name": "period", "flag": "--period", "type": "date", "default": "2026-11-30"},
-                {"name": "catch_up", "flag": "--catch-up", "type": "text", "optional": True, "help": "Banks, as A;B"},
+                {"name": "extras", "flag": "--extras", "type": "text", "optional": True, "help": "Names to add, as A;B"},
                 {"name": "fail", "flag": "--fail", "type": "switch"},
                 {"name": "wait", "flag": "--wait", "type": "text", "optional": True},
             ],
@@ -89,7 +89,7 @@ SETTINGS: dict[str, Any] = {
     }
 }
 
-PERIOD = {"period": "2026-11-30", "catch_up": "", "fail": False, "wait": ""}
+PERIOD = {"period": "2026-11-30", "extras": "", "fail": False, "wait": ""}
 
 
 @pytest.fixture(autouse=True)
@@ -240,7 +240,7 @@ class TestPages:
         fields = [attrs["data-input"] for _, attrs in elements(page) if "data-input" in attrs]
         assert fields == [entry["name"] for entry in SETTINGS["actions"]["close"]["inputs"]]
         kinds = {attrs["data-input"]: attrs.get("type") for _, attrs in elements(page) if "data-input" in attrs}
-        assert kinds == {"period": "date", "catch_up": "text", "fail": "checkbox", "wait": "text"}
+        assert kinds == {"period": "date", "extras": "text", "fail": "checkbox", "wait": "text"}
         period = next(attrs for _, attrs in elements(page) if attrs.get("data-input") == "period")
         assert period.get("value") == "2026-11-30"
 
@@ -347,7 +347,7 @@ class TestPreviewThenRun:
 
     @pytest.mark.parametrize(
         "inputs",
-        [{**PERIOD, "catch_up": "--fail"}, {**PERIOD, "period": "next week"}, {**PERIOD, "force": "yes"}, {"catch_up": ""}],
+        [{**PERIOD, "extras": "--fail"}, {**PERIOD, "period": "next week"}, {**PERIOD, "force": "yes"}, {"extras": ""}],
     )
     def test_an_input_that_does_not_fit_is_refused_before_anything_runs(self, served: Served, inputs: dict[str, Any]) -> None:
         answer = start(served, "preview", inputs)

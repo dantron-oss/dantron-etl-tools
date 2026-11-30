@@ -201,7 +201,7 @@ options:
                       project's time_zone
 
 Example:
-  dantron-etl run month_end --write --set period=2026-12
+  dantron-etl run weekly_report --write --set week=2026-W48
 ```
 
 ### `dantron-etl check`
@@ -245,7 +245,7 @@ what to do:
     suggest   write a first chain file
 
 Example:
-  dantron-etl chain suggest month_end load_sources clean_ledger revenue --set period=2026-11
+  dantron-etl chain suggest weekly_report load_sources clean_loans loans_by_branch --set week=2026-W47
 ```
 
 ### `dantron-etl chain suggest`

@@ -1,0 +1,88 @@
+# The week's figures as one workbook for the branch managers.
+name: The report workbook
+
+lanes:
+  - {id: sources, title: Sources,    order: 1}
+  - {id: report,  title: The report, order: 2}
+
+steps:
+  - id: by_branch
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The week's loans by branch, as the loans_by_branch pipeline wrote them.
+    config:
+      path: output/by_branch_${rules.week}.csv
+
+  - id: overdue
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The week's overdue loans. Some weeks there are none.
+    config:
+      path: output/overdue_${rules.week}.csv
+      column_types:
+        - {column: loan_id, type: String}
+        - {column: card_number, type: String}
+        - {column: name, type: String}
+        - {column: title, type: String}
+        - {column: branch, type: String}
+        - {column: borrowed_on, type: Date}
+        - {column: due_on, type: Date}
+
+  - id: card_not_found
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The week's loans on cards that are not on the member list. Most weeks there are none.
+    config:
+      path: output/card_not_found_${rules.week}.csv
+      column_types:
+        - {column: loan_id, type: String}
+        - {column: card_number, type: String}
+        - {column: title, type: String}
+        - {column: branch, type: String}
+        - {column: borrowed_on, type: Date}
+        - {column: due_on, type: Date}
+        - {column: returned_on, type: Date}
+        - {column: week_of, type: Date}
+
+  - id: longest_overdue_first
+    tool: sort
+    lane: report
+    stage: tidy
+    why: The overdue loans with the earliest due date first, so the longest overdue are chased first.
+    config:
+      by:
+        - {column: due_on}
+    inputs: {rows: overdue.rows}
+
+  - id: workbook
+    tool: write_excel
+    lane: report
+    stage: write
+    why: >
+      One workbook for the week with three tabs. The overdue and unknown-card tabs may be empty, and
+      then they show only their headings.
+    config:
+      path: output/weekly_report_${rules.week}.xlsx
+      overwrite: true
+      sheets:
+        - port: branches
+          sheet: By branch
+          fit_widths: true
+          header: {bold: true}
+        - port: overdue
+          sheet: Overdue
+          allow_empty: true
+          fit_widths: true
+          header: {bold: true}
+        - port: unknown_cards
+          sheet: Card not found
+          allow_empty: true
+          fit_widths: true
+          header: {bold: true}
+    inputs:
+      branches: by_branch.rows
+      overdue: longest_overdue_first.rows
+      unknown_cards: card_not_found.rows

@@ -114,7 +114,7 @@ def _parser() -> argparse.ArgumentParser:
         "A chain is checked and its order printed by default; nothing runs. With --write, it lists what\n"
         "every pipeline in it will write, asks you to type the chain's name, and runs them for real,\n"
         "side by side where the order allows. --set, --from and --until are for chains only.",
-        f"{COMMAND} run month_end --write --set period=2026-12",
+        f"{COMMAND} run weekly_report --write --set week=2026-W48",
     )
     run.add_argument("pipeline", help="the pipeline's or chain's name, or the path to a pipeline's .yaml file")
     run.add_argument("--write", action="store_true", help="run every step, including the ones that write")
@@ -141,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
         "'chain suggest NAME' writes chains/NAME.yaml. Each pipeline is set to run after the pipelines\n"
         "that write a file or table it reads. Name the pipelines to put in it, or leave them out for\n"
         "every pipeline in the project. Check the file before you run it.",
-        f"{COMMAND} chain suggest month_end load_sources clean_ledger revenue --set period=2026-11",
+        f"{COMMAND} chain suggest weekly_report load_sources clean_loans loans_by_branch --set week=2026-W47",
     )
     chain_commands = chain.add_subparsers(title="what to do", metavar="suggest")
     suggest = chain_commands.add_parser("suggest", help="write a first chain file")
@@ -483,7 +483,7 @@ def _settings(given: Sequence[str]) -> dict[str, str]:
     for text in given:
         name, equals, value = text.partition("=")
         if not equals or not name.strip():
-            raise ChainError(f"--set {text!r} is not NAME=VALUE. Write it as, for example, --set period=2026-12")
+            raise ChainError(f"--set {text!r} is not NAME=VALUE. Write it as, for example, --set week=2026-W48")
         found[name.strip()] = value
     return found
 

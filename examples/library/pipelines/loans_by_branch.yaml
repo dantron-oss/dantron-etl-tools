@@ -1,0 +1,155 @@
+# The week's loans counted by branch, with the overdue loans and the unknown cards listed.
+name: Loans by branch
+
+lanes:
+  - {id: sources, title: Sources,       order: 1}
+  - {id: week,    title: The week,      order: 2}
+  - {id: counts,  title: The counts,    order: 3}
+
+steps:
+  - id: loans
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The checked loans the load_loans pipeline wrote.
+    config:
+      path: output/loans_checked.csv
+      column_types:
+        - {column: card_number, type: String}
+        - {column: borrowed_on, type: Date}
+        - {column: due_on, type: Date}
+        - {column: returned_on, type: Date}
+        - {column: week_of, type: Date}
+
+  - id: members
+    tool: read_csv
+    lane: sources
+    stage: read
+    why: The member list the load_members pipeline wrote, one row per card.
+    config:
+      path: output/members_checked.csv
+      column_types:
+        - {column: card_number, type: String}
+
+  - id: this_week
+    tool: filter
+    lane: week
+    stage: pick
+    why: >
+      Only the books borrowed in the week being reported, Monday to Sunday. The other weeks' loans
+      stay on the other side of this step, where they can be looked at.
+    config:
+      predicate: "[week_of] = ${rules.week}"
+    inputs: {rows: loans.rows}
+
+  - id: with_member
+    tool: join
+    lane: week
+    stage: match
+    why: >
+      Adds the member's name to each loan. A loan whose card is not on the member list goes to its
+      own side, and the next step writes it to a file of its own, so it is never lost from sight.
+    config:
+      keys: [card_number]
+    inputs: {left: this_week.true, right: members.rows}
+
+  - id: card_not_found
+    tool: write_csv
+    lane: week
+    stage: match
+    why: >
+      The week's loans made on a card that is not on the member list, for the desk to look into. In
+      a week with none, the file has only its header.
+    config:
+      path: output/card_not_found_${rules.week}.csv
+      overwrite: true
+      allow_empty: true
+    inputs: {rows: with_member.left_only}
+
+  - id: flags
+    tool: formula
+    lane: counts
+    stage: flag
+    why: >
+      Marks each loan still out, and each one still out after its due date. A book due today is not
+      overdue yet.
+    config:
+      columns:
+        - {name: still_out, value: "[returned_on] is null"}
+        - {name: overdue, value: "[returned_on] is null and [due_on] < today()"}
+    inputs: {rows: with_member.joined}
+
+  - id: overdue_only
+    tool: filter
+    lane: counts
+    stage: overdue
+    why: The loans that are overdue today.
+    config:
+      predicate: "[overdue]"
+    inputs: {rows: flags.rows}
+
+  - id: overdue_list
+    tool: select_columns
+    lane: counts
+    stage: overdue
+    why: What the branch needs to send a reminder, in the order a reminder reads.
+    config:
+      columns: [loan_id, card_number, name, title, branch, borrowed_on, due_on]
+    inputs: {rows: overdue_only.true}
+
+  - id: save_overdue
+    tool: write_csv
+    lane: counts
+    stage: overdue
+    why: The week's overdue loans. In a week with none, the file has only its header.
+    config:
+      path: output/overdue_${rules.week}.csv
+      overwrite: true
+      allow_empty: true
+    inputs: {rows: overdue_list.rows}
+
+  - id: as_counts
+    tool: cast_columns
+    lane: counts
+    stage: count
+    why: Turns each mark into 1 or 0, so the branch totals can add them up.
+    config:
+      columns:
+        - {column: still_out, type: Int64}
+        - {column: overdue, type: Int64}
+    inputs: {rows: flags.rows}
+
+  - id: by_branch
+    tool: group_by
+    lane: counts
+    stage: count
+    why: >
+      One row per branch: the books lent that week, how many are still out, and how many of those
+      are overdue. Loans on unknown cards are not counted here; they are in the card_not_found file.
+    config:
+      by: [branch]
+      aggregations:
+        - {name: loans, function: count}
+        - {name: still_out, function: sum, value: "[still_out]"}
+        - {name: overdue, function: sum, value: "[overdue]"}
+    inputs: {rows: as_counts.rows}
+
+  - id: branches_in_order
+    tool: sort
+    lane: counts
+    stage: count
+    why: Branches in alphabetical order, so the report reads the same way every week.
+    config:
+      by:
+        - {column: branch}
+    inputs: {rows: by_branch.rows}
+
+  - id: save
+    tool: write_csv
+    lane: counts
+    stage: write
+    why: The week's loans by branch, for the report and for anyone who wants the file.
+    config:
+      path: output/by_branch_${rules.week}.csv
+      overwrite: true
+    inputs: {rows: branches_in_order.rows}

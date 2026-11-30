@@ -2,7 +2,7 @@
 # The @@command@@ command finds this file by looking upward from the folder it is started in.
 
 # The folders that hold pipeline files. Each *.yaml file directly inside one is a pipeline,
-# named after the file: pipelines/month_end.yaml is the pipeline called "month_end".
+# named after the file: pipelines/weekly_report.yaml is the pipeline called "weekly_report".
 pipeline_folders: [pipelines]
 
 # Where the viewer saves each run, so it can show you every step's rows afterwards.
@@ -14,9 +14,9 @@ runs_folder: output_files/runs
 # set under one pipeline below.
 # save_rows: true
 
-# Settings for each pipeline, under its name. For example, for pipelines/month_end.yaml:
+# Settings for each pipeline, under its name. For example, for pipelines/weekly_report.yaml:
 # pipelines:
-#   month_end:
+#   weekly_report:
 #     # The values a pipeline reads as ${rules.NAME}. Change one here, not in the pipeline file.
 #     # Instead of writing them here, you can name a YAML file of rules:  rules_file: config/rules.yaml
 #     rules:
@@ -28,10 +28,10 @@ runs_folder: output_files/runs
 # Your project's own scripts, which the viewer shows as a form with Preview and Run. Use one when a
 # run needs checks before or after its chain that a pipeline cannot make. See docs/actions.md.
 # actions:
-#   month_end:
-#     title: Month-end close
-#     chain: month_end
-#     command: [python, scripts/run_month_end.py, --yes]
+#   publish_week:
+#     title: Publish the week's report
+#     chain: weekly_report
+#     command: [python, scripts/publish_week.py, --yes]
 #     inputs:
-#       - {name: period, flag: --period, type: text, help: "The month to close, written 2026-11"}
+#       - {name: week, flag: --week, type: text, help: "The week to publish, written 2026-W47"}
 #     preview: [--dry-run]

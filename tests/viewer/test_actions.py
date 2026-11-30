@@ -30,7 +30,7 @@ GOOD: dict[str, Any] = {
     "command": ["python", "scripts/close.py", "--yes"],
     "inputs": [
         {"name": "period", "flag": "--period", "type": "date"},
-        {"name": "banks", "flag": "--catch-up", "type": "text", "optional": True, "help": "Bank names, as A;B"},
+        {"name": "extras", "flag": "--extras", "type": "text", "optional": True, "help": "Names to add, as A;B"},
         {"name": "days", "flag": "--days", "type": "number", "optional": True},
         {"name": "frequency", "flag": "--frequency", "type": "choice", "choices": ["weekly", "monthly"]},
         {"name": "verbose", "flag": "--verbose", "type": "switch"},
@@ -83,7 +83,7 @@ class TestSettings:
     def test_a_switch_is_optional_and_other_inputs_are_not_unless_they_say_so(self, tmp_path: Path) -> None:
         action = one_action(tmp_path, GOOD)
         optional = {entry.name: entry.optional for entry in action.inputs}
-        assert optional == {"period": False, "banks": True, "days": True, "frequency": False, "verbose": True, "out": True}
+        assert optional == {"period": False, "extras": True, "days": True, "frequency": False, "verbose": True, "out": True}
 
     def test_no_actions_section_is_no_actions(self, tmp_path: Path) -> None:
         root = tmp_path / "p"
@@ -172,14 +172,14 @@ class TestSettings:
 class TestArguments:
     def test_each_value_follows_its_flag_in_the_order_the_inputs_are_declared(self, tmp_path: Path) -> None:
         action = one_action(tmp_path, GOOD)
-        typed = {"out": "scratch", "frequency": "weekly", "days": "30", "banks": "A;B", "period": "2026-11-30"}
+        typed = {"out": "scratch", "frequency": "weekly", "days": "30", "extras": "A;B", "period": "2026-11-30"}
         assert arguments(action, typed) == (
-            "--period", "2026-11-30", "--catch-up", "A;B", "--days", "30", "--frequency", "weekly", "--out", "scratch"
+            "--period", "2026-11-30", "--extras", "A;B", "--days", "30", "--frequency", "weekly", "--out", "scratch"
         )
 
     def test_a_blank_optional_input_is_left_out(self, tmp_path: Path) -> None:
         action = one_action(tmp_path, GOOD)
-        assert arguments(action, {**FULL, "banks": "  ", "out": ""}) == (
+        assert arguments(action, {**FULL, "extras": "  ", "out": ""}) == (
             "--period", "2026-11-30", "--frequency", "weekly"
         )
 
@@ -204,10 +204,10 @@ class TestArguments:
             ("period", "2026-1-5", "is a date"),
             ("days", "thirty", "is a number"),
             ("frequency", "daily", "is one of weekly, monthly"),
-            ("banks", "--write", "starts with '-'"),
+            ("extras", "--write", "starts with '-'"),
             ("out", "-x", "starts with '-'"),
-            ("banks", "A\nB", "line break"),
-            ("banks", "A\x00", "control character"),
+            ("extras", "A\nB", "line break"),
+            ("extras", "A\x00", "control character"),
             ("verbose", "maybe", "is a switch"),
         ],
     )

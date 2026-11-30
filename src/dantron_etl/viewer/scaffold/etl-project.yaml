@@ -28,10 +28,10 @@ pipelines:
 # Your project's own scripts, which the viewer shows as a form with Preview and Run. Use one when a
 # run needs checks before or after its chain that a pipeline cannot make. See docs/actions.md.
 # actions:
-#   month_end:
-#     title: Month-end close
-#     chain: month_end
-#     command: [python, scripts/run_month_end.py, --yes]
+#   publish_week:
+#     title: Publish the week's report
+#     chain: weekly_report
+#     command: [python, scripts/publish_week.py, --yes]
 #     inputs:
-#       - {name: period, flag: --period, type: text, help: "The month to close, written 2026-11"}
+#       - {name: week, flag: --week, type: text, help: "The week to publish, written 2026-W47"}
 #     preview: [--dry-run]

@@ -1007,13 +1007,13 @@ order sorts first.
 ## One file per value (write_csv and write_excel)
 
 **A setting on the writers, not a tool.** `file_name_from` names a text column, and each of its
-values takes the place of the one `*` in `path`: `out/partners/*.xlsx` and `Acme_2026-06` give
-`out/partners/Acme_2026-06.xlsx`. The client computes the whole name in a step (partner, window
-dates, debit date), so one setting covers every naming scheme, and the column itself is not written
-into the files. `write_excel` takes exactly one sheet entry with it: every partner gets the same tab,
+values takes the place of the one `*` in `path`: `out/regions/*.xlsx` and `Acme_2026-06` give
+`out/regions/Acme_2026-06.xlsx`. The client computes the whole name in a step (region and
+dates), so one setting covers every naming scheme, and the column itself is not written
+into the files. `write_excel` takes exactly one sheet entry with it: every region gets the same tab,
 from the same template.
 
-**Every file is checked before any file is touched.** A refusal half way would leave some partners
+**Every file is checked before any file is touched.** A refusal half way would leave some regions
 with this week's file and some with last week's. So the names, the rows of each workbook, the files
 in the folder and a template tab that needs `overwrite` are all settled first; only then are
 matching files removed (when asked) and the files written.
@@ -1025,11 +1025,11 @@ value starting `~$` is refused too: it would look like a lock file. Two values t
 capitals are refused, because Windows and macOS treat them as one file and the second write would
 replace the first.
 
-**Excel's row limit is per workbook.** All the partners together may hold more than 1,048,575 rows;
+**Excel's row limit is per workbook.** All the regions together may hold more than 1,048,575 rows;
 each workbook may not. Every workbook is measured before any is written.
 
 **Files left from an earlier run stop the run.** A file in the folder that fits the path's pattern
-but that this run does not write (a partner with nothing this week) would sit beside this run's
+but that this run does not write (a region with nothing this week) would sit beside this run's
 files as if it were one of them. The client's ruling: never delete silently, refuse by default, and
 offer `clear_matching_files: true` to remove every matching file first. A file this run writes again
 needs `overwrite`, as a single file does. A file differing from one of this run's only in capitals is

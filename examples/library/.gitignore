@@ -1,4 +1,4 @@
-# What a run writes. Delete these folders and the next run makes them again.
+# What a run writes. Delete these folders' contents and the next run makes them again.
 output/*
 !output/.gitkeep
 output_files/
@@ -7,5 +7,5 @@ output_files/
 # they are named one by one: any other file put in data/ is still ignored.
 !data/
 data/*
-!data/ledger.csv
-!data/customers.csv
+!data/loans.csv
+!data/members.csv

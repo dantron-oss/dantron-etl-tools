@@ -737,19 +737,19 @@ class TestAListParameter:
 
     @pytest.fixture
     def weekly(self, chain_project: Any) -> Any:
-        source = chain_project.root / "inbox" / "partners.csv"
+        source = chain_project.root / "inbox" / "regions.csv"
         source.parent.mkdir(parents=True)
-        source.write_text("partner,amount\nA,1\nB,2\nC,3\n", encoding="utf8")
+        source.write_text("region,amount\nA,1\nB,2\nC,3\n", encoding="utf8")
         (chain_project.root / "out").mkdir()
         steps = [
-            {"id": "read", "tool": "read_csv", "config": {"path": "inbox/partners.csv"}},
-            {"id": "kept", "tool": "filter", "config": {"predicate": "[partner] in ${rules.codes}"},
+            {"id": "read", "tool": "read_csv", "config": {"path": "inbox/regions.csv"}},
+            {"id": "kept", "tool": "filter", "config": {"predicate": "[region] in ${rules.codes}"},
              "inputs": {"rows": "read.rows"}},
             {"id": "write", "tool": "write_csv", "config": {"path": "out/kept.csv", "overwrite": True,
              "allow_empty": True}, "inputs": {"rows": "kept.true"}},
         ]
-        chain_project.pipeline("catch_up", yaml.safe_dump({"name": "catch_up", "steps": steps}, sort_keys=False))
-        chain_project.chain("weekly", "parameters:\n  codes: [A]\npipelines:\n  - name: catch_up\n")
+        chain_project.pipeline("extras", yaml.safe_dump({"name": "extras", "steps": steps}, sort_keys=False))
+        chain_project.chain("weekly", "parameters:\n  codes: [A]\npipelines:\n  - name: extras\n")
         return chain_project
 
     def kept(self, project: Any) -> list[str]:

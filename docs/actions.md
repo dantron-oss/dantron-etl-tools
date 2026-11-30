@@ -13,15 +13,15 @@ stays the one way the run is done, so every check it makes still applies.
 time_zone: America/New_York
 
 actions:
-  month_end:
-    title: Month-end close
-    chain: month_end                 # the chain the script runs; its page links here
-    command: [python, scripts/run_month_end.py, --yes]
+  publish_week:
+    title: Publish the week's report
+    chain: weekly_report             # the chain the script runs; its page links here
+    command: [python, scripts/publish_week.py, --yes]
     inputs:
-      - name: period
-        flag: --period
+      - name: week
+        flag: --week
         type: text
-        help: The month to close, written 2026-11
+        help: The week to publish, written 2026-W47
       - name: out
         flag: --out
         type: folder
@@ -83,7 +83,7 @@ lines were not.
 |---|---|---|
 | `title` | optional | The action's name on the viewer's pages. Default: the action's own name. |
 | `chain` | optional | The chain the script runs, when it runs one. The chain's page then links here and offers no real run of its own, and a real run holds the chain's pipelines so none of them starts alone meanwhile. |
-| `command` | required | The command, as a list of words: `[python, scripts/run_month_end.py, --yes]`. It runs in the project folder, never through a shell. A first word `python` is the Python the viewer runs on. |
+| `command` | required | The command, as a list of words: `[python, scripts/publish_week.py, --yes]`. It runs in the project folder, never through a shell. A first word `python` is the Python the viewer runs on. |
 | `inputs` | optional | The fields of the action's form, one entry each. Each value is added to the command after its flag. |
 | `preview` | optional | Words added to the command for a preview, such as `[--dry-run]`. With a preview, Run opens only after a preview with the same inputs has ended well. Leave it out and the form has no Preview button. |
 | `confirm` | optional | How a real run is confirmed. `type_name`, the only choice and the default: type the action's name. |
@@ -93,7 +93,7 @@ lines were not.
 | key |  | what it is |
 |---|---|---|
 | `name` | required | The field's name. Letters, digits and `_`. |
-| `flag` | required | The option the script takes the value with, such as `--period`. |
+| `flag` | required | The option the script takes the value with, such as `--week`. |
 | `type` | optional | What the field holds: `text`, `number`, `date` (written 2026-11-30), `choice`, `switch` (on or off; on adds the flag alone) or `folder`. Default `text`. |
 | `optional` | optional | `true` lets the field be left blank; the flag is then left out. Default `false`, except for a switch. |
 | `default` | optional | The value the form starts with. |

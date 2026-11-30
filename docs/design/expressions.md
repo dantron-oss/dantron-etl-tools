@@ -329,8 +329,8 @@ on different days and leave nothing to say why, so the date is a fact of the run
 
 ## An empty list
 
-`[code] in ()` is allowed. It is what a list parameter with no values gives, such as no partners to
-catch up this week. `in ()` is false and `not in ()` true, and both are null on a null, as `in` is
+`[code] in ()` is allowed. It is what a list parameter with no values gives, such as no regions to
+add this week. `in ()` is false and `not in ()` true, and both are null on a null, as `in` is
 with any list. So a `filter` drops a null row either way, as it does for `not in ('A')`.
 
 It is built by hand, not with polars' `is_in([])`. Inside a filter, polars 1.44 drops the null test

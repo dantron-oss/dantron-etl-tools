@@ -30,7 +30,7 @@ _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
 
 _PLAIN_PATH: Final[str] = f"{SCRATCH_TOKEN}/plain.csv"
 _OVERWRITE_PATH: Final[str] = f"{SCRATCH_TOKEN}/overwrite.csv"
-_PER_PARTNER_PATH: Final[str] = f"{SCRATCH_TOKEN}/partner_*.csv"
+_PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/report_*.csv"
 
 
 class WriteCsv:
@@ -88,7 +88,7 @@ class WriteCsv:
                 "Use write_csv to deliver a table as a CSV file: a header row, then every row of data. "
                 "The same rows also pass on through `rows`, so the flow can continue after it."
             ),
-            examples=(_plain_write_example(), _overwrite_example(), _one_file_per_partner_example()),
+            examples=(_plain_write_example(), _overwrite_example(), _one_file_per_report_example()),
             notes=(
                 "A file already at 'path' is refused unless 'overwrite' is true. 'overwrite: true' with "
                 "no file there is fine.",
@@ -109,8 +109,8 @@ class WriteCsv:
                 "The folder must already exist. All checks happen before the file is opened, so a "
                 "refusal leaves no half-written file.",
                 "file_name_from writes one file per value of a text column, the value taking the place "
-                "of the '*' in 'path': 'out/partners/*.csv' and the value 'Acme_2026-06' give "
-                "'out/partners/Acme_2026-06.csv'. The column names the file and is not written into it.",
+                "of the '*' in 'path': 'out/reports/*.csv' and the value 'Acme_2026-06' give "
+                "'out/reports/Acme_2026-06.csv'. The column names the file and is not written into it.",
                 "Each file holds its value's rows in the order they arrived. A value that cannot name a "
                 "file safely is refused before anything is written: a blank, '/', '\\', '..', a "
                 "character Windows refuses, a space at either end or a full stop at the end, a device "
@@ -128,9 +128,9 @@ class WriteCsv:
                 "overwrite": "Set it to true for a flow that runs again and again: without it, the "
                 "second run is refused because the file is already there.",
                 FILE_NAME_FROM: "For example 'file_name', a column made in a formula step, with 'path' "
-                "set to 'output/partners/*.csv'.",
+                "set to 'output/regions/*.csv'.",
                 CLEAR_MATCHING_FILES: "Set it when the folder is reused from run to run and a value can "
-                "drop out, such as a partner with nothing this week.",
+                "drop out, such as a region with nothing this week.",
             },
         )
 
@@ -248,15 +248,15 @@ def _overwrite_example() -> WorkedExample:
     )
 
 
-def _one_file_per_partner_example() -> WorkedExample:
+def _one_file_per_report_example() -> WorkedExample:
     frame = pl.DataFrame(
         {"file": ["Acme_2026-06", "Birch_2026-06", "Acme_2026-06"], "key": ["r1", "r2", "r3"], "amount": [10.25, 4.0, -5.5]}
     )
     return WorkedExample(
-        scenario="write one file per partner, named from a column",
-        configuration={"path": _PER_PARTNER_PATH, FILE_NAME_FROM: "file"},
-        explanation="Two values in 'file' give two files: partner_Acme_2026-06.csv with rows r1 and r3, and "
-        "partner_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into "
+        scenario="write one file per region, named from a column",
+        configuration={"path": _PER_REGION_PATH, FILE_NAME_FROM: "file"},
+        explanation="Two values in 'file' give two files: report_Acme_2026-06.csv with rows r1 and r3, and "
+        "report_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into "
         "it. All the rows pass on through 'rows'.",
         inputs=Ports({"rows": frame}),
         outputs=Ports({"rows": frame}),

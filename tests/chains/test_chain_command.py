@@ -98,22 +98,22 @@ class TestAListParameter:
     """One parameter holding several values, used as `[code] in ${rules.codes}` in one run."""
 
     @pytest.fixture
-    def partners(self, chain_project: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    def regions(self, chain_project: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
         import yaml
 
-        source = chain_project.root / "inbox" / "partners.csv"
+        source = chain_project.root / "inbox" / "regions.csv"
         source.parent.mkdir(parents=True)
-        source.write_text("partner,amount\nA,1\nB,2\nC,3\n,4\n", encoding="utf8")
+        source.write_text("region,amount\nA,1\nB,2\nC,3\n,4\n", encoding="utf8")
         (chain_project.root / "out").mkdir()
         steps = [
-            {"id": "read", "tool": "read_csv", "config": {"path": "inbox/partners.csv"}},
-            {"id": "kept", "tool": "filter", "config": {"predicate": "[partner] in ${rules.codes}"},
+            {"id": "read", "tool": "read_csv", "config": {"path": "inbox/regions.csv"}},
+            {"id": "kept", "tool": "filter", "config": {"predicate": "[region] in ${rules.codes}"},
              "inputs": {"rows": "read.rows"}},
             {"id": "write", "tool": "write_csv", "config": {"path": "out/kept.csv", "overwrite": True,
              "allow_empty": True}, "inputs": {"rows": "kept.true"}},
         ]
-        chain_project.pipeline("catch_up", yaml.safe_dump({"name": "catch_up", "steps": steps}, sort_keys=False))
-        chain_project.chain("weekly", "parameters:\n  codes: [A]\npipelines:\n  - name: catch_up\n")
+        chain_project.pipeline("extras", yaml.safe_dump({"name": "extras", "steps": steps}, sort_keys=False))
+        chain_project.chain("weekly", "parameters:\n  codes: [A]\npipelines:\n  - name: extras\n")
         monkeypatch.chdir(chain_project.root)
         return chain_project
 
@@ -122,16 +122,16 @@ class TestAListParameter:
         text = (project.root / "out" / "kept.csv").read_text(encoding="utf8")
         return text.splitlines()[1:]
 
-    def test_values_between_semicolons_are_all_used_in_one_run(self, partners: Any) -> None:
-        assert self._kept(partners, "--set", "codes=A;C") == ["A,1", "C,3"]
+    def test_values_between_semicolons_are_all_used_in_one_run(self, regions: Any) -> None:
+        assert self._kept(regions, "--set", "codes=A;C") == ["A,1", "C,3"]
 
-    def test_the_default_is_used_when_nothing_is_set(self, partners: Any) -> None:
-        assert self._kept(partners) == ["A,1"]
+    def test_the_default_is_used_when_nothing_is_set(self, regions: Any) -> None:
+        assert self._kept(regions) == ["A,1"]
 
-    def test_no_values_keeps_no_row_and_the_run_still_finishes(self, partners: Any) -> None:
-        assert self._kept(partners, "--set", "codes=") == []
+    def test_no_values_keeps_no_row_and_the_run_still_finishes(self, regions: Any) -> None:
+        assert self._kept(regions, "--set", "codes=") == []
 
-    def test_the_plan_shows_the_list_given(self, partners: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_the_plan_shows_the_list_given(self, regions: Any, capsys: pytest.CaptureFixture[str]) -> None:
         assert main(["run", "weekly", "--set", "codes=A;B"]) == 0
         assert "codes: ['A', 'B'] (given for this run)" in printed(capsys)
 

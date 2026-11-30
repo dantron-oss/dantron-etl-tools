@@ -75,7 +75,7 @@ class ReadExcel:
             ),
             "paths_matching": ConfigField(
                 type="string",
-                description="A pattern instead of one workbook, such as 'in/deductions_*.xlsx': every "
+                description="A pattern instead of one workbook, such as 'in/sales_*.xlsx': every "
                 "workbook it matches is read, in name order, and the rows are stacked.",
                 required=False,
                 default=None,
@@ -199,7 +199,7 @@ class ReadExcel:
                 "reads as a date, and a cell holding only a time reads as that time on 31 December 1899 "
                 "(14:05 reads 1899-12-31T14:05:00), or on 1 January 1904 in a workbook whose dates are "
                 "counted from 1904.",
-                "paths_matching reads every workbook a pattern matches, such as 'in/deductions_*.xlsx', "
+                "paths_matching reads every workbook a pattern matches, such as 'in/sales_*.xlsx', "
                 "each exactly as naming it in 'path' would: the same sheet or sheets, the same header.",
                 "A pattern that matches no workbook is refused. So is a lock file ('~$name.xlsx'), which "
                 "a spreadsheet program leaves while someone has the workbook open. Workbooks are read in "
@@ -214,11 +214,11 @@ class ReadExcel:
             ),
             field_help={
                 "path": "For example 'data/sales.xlsx' or 'data/sales.xls'.",
-                "paths_matching": "For example 'inbox/deductions_*.xlsx'.",
+                "paths_matching": "For example 'inbox/sales_*.xlsx'.",
                 "file_column": "For example 'file'. It is added after the other columns.",
                 "sheet": "For example 'Sales'. It must match exactly.",
                 "skip_rows": "For example 3, to skip a title block. Not negative.",
-                HEADER_ROW_CONTAINING: "For example ['Client Name', 'Deduction Amount']. Two or three "
+                HEADER_ROW_CONTAINING: "For example ['Store Name', 'Sales Total']. Two or three "
                 "headings that only the header row holds are enough.",
                 "sheets_matching": "For example '^[A-Z][a-z]{2} \\d{4}$' for sheets named like 'Jan 2026'.",
                 "sheet_column": "For example 'sheet'. It is added after the other columns and holds the "
@@ -817,9 +817,9 @@ def _titled_workbook() -> Iterator[None]:
     target = scratch_path(_TITLED_EXAMPLE_PATH)
     with _xlsxwriter().Workbook(str(target)) as workbook:
         worksheet = workbook.add_worksheet("Report")
-        worksheet.write(0, 0, "DEDUCTION REPORT")
-        worksheet.write(2, 0, "Pay dates 1 June to 30 June")
-        worksheet.write_row(4, 0, ["Client ID", "Client Name", "Amount"])
+        worksheet.write(0, 0, "SALES REPORT")
+        worksheet.write(2, 0, "Sales from 1 June to 30 June")
+        worksheet.write_row(4, 0, ["Store ID", "Store Name", "Amount"])
         worksheet.write_row(5, 0, ["C001", "First client", 120])
         worksheet.write_row(6, 0, ["C002", "Second client", 290])
         worksheet.write(8, 2, 410)
@@ -831,8 +831,8 @@ def _finds_the_header_example() -> WorkedExample:
         {
             "rows": pl.DataFrame(
                 {
-                    "Client ID": ["C001", "C002", None],
-                    "Client Name": ["First client", "Second client", None],
+                    "Store ID": ["C001", "C002", None],
+                    "Store Name": ["First client", "Second client", None],
                     "Amount": [120, 290, 410],
                 }
             )
@@ -843,11 +843,11 @@ def _finds_the_header_example() -> WorkedExample:
         configuration={
             "path": _TITLED_EXAMPLE_PATH,
             "sheet": "Report",
-            HEADER_ROW_CONTAINING: ["Client Name", "Amount"],
+            HEADER_ROW_CONTAINING: ["Store Name", "Amount"],
         },
         explanation="Row 5 is the first row holding both headings, so it is the header and the title rows "
         "above it are never read. The total row under the figures comes through with blank names: a "
-        "filter on 'Client Name' drops it.",
+        "filter on 'Store Name' drops it.",
         inputs=Ports({}),
         outputs=outputs,
         setup=_titled_workbook,

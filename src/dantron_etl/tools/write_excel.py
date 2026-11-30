@@ -350,7 +350,7 @@ class WriteExcel:
                 "'header' makes the headings bold, a given size, or both. Anything it does not set "
                 "keeps the cell's own font.",
                 "file_name_from writes one workbook per value of a text column, such as one per "
-                "partner, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
+                "region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
                 "'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet "
                 "entry names, laid out the same way. The column names the file and is not written.",
                 "Every workbook is checked before any is written: each value as a file name, each "
