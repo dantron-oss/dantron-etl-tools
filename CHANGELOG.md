@@ -7,6 +7,14 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Changed
+
+- **The data pane scrolls as one.** It has one scroll bar on the right and one at the bottom; a
+  table no longer has a scroll box of its own inside it. The column names and filter boxes stay at
+  the top of the pane while the rows scroll, previous, next and download stay at its bottom, and the
+  pane can be dragged with the mouse like the drawing. A filter box still takes typing, and a click
+  still opens a port.
+
 ## [0.11.2] - 2026-11-30
 
 Two things that make the viewer easier to move around in. Nothing a pipeline does changes.
