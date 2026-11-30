@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-30
+
+A new tool, `list_to_rows`, makes a table from a list typed for one run. Every tool has its own
+icon, and the manual says how to plan, build and review a pipeline. Existing pipelines run as before.
+
 ### Added
 
 - **`list_to_rows` makes a table from a list a person types for one run.** `text:
@@ -599,7 +604,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...v0.11.1
