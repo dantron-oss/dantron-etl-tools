@@ -10,6 +10,10 @@ that names tools and configures them. You do not write transformation code, and 
 tool because the one you want is missing — read [When a tool really is missing](#when-a-tool-really-is-missing)
 before you conclude that it is.
 
+Before you write any YAML, read [§1b](#1b-plan-before-you-build) and [§1c](#1c-design-rules-each-one-checkable).
+Before you write any `why`, read [§4b](#4b-how-to-write-a-why). Every rule in them comes from a real
+problem in a pipeline an agent built.
+
 ---
 
 ## 1. What you are allowed to do
@@ -26,6 +30,144 @@ The reason for the third row is not style. A pipeline file is the single artefac
 a run does; the moment a script beside it also reshapes the data, the file stops being the answer to
 "what happened to this number" and nobody can tell which of the two produced a figure. Scripts may
 run a pipeline, compare its output against something, and render it. They may never reshape it.
+
+---
+
+## 1b. Plan before you build
+
+A pipeline has to be **built properly**, with every join on a real key and no workarounds. It also
+has to **read easily**: a finance person follows the run step by step in the viewer. Both come from
+one habit: plan the data before writing any YAML, and keep each step to one job.
+
+Write a one-page plan and have the process owner approve it **before** you write the pipeline. Most
+defects found in agent-built pipelines were baked in where a step was written without a plan for the
+data it held.
+
+### Confirm the deliverable first
+
+Name the exact files, tabs and columns the owner receives, and get a yes. Do not infer the
+deliverable from an old script. One pipeline grew to 7 workbooks and 550 steps for what was one tab.
+
+### Give every table a grain and a key
+
+For every input, every intermediate table you plan, and every output, write down:
+
+- **Grain:** what one row is, such as "one repayment", "one partner in one month" or "one cycle per
+  partner".
+- **Key:** the column or columns that identify a row at that grain, such as `repayment_id`, or
+  `partner` and `month`.
+
+| table | grain (one row is…) | key |
+|---|---|---|
+| repayments | one repayment | repayment_id |
+| partner_month_totals | one partner in one month | partner, month |
+| contract_terms | one partner's contract | partner |
+
+A table you cannot name a grain and a key for is not designed yet.
+
+### Plan every join by its key and its shape
+
+For each join, write:
+
+- the key, which must be columns both sides **already carry**;
+- the shape: one-to-one, one-to-many or many-to-one;
+- what each output means and whether it is used: `joined`, `left_only`, `right_only`.
+
+If the two sides share no key, **the plan is wrong, not the tool.** Some table was built without the
+column that identifies it. Go back and keep that column where the table is made.
+
+### Plan the series
+
+Group the steps into **series**: runs of steps that together give one result a person would name,
+such as "Catch-up", "Late arrivals" or "Partner files". Each series becomes a container on the
+drawing ([§4.4](#44-containers)). Write each series as one plain sentence before you build it. If you
+cannot, it is not one series.
+
+### Plan the checks
+
+List the `assert_rows` checks the run needs: what each one stops, and what the person should do when
+it does. Include at least one check on every join whose shape you assumed. For example, "every
+repayment found its partner" (an empty `left_only`) and "no partner has two terms rows" (a
+one-to-one key).
+
+### Plan the acceptance test
+
+**"Matches the old process" is necessary, but not enough.** A design defect can give the right answer
+on today's data. A made-up key, for instance, is invisible while each file happens to hold one
+partner. Acceptance is all three of:
+
+1. the same figures as the old process on real past data;
+2. the design rules in [§1c](#1c-design-rules-each-one-checkable) hold, and `dantron-etl check`
+   passes;
+3. the owner has walked through one series in the viewer and followed it.
+
+---
+
+## 1c. Design rules (each one checkable)
+
+### Keep the key from the moment a table is made
+
+Every `group_by` groups by the real identity of what it totals (partner, period, contract), never
+"everything". Every table keeps the columns that identify it until nothing later needs them. If a
+later step joins a total back, that total must still carry its key.
+
+### Never use a made-up key
+
+Never add a constant column (`x_key = 1`, `all_rows = 1`, `fee_key = 'newest'`) to group or join on.
+It means a key was dropped earlier.
+
+It is also unsafe. If either side ever holds two partners or two periods, every row matches every
+row, the figures multiply, and nothing warns you. The real key keeps matching correctly.
+
+Single-row tables are no exception. A contract's terms belong to a partner, and a quarter's total
+belongs to a quarter, so join on that. Tiers belong to a contract: join customers to tiers on the
+contract, then filter to the tier range.
+
+Two cases are not made-up keys:
+
+- **A literal that states a true fact, matched against real data.** In a pipeline for one platform,
+  `platform = 'PLATFORM A'` on the rows, joined to the `platform` column of a terms file, is a real
+  key: it stops another platform's terms from attaching.
+- **A grid of every A with every B**, where the multiplying is the point: every customer with every
+  month, so empty cells can show zero (docs/cookbook.md, "A cross tab with zeros in the empty
+  cells"). Both sides must be lists of distinct values, and the step's `why` must say the pairing of
+  every row with every row is intended.
+
+### A workaround is a stop sign
+
+Stop and report, instead of patching around it, when you find yourself:
+
+- borrowing an unrelated table's rows to work on a single value;
+- copying rows only to remove the copies later;
+- inventing a key;
+- chaining several steps to do what one sentence would say.
+
+The cause is one of two things:
+
+- **A design gap:** a missing key or a missing grain. Fix the plan.
+- **A tool gap:** the library cannot do something simple and common. Write a short feature request
+  ([§8.1](#81-open-an-issue-first)): the problem, the proposed tool and its exact behaviour, edge
+  cases, tests. Use the workaround only if the owner agrees, and mark it in its `why` as a workaround
+  with a link to the request.
+
+### One step, one job
+
+- **Do not overload a step.** Avoid a long formula, or a step that cleans, classifies and totals at
+  once. If its `why` needs "and then", split it.
+- **Do not scatter one idea over many steps either.** Five steps that each add a constant column,
+  rename it, select it and so on, all for one idea, usually mean a missing key or a missing tool.
+- **Ask for a new tool** only when the job is common, simple to state, and needs several steps today.
+  Turning a typed list into rows was one; it is now `list_to_rows`.
+
+### Name things for the reader
+
+Step ids and new columns use plain business words (`late_arrival`, `window_start`), not
+abbreviations or mechanics (`tmp2`, `k`, `flag_x`).
+
+### Account for every output
+
+Every `left_only`, `right_only`, `false` and `duplicate` output is used, checked by an `assert_rows`
+step, or named in the step's `why` as unused with the reason that is safe.
 
 ---
 
@@ -466,14 +608,46 @@ And the same step, rewritten:
 > names, so they come back empty here and are dropped by the join below, which keeps only
 > columns whose header is a date. The count of emptied cells is reported rather than hidden.
 
+### The order to write it in
+
+The page shows a `why` as **one paragraph**, so write it to read as one. Tell the reader why before
+what, and give the map before the details. Use this order, and leave out a part that has nothing to
+say:
+
+1. **Where it sits.** Open with "<series name>, step N of M." On a series' first step, say in one or
+   two sentences what the whole series achieves.
+2. **Why it is there,** in the reader's business words.
+3. **What changes,** as the reader sees it:
+   - rows in and rows out, and why the count changes;
+   - **every new column**: its plain meaning, an example value, and whether anything later uses it;
+   - columns that only pass through: "ignore them here".
+4. **What each output holds** (`true` and `false`, `joined`, `left_only` and `right_only`, `unique`
+   and `duplicate`), including when one is unused.
+5. **Reading it:** what is normal and what is a warning sign; where to look when a count is
+   misleading; an everyday or spreadsheet comparison when the mechanics are surprising.
+
+For an `assert_rows` step, write "Safety check: stops the whole run if …", then what it protects
+against, then how to fix the cause.
+
+A simple step (sort, rename, select, write) keeps the series opening, then needs one or two
+sentences. Most steps are these. Do not write a paragraph about a rename.
+
+An example, the first step of a series:
+
+> Catch-up, step 1 of 8. These eight steps add the partners you typed in the Catch-up box to this
+> week's debit, even when their schedule says they are not due. This step turns what you typed into
+> a table, one row per name: "PARTNER A;PARTNER B" gives two rows, and nothing typed gives none. It
+> adds catch_up_name, each name as typed with the spaces at either end removed. Step 2
+> (catch_up_named) puts it in capitals so it can be matched to the partner list.
+
 ### The rules
 
-- **Say what the step does first.** Then say *why* only where a reader would otherwise ask "why is
-  this here?" -- a rule somebody chose, a trap being avoided, a figure that would be wrong
-  otherwise.
-- **One plain sentence is a complete description** for a step that sorts, renames, or narrows to
-  the columns the next step needs. Most steps are these. Do not write a paragraph about a rename.
-- **Short sentences, one idea each.** Two or three of them is a good length.
+- **Never quote one run's counts** ("56 in the latest run"). They go stale, and the page shows the
+  real count. Use rule-like examples: "one name gives one row"; "if three partners share a name, each
+  repayment appears three times".
+- **When you refer to another step, give its number and its id:** "step 7 (`with_catch_up`)". Every
+  series has a step 7.
+- **Short sentences, one idea each.**
 - **Everyday words** wherever they mean the same thing.
 - **Be concrete.** Name the actual column, file or figure rather than speaking abstractly.
 - **Keep the reader's own vocabulary.** The words their business already uses -- order, payment,
@@ -489,7 +663,7 @@ And the same step, rewritten:
 
 ### What not to do
 
-Do not restate the configuration. The configuration is already shown beside the description on the
+Do not restate the configuration; explain what it means. The configuration is already shown beside the description on the
 page, so `"Filters where [type] = 'SALE'"` tells the reader nothing they cannot see. Say what that
 filter is *for* -- "Only what the business sold. Money it spent is counted elsewhere."
 
@@ -919,6 +1093,31 @@ until something independent agrees with it.
   step that broke it can still be named, rather than three stages later.
 - An assertion over an empty frame passes vacuously — every row of nothing satisfies everything. If
   a branch is legitimately sometimes empty, say so in writing with `allow_empty`.
+
+### Review gates
+
+Automated checks come first, the owner's walkthrough last, and an independent review agent between
+them:
+
+| gate | when | who or what | checks |
+|---|---|---|---|
+| 1. Plan review | after the plan, before any YAML | a fresh review agent, then the owner | §1b and §1c against the plan: a grain and key per table, a real key for every join, no workaround, each series written as a sentence |
+| 2. Automated checks | after building | `dantron-etl check` | everything a script can check |
+| 3. Parity | after building | a run on real past data, before and after | the figures: every written file the same as the old process gives |
+| 4. Build review | after parity | a fresh review agent | the pipeline file against §1c and §4b, step by step |
+| 5. Walkthrough | last | the owner, in the viewer | one series followed end to end from its descriptions alone |
+
+To make a review agent useful:
+
+- **Give it the work, not the conclusion.** Pass the plan, the pipeline file and this manual. Do not
+  pass the builder's summary, or "please confirm it is fixed". A reviewer told the answer tends to
+  confirm it.
+- **Give it a checklist from §1b, §1c and §4b.** "Find every join whose keys are not columns both
+  tables were built with" finds problems. "Review this" gives opinions.
+- **Ask for findings with evidence.** Each finding names the step id and quotes the configuration.
+  Check findings before acting on them: reviewers raise false alarms too.
+- **Do not let a review agent replace gates 2, 3 or 5.** It cannot prove the figures, and it cannot
+  tell whether a person can follow the run.
 
 ---
 

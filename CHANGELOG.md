@@ -15,6 +15,10 @@ things; each such release says how to upgrade.
   zero rows with the column still there, so a join against it finds nothing and the run completes.
   It replaces splitting the text on another table's rows, which showed one name as many rows.
   docs/cookbook.md, "Turn a typed list into a table", shows both.
+- **The manual says how to plan and review a pipeline.** New sections 1b and 1c: confirm the
+  deliverable, give every table a grain and a key, plan each join by its key and shape, never join
+  on a made-up key, treat a workaround as a stop sign, account for every output. Section 4b now
+  gives an order for writing a `why`, and section 7 the review gates from plan to walkthrough.
 
 ### Changed
 
