@@ -7,6 +7,16 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **`join` with `how: cross` pairs every left row with every right row**, with no key, as SQL's
+  CROSS JOIN and Alteryx's Append Fields do. Use it for a grid of every customer with every month,
+  or to put a one-row table of this run's settings on every row. `max_right_rows` is required: a
+  right side with more rows stops the run, so a table expected to hold one row cannot quietly double
+  every figure. An empty side stops the run unless `allow_empty: true`. Before, this took a constant
+  column on both sides joined as a key, which the manual now forbids. The cookbook's cross tab with
+  zeros uses it.
+
 ## [0.12.0] - 2026-11-30
 
 A new tool, `list_to_rows`, makes a table from a list typed for one run. Every tool has its own
