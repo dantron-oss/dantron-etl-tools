@@ -2,7 +2,8 @@
 
 One pairing gives three outputs: `joined` for the pairs, and `left_only` and `right_only` for the
 rows of each side that found no partner. A null key never pairs, as in SQL. A key repeated on the
-right gives a left row one copy per match.
+right gives a left row one copy per match. `how: cross` pairs every left row with every right row,
+with no key, as SQL's CROSS JOIN does.
 
 Why: docs/design/tools.md#join
 """
@@ -16,6 +17,7 @@ from ..authoring import (
     REGISTRY,
     ConfigError,
     ConfigField,
+    DataError,
     Ports,
     ToolHelp,
     WorkedExample,
@@ -27,7 +29,7 @@ from ..column_types import EXACT_TYPE, exact_dtype
 _KEY_FIELDS: Final[tuple[str, str, str]] = ("keys", "left_keys", "right_keys")
 
 
-_HOW_ENUM: Final[tuple[str, ...]] = ("inner", "left")
+_HOW_ENUM: Final[tuple[str, ...]] = ("inner", "left", "cross")
 
 
 class Join:
@@ -69,9 +71,21 @@ class Join:
             ),
             "how": ConfigField(
                 type="string",
-                description="Which rows go to `joined`: only the pairs ('inner'), or every left row ('left').",
+                description="Which rows go to `joined`: only the pairs ('inner'), every left row ('left'), "
+                "or every left row paired with every right row, with no key ('cross').",
                 default="inner",
                 enum=_HOW_ENUM,
+            ),
+            "max_right_rows": ConfigField(
+                type="integer",
+                description="With 'cross' only, and then required: the most rows the right input may hold. "
+                "More stops the run.",
+            ),
+            "allow_empty": ConfigField(
+                type="boolean",
+                description="With 'cross' only: let an empty input give an empty `joined` instead of "
+                "stopping the run.",
+                default=False,
             ),
         }
 
@@ -85,7 +99,7 @@ class Join:
                 "For an outer join read all three ports; for an anti join read `left_only`; "
                 "for a right join swap the two inputs."
             ),
-            examples=(_fan_out_example(), _differently_named_key_example()),
+            examples=(_fan_out_example(), _differently_named_key_example(), _every_pair_example()),
             notes=(
                 "'how' only decides which rows go to `joined`. With 'left', a left row that found no "
                 "partner is on `joined` with empty right-hand columns, and also on `left_only`.",
@@ -111,6 +125,17 @@ class Join:
                 "and none of its rows pair.",
                 "Float64 keys pair only when exactly equal: 0.1 + 0.2 and 0.3 look alike but do not "
                 "pair. Round a calculated key, or cast it to text or Decimal, first.",
+                "'how: cross' pairs every left row with every right row, as SQL's CROSS JOIN does, so "
+                "3 rows and 4 rows give 12. Use it for a grid of every A with every B (every customer "
+                "with every month), or to put a one-row table that applies to the whole run, such as "
+                "this run's settings, on every row. A table with a key of its own, such as a period "
+                "or a partner, is joined on that key instead.",
+                "With 'cross', 'max_right_rows' is required. A right input with more rows stops the "
+                "run, so a table expected to hold one row cannot quietly double every figure when it "
+                "holds two.",
+                "With 'cross', an empty input stops the run, naming the side, because it would leave "
+                "`joined` empty. Set 'allow_empty: true' where that is normal. Then the other side's "
+                "rows go to its unpaired port, which is otherwise empty.",
             ),
             field_help={
                 "how": "Write 'left' to keep every left row, which is the usual choice. Either way "
@@ -123,6 +148,10 @@ class Join:
                 "columns are dropped from `joined`, since they repeat the left ones.",
                 "suffix": "For example '_order'. Key columns never get it. If the new name is taken "
                 "too, the step is refused.",
+                "max_right_rows": "For example 1 for a table of this run's settings, or 12 for the "
+                "months of a year.",
+                "allow_empty": "Leave it off unless an empty side is a normal run, such as nothing "
+                "typed for a list.",
             },
         )
 
@@ -131,6 +160,19 @@ class Join:
 
         The defaults are already filled in, so `config["keys"] is None` is how to ask whether a field was given.
         """
+        if config["how"] == "cross":
+            _validate_cross(config)
+            return None
+        if config["max_right_rows"] is not None:
+            raise ConfigError(
+                f"config field 'max_right_rows' is for 'how: cross' only, and this step has 'how: "
+                f"{config['how']}'. Leave it out"
+            )
+        if config["allow_empty"]:
+            raise ConfigError(
+                f"config field 'allow_empty' is for 'how: cross' only, and this step has 'how: "
+                f"{config['how']}'. A keyed join already gives an empty `joined` when nothing pairs. Leave it out"
+            )
         keys, left_keys, right_keys = (config[field] for field in _KEY_FIELDS)
 
         if keys is not None:
@@ -168,6 +210,9 @@ class Join:
         is checked on its own side, so the refusal says which side lacks it.
         """
         left, right = inputs["left"], inputs["right"]
+        if config["how"] == "cross":
+            _refuse_unsettled_collision(left.columns, _joined_right_names(left.columns, right.columns, [], config["suffix"]))
+            return
         left_keys, right_keys = _key_columns(config)
         shared = config["keys"] is not None
 
@@ -182,6 +227,8 @@ class Join:
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         left, right = inputs["left"], inputs["right"]
+        if config["how"] == "cross":
+            return _cross(left, right, config)
         suffix = config["suffix"]
         left_keys, right_keys = _key_columns(config)
         right_names = _joined_right_names(left.columns, right.columns, right_keys, suffix)
@@ -205,6 +252,53 @@ class Join:
         right_only = _pair(right, left.select(left_keys), right_keys, left_keys, "anti", suffix)
 
         return Ports({"joined": joined, "left_only": left_only, "right_only": right_only})
+
+
+def _validate_cross(config: Mapping[str, Any]) -> None:
+    """Refuse a key with 'how: cross', and a missing or unusable 'max_right_rows'."""
+    given = [field for field in _KEY_FIELDS if config[field] is not None]
+    if given:
+        raise ConfigError(
+            f"config gives {', '.join(repr(field) for field in given)} with 'how: cross', which pairs "
+            f"every row with every row and reads no key. Leave the key out, or use 'how: inner' or "
+            f"'how: left' to pair rows on it"
+        )
+    limit = config["max_right_rows"]
+    if limit is None:
+        raise ConfigError(
+            "'how: cross' needs config field 'max_right_rows': the most rows the right input may hold, "
+            "such as 1 for a table of this run's settings. More stops the run, so a table that grows "
+            "cannot quietly multiply every row"
+        )
+    if limit < 1:
+        raise ConfigError(f"config field 'max_right_rows' is {limit}; it must be 1 or more")
+
+
+def _cross(left: pl.DataFrame, right: pl.DataFrame, config: Mapping[str, Any]) -> Ports:
+    """Every left row paired with every right row, in left order, each left row's copies in right order."""
+    limit = config["max_right_rows"]
+    if right.height > limit:
+        raise DataError(
+            f"join with 'how: cross' allows at most {limit} right row(s) (config field 'max_right_rows'), "
+            f"but the right input holds {right.height}. Every left row would be copied {right.height} "
+            f"times. Check why the right input grew, or raise 'max_right_rows' if it is right",
+            offending=None,
+            total=right.height,
+        )
+    for side, frame in (("left", left), ("right", right)):
+        if frame.height == 0 and not config["allow_empty"]:
+            raise DataError(
+                f"join with 'how: cross' was given no {side} rows, so `joined` would be empty and every "
+                f"{'right' if side == 'left' else 'left'} row would drop out of the run. Check why the "
+                f"{side} input is empty, or set 'allow_empty: true' if that is normal",
+                offending=None,
+                total=0,
+            )
+    right_names = _joined_right_names(left.columns, right.columns, [], config["suffix"])
+    joined = left.join(right.rename(right_names), how="cross", maintain_order="left_right")
+    left_only = left if right.height == 0 else left.head(0)
+    right_only = right if left.height == 0 else right.head(0)
+    return Ports({"joined": joined, "left_only": left_only, "right_only": right_only})
 
 
 def _key_columns(config: Mapping[str, Any]) -> tuple[list[str], list[str]]:
@@ -490,6 +584,31 @@ def _differently_named_key_example() -> WorkedExample:
         "'amount_right'. The unpaired ports keep each side's own columns, 'period' included.",
         inputs=inputs,
         outputs=outputs,
+        check_row_order=True,
+    )
+
+
+def _every_pair_example() -> WorkedExample:
+    customers = pl.DataFrame({"customer_id": ["C1", "C2"]})
+    months = pl.DataFrame({"month": ["2026-01", "2026-02", "2026-03"]})
+    return WorkedExample(
+        scenario="every customer with every month, so a month with no sales can show a zero later",
+        configuration={"how": "cross", "max_right_rows": 12},
+        explanation="Each of the 2 customers is paired with each of the 3 months: 6 rows, in customer "
+        "order. No key is read. The year has at most 12 months, so a longer month list stops the run.",
+        inputs=Ports({"left": customers, "right": months}),
+        outputs=Ports(
+            {
+                "joined": pl.DataFrame(
+                    {
+                        "customer_id": ["C1", "C1", "C1", "C2", "C2", "C2"],
+                        "month": ["2026-01", "2026-02", "2026-03"] * 2,
+                    }
+                ),
+                "left_only": customers.head(0),
+                "right_only": months.head(0),
+            }
+        ),
         check_row_order=True,
     )
 

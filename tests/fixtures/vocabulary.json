@@ -749,11 +749,21 @@
     "join": {
       "category": "combine",
       "config": {
+        "allow_empty": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
         "how": {
           "default": "inner",
           "enum": [
             "inner",
-            "left"
+            "left",
+            "cross"
           ],
           "fields": null,
           "items": null,
@@ -794,6 +804,15 @@
           "non_empty": true,
           "required": false,
           "type": "array"
+        },
+        "max_right_rows": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "integer"
         },
         "right_keys": {
           "default": null,

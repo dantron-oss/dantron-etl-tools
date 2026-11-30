@@ -119,19 +119,25 @@ It means a key was dropped earlier.
 It is also unsafe. If either side ever holds two partners or two periods, every row matches every
 row, the figures multiply, and nothing warns you. The real key keeps matching correctly.
 
-Single-row tables are no exception. A contract's terms belong to a partner, and a quarter's total
-belongs to a quarter, so join on that. Tiers belong to a contract: join customers to tiers on the
-contract, then filter to the tier range.
+A table that holds one row today is no exception when its row belongs to something. A contract's
+terms belong to a partner, and a quarter's total belongs to a quarter, so join on that. Tiers belong
+to a contract: join customers to tiers on the contract, then filter to the tier range.
 
-Two cases are not made-up keys:
+A literal that states a true fact, matched against real data, is not a made-up key. In a pipeline
+for one platform, `platform = 'PLATFORM A'` on the rows, joined to the `platform` column of a terms
+file, is a real key: it stops another platform's terms from attaching.
 
-- **A literal that states a true fact, matched against real data.** In a pipeline for one platform,
-  `platform = 'PLATFORM A'` on the rows, joined to the `platform` column of a terms file, is a real
-  key: it stops another platform's terms from attaching.
+Pairing every row with every row on purpose is `join` with `how: cross`, never a constant key. It
+is right in two cases only:
+
 - **A grid of every A with every B**, where the multiplying is the point: every customer with every
   month, so empty cells can show zero (docs/cookbook.md, "A cross tab with zeros in the empty
-  cells"). Both sides must be lists of distinct values, and the step's `why` must say the pairing of
-  every row with every row is intended.
+  cells"). Both sides are lists of distinct values.
+- **A one-row table that applies to the whole run**, such as this run's settings or today's
+  exchange rate, put on every row. Set `max_right_rows: 1`, so a second row stops the run instead
+  of doubling every figure.
+
+Anything with a key of its own, a period, a partner, a contract, is joined on that key.
 
 ### A workaround is a stop sign
 

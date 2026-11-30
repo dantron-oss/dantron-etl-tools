@@ -132,7 +132,8 @@ key.
 
 `cross_tab` turns rows into columns: one row per customer, one column per month. A customer with no
 sales in a month gets an empty cell, because no row said anything about it. To show `0` there, make
-the missing rows first: every customer with every month, then the real totals joined on.
+the missing rows first: every customer with every month, with `join` and `how: cross`, then the real
+totals joined on.
 
 ```yaml
 name: Sales by customer and month
@@ -159,25 +160,12 @@ steps:
     why: Every month the table should show, whether or not anything was sold in it.
     config: {path: data/months.csv}
 
-  - id: customer_key
-    tool: formula
-    config:
-      columns:
-        - {name: all, value: "1"}
-    inputs: {rows: customers.unique}
-
-  - id: month_key
-    tool: formula
-    config:
-      columns:
-        - {name: all, value: "1"}
-    inputs: {rows: months.rows}
-
   - id: every_cell
     tool: join
-    why: Every customer paired with every month, by joining on a column that is 1 on both sides.
-    config: {keys: [all]}
-    inputs: {left: customer_key.rows, right: month_key.rows}
+    why: Every customer paired with every month, one row per cell of the grid. The months file holds
+      at most three years, so more than 36 months stops the run rather than growing the grid.
+    config: {how: cross, max_right_rows: 36}
+    inputs: {left: customers.unique, right: months.rows}
 
   - id: totals
     tool: group_by

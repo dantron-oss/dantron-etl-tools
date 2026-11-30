@@ -600,7 +600,7 @@ class TestJoinKeySpecification:
         """
         template = Join().config_template()
         filled = apply_defaults(template, config)
-        assert set(filled) == {"keys", "left_keys", "right_keys", "suffix", "how"}, (
+        assert set(filled) == {"keys", "left_keys", "right_keys", "suffix", "how", "max_right_rows", "allow_empty"}, (
             "defaults are filled before validate_config runs, so membership tests are always true"
         )
 
@@ -677,7 +677,8 @@ class TestJoinKeySpecification:
         """
         template = Join().config_template()
 
-        assert set(template) == {"keys", "left_keys", "right_keys", "suffix", "how"}
+        # 'max_right_rows' and 'allow_empty' belong to 'how: cross' and are refused with a key.
+        assert set(template) == {"keys", "left_keys", "right_keys", "suffix", "how", "max_right_rows", "allow_empty"}
 
         # This reverses an earlier ruling on purpose, and the measurement is the argument. The ports
         # were meant to make every join kind a wiring choice, and for an anti-join they do: read
@@ -687,7 +688,7 @@ class TestJoinKeySpecification:
         # anti-join. The design made the rare case free and the common case a two-step workaround
         # with a schema to align by hand. `how` is only about which rows reach `joined`; the orphan
         # ports keep answering their own question either way.
-        assert set(template["how"].enum or ()) == {"inner", "left"}
+        assert set(template["how"].enum or ()) == {"inner", "left", "cross"}
         assert template["how"].default == "inner", "a join that drops unmatched rows is the safer default"
         assert not set(template["how"].enum or ()) & YAML_UNSAFE_VALUES, "an enum has to survive a definition file"
         assert "right" not in (template["how"].enum or ()), "a right join is the same join with the inputs swapped"
