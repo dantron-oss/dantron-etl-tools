@@ -7,6 +7,26 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **`list_to_rows` makes a table from a list a person types for one run.** `text:
+  "${rules.names}"` with `A;B` gives two rows; a list rule goes in `values`. It needs no input.
+  Spaces around each item are removed and empty items left out, both by default. Nothing typed gives
+  zero rows with the column still there, so a join against it finds nothing and the run completes.
+  It replaces splitting the text on another table's rows, which showed one name as many rows.
+  docs/cookbook.md, "Turn a typed list into a table", shows both.
+- **The manual says how to plan and review a pipeline.** New sections 1b and 1c: confirm the
+  deliverable, give every table a grain and a key, plan each join by its key and shape, never join
+  on a made-up key, treat a workaround as a stop sign, account for every output. Section 4b now
+  gives an order for writing a `why`, and section 7 the review gates from plan to walkthrough.
+
+### Changed
+
+- **Every tool has an icon of its own** on the drawing and in the catalog. Before, tools of one kind
+  mostly shared one, so the ten preparation tools looked nearly alike.
+- **A chain no longer stops at a reading step that names no file or table**, such as
+  `list_to_rows`. Before, it said it could not tell what that step read.
+
 ## [0.11.3] - 2026-11-30
 
 The data pane scrolls as one. Nothing a pipeline does changes. 0.11.2 was tagged but never published to

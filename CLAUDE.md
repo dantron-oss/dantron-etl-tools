@@ -300,6 +300,8 @@ everything it needs from `authoring.py`. Checklist:
 5. Tests for the tool, including the mirror cases above.
 6. Add it to the table in `MANUAL.md` §3.1 and in `README.md`, **and update the count** in both.
 7. Run `docs/_build/generate.py`, and look at the tool's page in `docs/tools/` and in the catalog.
+8. Give it an icon of its own in `viewer/icons.py` (`_BY_TOOL`). A test refuses a shipped tool
+   without one, or two tools sharing one.
 
 A tool whose input ports depend on its configuration (like `write_excel`, one port per sheet)
 implements `input_ports_for` and leaves `input_ports` empty. Never both. See `DerivesInputPorts`.

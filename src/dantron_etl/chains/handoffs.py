@@ -22,6 +22,8 @@ from ..spec import Pipeline
 __all__ = ["READER_CATEGORY", "WRITER_CATEGORY", "Target", "Touch", "touches"]
 
 READER_CATEGORY = "input"
+# The settings that name a file or a table. A reader or writer with none of them touches nothing.
+_TARGET_FIELDS = frozenset({"path", "paths_matching", "connection"})
 WRITER_CATEGORY = "output"
 
 
@@ -73,7 +75,7 @@ def touches(spec: Pipeline, root: Path) -> tuple[tuple[Touch, ...], tuple[Touch,
     """What a loaded pipeline reads and what it writes, and the steps whose target cannot be told.
 
     Only tools that read (category ``input``) and tools that write (``output``) touch files and
-    tables. A writer's ``template`` is a file it reads.
+    tables, and only those with a setting that names one. A writer's ``template`` is a file it reads.
     """
     registry = spec.registry
     assert registry is not None  # a Pipeline always fills it in
@@ -82,8 +84,12 @@ def touches(spec: Pipeline, root: Path) -> tuple[tuple[Touch, ...], tuple[Touch,
     unknown: list[str] = []
     for step_id in spec.order():
         step = spec.step(step_id)
-        category = registry.get(step.tool).category
+        tool = registry.get(step.tool)
+        category = tool.category
         if category not in (READER_CATEGORY, WRITER_CATEGORY):
+            continue
+        if not _TARGET_FIELDS & set(tool.config_template()):
+            # A tool with nowhere to name a file or table, such as list_to_rows, touches nothing.
             continue
         config = step.config
         found = _targets(config, root)
