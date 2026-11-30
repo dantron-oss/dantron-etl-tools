@@ -141,6 +141,8 @@ It needs:
 6. Tests, including the mirror of each rule (see below).
 7. A row in `src/dantron_etl/MANUAL.md` section 3.1, the count updated there and in `README.md`,
    and the generated pages rewritten.
+8. An icon of its own in `src/dantron_etl/viewer/icons.py`, unlike every other tool's. A test
+   checks it.
 
 ### Adding a function
 

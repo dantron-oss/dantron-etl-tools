@@ -1,34 +1,90 @@
-"""The small line icon drawn for each kind of tool, on the canvas, beside a step's settings and in the catalog.
+"""The small line icon drawn for each tool, on the canvas, beside a step's settings and in the catalog.
 
 Each icon is a few SVG shapes on a 24-unit square, drawn with a 2-unit round stroke and no fill, so it
-takes the colour of whatever it is drawn in. The kind of tool decides the icon, so a new tool gets one
-without a change here; a few tools that readers look for by shape get their own.
+takes the colour of whatever it is drawn in. Every shipped tool has a picture of its own, so two tools
+of one kind can be told apart on the canvas. A tool with none, such as one a project registers itself,
+is drawn with the icon of its kind.
 """
 
 from __future__ import annotations
 
 __all__ = ["icon", "icon_shapes"]
 
+# A calendar's frame, shared by the date tools, which add what is inside it.
+_CALENDAR = '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'
+# A page with its corner folded, shared by the file tools.
+_PAGE = '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
+
 _SHAPES = {
-    "file": '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
-    "database": (
-        '<ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/>'
-        '<path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>'
-    ),
-    "funnel": '<path d="M4 5h16l-6 8v5l-4 2v-7z"/>',
+    # The icons of each kind of tool, for a tool with no icon of its own.
+    "file": _PAGE,
     "sliders": (
         '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
     ),
-    "sigma": '<path d="M17 5H7l6 7-6 7h10"/>',
-    "function": '<path d="M9 20c2 0 2-2 3-8s1-8 3-8M8 11h7"/>',
     "shuffle": '<path d="M4 8h13M14 5l3 3-3 3M20 16H7M10 13l-3 3 3 3"/>',
     "circles": '<circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/>',
     "cursor": '<path d="M9 4c1.7 0 3 .8 3 2.5v11c0 1.7-1.3 2.5-3 2.5M15 4c-1.7 0-3 .8-3 2.5M15 20c-1.7 0-3-.8-3-2.5M9.5 12h5"/>',
     "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.8"/>',
     "tray": '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/>',
+    # Input: a page of lines, a sheet, a database, a typed list.
+    "file_lines": _PAGE + '<path d="M9 13h6M9 17h6"/>',
+    "sheet": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 15h18M9 4v16M15 4v16"/>',
+    "database": (
+        '<ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/>'
+        '<path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>'
+    ),
+    "list": '<path d="M10 6h10M10 12h10M10 18h10M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+    # Preparation: choosing among what is there.
+    "type": '<path d="M3 6h9M7.5 6v12M15 12h6M18 9l3 3-3 3"/>',
+    "funnel": '<path d="M4 5h16l-6 8v5l-4 2v-7z"/>',
+    "cut_rows": '<path d="M4 5h16M4 10h16M4 19h16"/><path d="M3 14.5h18" stroke-dasharray="2 3"/>',
+    "one_to_many": (
+        '<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="12" r="2"/>'
+        '<circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 12h10M7 13l10 5"/>'
+    ),
+    "one_to_one": (
+        '<circle cx="5" cy="7" r="2"/><circle cx="19" cy="7" r="2"/><circle cx="5" cy="17" r="2"/>'
+        '<circle cx="19" cy="17" r="2"/><path d="M7 7h10M7 17h10"/>'
+    ),
+    "hash": '<path d="M5 9h14M5 15h14M10.5 4l-2 16M15.5 4l-2 16"/>',
+    "copies": '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9M12 14.5h5"/>',
+    "pencil": '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M13.5 7.5l3 3"/>',
+    "columns": (
+        '<rect x="3" y="4" width="4.5" height="16" rx="1"/><rect x="9.75" y="4" width="4.5" height="16" rx="1"/>'
+        '<rect x="16.5" y="4" width="4.5" height="16" rx="1" stroke-dasharray="2 2.5"/>'
+    ),
+    "sort": '<path d="M4 6h9M4 12h6M4 18h3M17 4v16M14 17l3 3 3-3"/>',
+    # Transform: producing something that was not there.
+    "calendar_plus": _CALENDAR + '<path d="M12 12.5v6M9 15.5h6"/>',
+    "branch": '<path d="M12 21v-8L6 6M12 13l6-7M6 10V6h4M18 10V6h-4"/>',
+    "pivot": '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18M13 13l4 4M17 13v4h-4"/>',
+    "calendar_span": _CALENDAR + '<path d="M7 15.5h10M9 13.5l-2 2 2 2M15 13.5l2 2-2 2"/>',
+    "calendar_days": _CALENDAR + '<path d="M7.5 14h.01M12 14h.01M16.5 14h.01M7.5 17.5h.01M12 17.5h.01"/>',
+    "function": '<path d="M9 20c2 0 2-2 3-8s1-8 3-8M8 11h7"/>',
+    "sigma": '<path d="M17 5H7l6 7-6 7h10"/>',
+    "link": (
+        '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/>'
+        '<path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>'
+    ),
+    "row_above": '<path d="M3 5h11M3 12h11M3 19h11M17 5h1a3.5 3.5 0 0 1 0 7h-1M19 10l-2 2 2 2"/>',
+    "trend": '<path d="M4 20h16M4 16l5-5 4 3 7-7M15 7h5v5"/>',
+    "unpivot": '<path d="M4 4v6M8 4v6M12 4v6M5 14v1a4 4 0 0 0 4 4h11M17 16l3 3-3 3"/>',
+    # Combine.
+    "layers": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+    # Text.
+    "letters": '<path d="M3 19l4.5-13L12 19M4.6 15h5.8"/><circle cx="17.5" cy="16" r="3"/><path d="M20.5 13v6"/>',
+    "pattern": '<path d="M17 3v9M13.1 5.2l7.8 4.6M20.9 5.2l-7.8 4.6"/><rect x="3" y="14" width="6" height="6" rx="1"/>',
+    # Output: a file, a workbook or a table written, or many tables sent together.
+    "file_down": _PAGE + '<path d="M12 11v6M9 14l3 3 3-3"/>',
+    "workbook": _PAGE + '<path d="M8 11h8v7H8zM8 14.5h8M12 11v7"/>',
+    "database_down": (
+        '<ellipse cx="10" cy="5.5" rx="6" ry="2.5"/><path d="M4 5.5v13c0 1.4 2.7 2.5 6 2.5M16 5.5V10"/>'
+        '<path d="M4 12c0 1.4 2.7 2.5 6 2.5M19 13v8M16 18l3 3 3-3"/>'
+    ),
+    "send": '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
 }
 
-# The icon for each kind of tool, and the few tools drawn with an icon of their own.
+# The icon for each kind of tool, used for a tool with no icon of its own.
 _BY_CATEGORY = {
     "input": "file",
     "preparation": "sliders",
@@ -38,15 +94,42 @@ _BY_CATEGORY = {
     "assert": "check",
     "output": "tray",
 }
+# Each shipped tool's own icon. A test checks every shipped tool is here and no two share one.
 _BY_TOOL = {
+    "list_to_rows": "list",
+    "read_csv": "file_lines",
+    "read_excel": "sheet",
     "read_table": "database",
+    "cast_columns": "type",
     "filter": "funnel",
-    "group_by": "sigma",
-    "running_total": "sigma",
-    "cross_tab": "sigma",
+    "limit_rows": "cut_rows",
+    "match_one_to_many": "one_to_many",
+    "match_one_to_one": "one_to_one",
+    "record_id": "hash",
+    "remove_duplicates": "copies",
+    "rename_columns": "pencil",
+    "select_columns": "columns",
+    "sort": "sort",
+    "assemble_date": "calendar_plus",
+    "case_when": "branch",
+    "cross_tab": "pivot",
+    "date_diff": "calendar_span",
+    "expand_date_range": "calendar_days",
     "formula": "function",
-    "case_when": "function",
-    "multi_row_formula": "function",
+    "group_by": "sigma",
+    "make_groups": "link",
+    "multi_row_formula": "row_above",
+    "running_total": "trend",
+    "unpivot": "unpivot",
+    "join": "circles",
+    "union": "layers",
+    "normalize_text": "letters",
+    "regex_extract_groups": "pattern",
+    "assert_rows": "check",
+    "publish_tables": "send",
+    "write_csv": "file_down",
+    "write_excel": "workbook",
+    "write_table": "database_down",
 }
 
 

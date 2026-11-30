@@ -18,6 +18,8 @@ things; each such release says how to upgrade.
 
 ### Changed
 
+- **Every tool has an icon of its own** on the drawing and in the catalog. Before, tools of one kind
+  mostly shared one, so the ten preparation tools looked nearly alike.
 - **A chain no longer stops at a reading step that names no file or table**, such as
   `list_to_rows`. Before, it said it could not tell what that step read.
 
