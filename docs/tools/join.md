@@ -22,7 +22,9 @@ Use join to bring columns from one table onto the rows of another, matching on a
 | `right_keys` | array | optional |  | The right side's key columns, matched in order with 'left_keys'. |
 | `right_keys[]` | string | optional |  | One key column on the right side. |
 | `suffix` | string | default `_right` |  | Added to a right-hand column whose name is already used on the left. |
-| `how` | string | default `inner` | `inner`, `left` | Which rows go to `joined`: only the pairs ('inner'), or every left row ('left'). |
+| `how` | string | default `inner` | `inner`, `left`, `cross` | Which rows go to `joined`: only the pairs ('inner'), every left row ('left'), or every left row paired with every right row, with no key ('cross'). |
+| `max_right_rows` | integer | optional |  | With 'cross' only, and then required: the most rows the right input may hold. More stops the run. |
+| `allow_empty` | boolean | default `false` |  | With 'cross' only: let an empty input give an empty `joined` instead of stopping the run. |
 
 More on some settings:
 
@@ -31,6 +33,8 @@ More on some settings:
 - `left_keys`: For example ['period_start']. These names are the ones kept on `joined`. Give the same number of columns as 'right_keys'.
 - `right_keys`: For example ['period']. Matched by position with 'left_keys'. These columns are dropped from `joined`, since they repeat the left ones.
 - `suffix`: For example '_order'. Key columns never get it. If the new name is taken too, the step is refused.
+- `max_right_rows`: For example 1 for a table of this run's settings, or 12 for the months of a year.
+- `allow_empty`: Leave it off unless an empty side is a normal run, such as nothing typed for a list.
 
 ## Notes
 
@@ -47,6 +51,9 @@ More on some settings:
 - A Decimal key against a Float64 key is refused, naming the Float64 column. Convert one side with cast_columns first, so both are Decimal or both are Float64.
 - A key column of type Null, as an empty branch gives, takes the other side's type, and none of its rows pair.
 - Float64 keys pair only when exactly equal: 0.1 + 0.2 and 0.3 look alike but do not pair. Round a calculated key, or cast it to text or Decimal, first.
+- 'how: cross' pairs every left row with every right row, as SQL's CROSS JOIN does, so 3 rows and 4 rows give 12. Use it for a grid of every A with every B (every customer with every month), or to put a one-row table that applies to the whole run, such as this run's settings, on every row. A table with a key of its own, such as a period or a partner, is joined on that key instead.
+- With 'cross', 'max_right_rows' is required. A right input with more rows stops the run, so a table expected to hold one row cannot quietly double every figure when it holds two.
+- With 'cross', an empty input stops the run, naming the side, because it would leave `joined` empty. Set 'allow_empty: true' where that is normal. Then the other side's rows go to its unpaired port, which is otherwise empty.
 
 ## Example 1
 
@@ -152,6 +159,59 @@ Rows out:
 | 82 | 2024-02 | -20.0 |
 
 The key keeps its left name, 'period_start', on 'joined'; the right's 'period' is dropped there. Both sides have an 'amount' column, so the right one becomes 'amount_right'. The unpaired ports keep each side's own columns, 'period' included.
+
+## Example 3
+
+every customer with every month, so a month with no sales can show a zero later
+
+```yaml fragment
+tool: join
+config:
+  how: cross
+  max_right_rows: 12
+```
+
+Rows in:
+
+`left`
+
+| customer_id |
+|---|
+| C1 |
+| C2 |
+
+`right`
+
+| month |
+|---|
+| 2026-01 |
+| 2026-02 |
+| 2026-03 |
+
+Rows out:
+
+`joined`
+
+| customer_id | month |
+|---|---|
+| C1 | 2026-01 |
+| C1 | 2026-02 |
+| C1 | 2026-03 |
+| C2 | 2026-01 |
+| C2 | 2026-02 |
+| C2 | 2026-03 |
+
+`left_only` (no rows)
+
+| customer_id |
+|---|
+
+`right_only` (no rows)
+
+| month |
+|---|
+
+Each of the 2 customers is paired with each of the 3 months: 6 rows, in customer order. No key is read. The year has at most 12 months, so a longer month list stops the run.
 
 ---
 

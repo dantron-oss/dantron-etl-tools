@@ -56,6 +56,17 @@ held at the larger places becomes null in its copy and pairs nothing, which is t
 value on the other side can equal it. A float key against an exact key is refused (the owner's ruling
 that an exact column meeting a float stops the step), naming the float column.
 
+**`how: cross` is a setting, not a tool.** Pairing every row with every row is still a join, and
+the owner preferred a setting on the tool people already know to a new one. Before it, a flow
+added a constant column to both sides and joined on it, which the manual now forbids: the constant
+hides that no key was meant, and a side that grows multiplies every figure without a word. Three
+guards replace that silence. A key is refused with `cross`, so the step says what it does.
+`max_right_rows` is required, after Alteryx's Append Fields, which errors past a set number of
+source records: a one-row table that comes back with two rows stops the run. An empty side stops
+the run unless `allow_empty: true`, because SQL's CROSS JOIN gives no rows then, and every row of the
+other side would leave the run quietly. When it is allowed, the other side's rows go to its
+unpaired port, which keeps the rule that every row is on `joined` or on its own unpaired port.
+
 ## group_by
 
 **Aggregates are settings, not expression functions.** The expression language works one row at a
