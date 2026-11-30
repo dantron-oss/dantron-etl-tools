@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-11-30
+
+The library is on PyPI, and every example uses everyday names. Nothing a pipeline does changes.
+
 ### Added
 
 - **The library is on PyPI.** Install it with `uv add dantron-etl-tools==0.11.1`, or
@@ -549,7 +553,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...v0.9.0
