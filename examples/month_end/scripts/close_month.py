@@ -65,7 +65,7 @@ def main() -> int:
         for member in plan.order:
             for write in plan.members[member].write_list:
                 print(f"  {member}: {shown(write.target)}")
-        print(f"  and one line in {CLOSED.relative_to(ROOT)}")
+        print(f"  and one line in {CLOSED.relative_to(ROOT).as_posix()}")
         print("This was a dry run. Nothing was run and nothing was written.")
         return 0
 
@@ -85,7 +85,7 @@ def main() -> int:
     print(f"{period}: the chain {result.outcome}.")
     for member in result.members:
         print(f"  {member.pipeline}: {member.outcome}")
-    print(f"Recorded in {CLOSED.relative_to(ROOT)}.")
+    print(f"Recorded in {CLOSED.relative_to(ROOT).as_posix()}.")
     if result.outcome != "finished":
         print(f"{period} is not closed. Look at the failed pipeline in the viewer, put it right, and close it again.")
         return 1
@@ -105,7 +105,7 @@ def refusal(period: str, now: datetime) -> str | None:
             return (
                 f"{period} was closed at {line['closed_at']}. A closed month is not run again, because its "
                 f"figures have been sent. To close it again on purpose, remove its line from "
-                f"{CLOSED.relative_to(ROOT)} first."
+                f"{CLOSED.relative_to(ROOT).as_posix()} first."
             )
     return None
 
@@ -113,7 +113,7 @@ def refusal(period: str, now: datetime) -> str | None:
 def shown(target: str) -> str:
     """A file the chain writes, as a path from the project folder when it is inside it."""
     path = Path(target)
-    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else target
+    return path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else target
 
 
 def closed_lines() -> list[dict[str, str]]:
