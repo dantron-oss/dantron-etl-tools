@@ -1,4 +1,4 @@
-// Drag a drawing to move it, the way a map moves: the pipeline's canvas and a chain's graph.
+// Drag to move around, the way a map moves: the pipeline's canvas, its data pane, and a chain's graph.
 //
 // A press that moves only a few pixels is still a click, so a step opens as before. Once the press
 // has moved further, the drawing follows the pointer, and letting go is not a click: nothing under
@@ -6,12 +6,12 @@
 (() => {
   const STILL = 4; // pixels a press may wander and still be a click
 
-  for (const area of document.querySelectorAll('.flowpane .canvas, .chain .graph')) {
+  for (const area of document.querySelectorAll('.flowpane .canvas, .datapane, .chain .graph')) {
     let dragged = false;
 
     area.addEventListener('pointerdown', down => {
       if (down.button !== 0 || down.pointerType === 'touch') return; // a finger already scrolls
-      if (down.target.closest('button, input, select, textarea')) return;
+      if (down.target.closest('button, input, select, textarea, label')) return;
       const x = down.clientX, y = down.clientY;
       const left = area.scrollLeft, top = area.scrollTop;
       let moving = false;

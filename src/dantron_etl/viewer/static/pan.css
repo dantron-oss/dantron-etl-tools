@@ -1,3 +1,7 @@
-/* A drawing that can be dragged shows an open hand, and a closed one while it is dragged. */
-.flowpane .canvas, .chain .graph { cursor:grab; }
-.flowpane .canvas.panning, .chain .graph.panning, .panning * { cursor:grabbing !important; user-select:none; }
+/* What can be dragged shows an open hand, and a closed one while it is dragged. A box to type in
+   keeps its own cursor, because pressing there types rather than drags. */
+.flowpane .canvas, .datapane, .chain .graph { cursor:grab; }
+.datapane :is(input, textarea) { cursor:text; }
+.datapane :is(select, button) { cursor:pointer; }
+.flowpane .canvas.panning, .datapane.panning, .chain .graph.panning, .panning * { cursor:grabbing !important;
+  user-select:none; }

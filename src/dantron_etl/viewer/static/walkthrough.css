@@ -328,9 +328,18 @@ table.cfgtable td { padding:3px 12px 3px 0; vertical-align:top; }
 .port details > *:not(summary) { margin-top:8px; }
 
 .scroll { overflow-x:auto; border:1px solid var(--line); border-radius:10px; }
-/* A port's rows scroll inside their own box, so the column names and the filters stay in view at its
-   top while you scroll down. The lines under them are shadows: a border would scroll away. */
-.datapane .scroll { overflow:auto; max-height:min(70vh, 40rem); }
+/* The data pane is the one thing that scrolls, both ways, so it has one bar on the right and one at
+   the bottom. A table is as wide as its columns and has no scroll box of its own, and its column
+   names and filters stay at the top of the pane while its rows scroll under them. The lines under
+   them are shadows: a border would scroll away. */
+.datapane .tbl, .datapane .scroll { width:max-content; min-width:100%; box-sizing:border-box; }
+.datapane .scroll { overflow:visible; }
+/* Previous, next and download stay in reach: at the bottom of the pane while their table is on screen,
+   and at its left edge however far it is scrolled sideways. The count above them stays at the left too. */
+.datapane { container-type:inline-size; }
+.datapane .tbl > .more { position:sticky; left:12px; width:max-content; max-width:calc(100cqw - 24px); }
+.datapane .tbl > .pager { bottom:0; z-index:1; width:calc(100cqw - 24px); box-sizing:border-box; margin-top:0;
+  padding:8px 0; background:var(--surface); box-shadow:0 -1px 0 var(--rule); }
 table.data thead { position:sticky; top:0; z-index:1; }
 table.data thead tr.flts th { box-shadow:inset 0 -1px 0 var(--line); }
 table.data { border-collapse:collapse; width:100%; color:var(--ink); font-variant-numeric:tabular-nums; }

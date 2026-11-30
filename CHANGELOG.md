@@ -7,6 +7,20 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-11-30
+
+The data pane scrolls as one. Nothing a pipeline does changes. 0.11.2 was tagged but never published to
+PyPI, so this is the first version there with its changes as well: dragging the drawing, and a
+table's column names staying in view.
+
+### Changed
+
+- **The data pane scrolls as one.** It has one scroll bar on the right and one at the bottom; a
+  table no longer has a scroll box of its own inside it. The column names and filter boxes stay at
+  the top of the pane while the rows scroll, previous, next and download stay at its bottom, and the
+  pane can be dragged with the mouse like the drawing. A filter box still takes typing, and a click
+  still opens a port.
+
 ## [0.11.2] - 2026-11-30
 
 Two things that make the viewer easier to move around in. Nothing a pipeline does changes.
@@ -565,7 +579,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.10.0...v0.11.0
