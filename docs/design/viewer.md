@@ -145,11 +145,11 @@ absolute so a file named `-n.csv` cannot read as an option, and the server waits
 
 ## Actions: a project's own scripts, started from the viewer
 
-Asked for by a client, and agreed with the owner on 2026-11-30. Finance staff start the weekly and
-monthly runs. Each run is a chain started by a project script that does work the library cannot
-express: before the chain, it checks that the database session is read-only and works out the run's
-dates; after it, it lays out the delivered workbooks and records what was billed in a ledger, so
-next week cannot bill it twice. Running the chain alone would skip both.
+Agreed with the owner on 2026-11-30. People who do not use a terminal start a project's regular
+runs. A run can be a chain started by a project script that does work the library does not: before
+the chain, it checks where it is about to read from and works out the run's dates; after it, it
+records what the run produced, so the next run does not produce it again. Running the chain alone
+would skip both.
 
 **Decided.**
 
@@ -170,7 +170,7 @@ next week cannot bill it twice. Running the chain alone would skip both.
   preview holds only the action. Chain runs from the chain's page hold the same names, so the two
   refuse each other.
 - **A chain an action names offers no real run of its own.** Its page links to the action. Otherwise
-  a reader could start the chain without the checks and the ledger the script adds.
+  a reader could start the chain without the checks and the record the script adds.
 - **The environment is passed on, unread.** The viewer never reads, shows or saves it. What the
   script prints is shown and saved as printed, so keeping credentials out of it is the script's job.
   Reading the output needs the run token.
@@ -186,7 +186,7 @@ next week cannot bill it twice. Running the chain alone would skip both.
   the action, and refuses to start any pipeline of its chain alone. Once the process has ended, it
   saves the run's record from what it printed, with no exit code (no one saw it), and the outcome
   "unknown". Without this, a viewer restarted during a real run lost its record and could start a
-  second real run on top of it: exactly the double entry a ledger script exists to prevent. Whether
+  second real run on top of it: exactly what a script that records each run exists to prevent. Whether
   the process still runs is asked of the system without signalling it: on Windows, `os.kill` ends a
   process. If the number is reused after a restart, the action stays refused with a sentence naming
   the marker to delete.
@@ -201,7 +201,7 @@ next week cannot bill it twice. Running the chain alone would skip both.
   program and hand secrets to the chain's processes. Actions cover the projects that need this, with
   their own scripts. Revisit when a project needs it without a script.
 - A shell string as the command. It would make every typed value a chance to run something else.
-- Killing the script when the viewer stops. A half-written ledger is worse than a run that finishes
+- Killing the script when the viewer stops. A half-written record is worse than a run that finishes
   with no one watching.
 
 ## Why the page is plain files

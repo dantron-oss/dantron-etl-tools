@@ -76,11 +76,11 @@ _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 _EXAMPLE = (
     "actions:\n"
-    "  month_end:\n"
-    "    title: Month-end close\n"
-    "    command: [python, scripts/run_month_end.py]\n"
+    "  publish_week:\n"
+    "    title: Publish the week's report\n"
+    "    command: [python, scripts/publish_week.py]\n"
     "    inputs:\n"
-    "      - {name: period, flag: --period, type: text}\n"
+    "      - {name: week, flag: --week, type: text}\n"
     "    preview: [--dry-run]"
 )
 
@@ -183,10 +183,10 @@ def _words(value: Any, key: str, where: str) -> tuple[str, ...]:
             raise ProjectError(
                 f"'command' of {where} starts with {value[0]!r}, a Windows batch file. Windows reads a batch file's "
                 f"words through its shell, so a typed value could run something else. Run the script the batch "
-                f"file runs instead, such as [python, scripts/run_month_end.py]."
+                f"file runs instead, such as [python, scripts/publish_week.py]."
             )
         return tuple(value)
-    shown = "[python, scripts/run_month_end.py, --yes]" if key == "command" else "[--dry-run]"
+    shown = "[python, scripts/publish_week.py, --yes]" if key == "command" else "[--dry-run]"
     raise ProjectError(
         f"'{key}' of {where} is {value!r}. Write it as a list of words, for example '{key}: {shown}'. "
         f"It is run as it is written, never through a shell."
@@ -199,7 +199,7 @@ def _inputs(value: Any, where: str) -> tuple[ActionInput, ...]:
     if not isinstance(value, list):
         raise ProjectError(
             f"'inputs' of {where} is {value!r}. List one field per entry, for example\n"
-            f"inputs:\n  - {{name: period, flag: --period, type: text}}"
+            f"inputs:\n  - {{name: week, flag: --week, type: text}}"
         )
     found: list[ActionInput] = []
     seen: set[str] = set()
@@ -218,7 +218,7 @@ def _inputs(value: Any, where: str) -> tuple[ActionInput, ...]:
         flag = item.get("flag")
         if not isinstance(flag, str) or not _FLAG.fullmatch(flag):
             raise ProjectError(
-                f"'flag' of {place} is {flag!r}. Write the option the script takes it with, such as '--period'."
+                f"'flag' of {place} is {flag!r}. Write the option the script takes it with, such as '--week'."
             )
         kind = item.get("type", "text")
         if kind not in INPUT_TYPES:

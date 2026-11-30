@@ -203,7 +203,7 @@ class _State:
     def hold(self, keys: Collection[str], by: str) -> str | None:
         """Hold every one of ``keys`` for ``by``, or none of them and say why. ``keys`` are
         ``"chain:<name>"``, ``"pipeline:<name>"`` and ``"action:<name>"``; ``by`` says who holds them,
-        such as ``"chain 'month_end'"``. A pipeline running on its own blocks holding it."""
+        such as ``"chain 'weekly_report'"``. A pipeline running on its own blocks holding it."""
         with self.lock:
             for key in keys:
                 holder = self.held.get(key)

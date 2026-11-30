@@ -1,0 +1,64 @@
+# The first pipeline of the library demo: read the loans, check their dates, and write them out.
+name: Load the loans
+
+lanes:
+  - {id: received, title: As received, order: 1}
+  - {id: checked,  title: Checked,     order: 2}
+
+steps:
+  - id: loans
+    tool: read_csv
+    lane: received
+    stage: read
+    why: Every loan as the lending system exported it, one row per book lent.
+    config:
+      path: data/loans.csv
+      column_types:
+        - {column: card_number, type: String}
+        - {column: borrowed_on, type: Date}
+        - {column: due_on, type: Date}
+        - {column: returned_on, type: Date}
+
+  - id: dates_in_order
+    tool: filter
+    lane: checked
+    stage: check
+    why: >
+      Keeps the loans whose dates make sense. A book cannot come back before it went out, so a loan
+      returned before it was borrowed is set aside for the desk to check, not counted.
+    config:
+      predicate: "[returned_on] is null or [returned_on] >= [borrowed_on]"
+    inputs: {rows: loans.rows}
+
+  - id: to_check
+    tool: write_csv
+    lane: checked
+    stage: check
+    why: The loans with dates out of order, for someone at the desk to look up. Most weeks there are none.
+    config:
+      path: output/loans_to_check.csv
+      overwrite: true
+      allow_empty: true
+    inputs: {rows: dates_in_order.false}
+
+  - id: with_week
+    tool: formula
+    lane: checked
+    stage: tidy
+    why: >
+      Adds the Monday of the week each book was borrowed in. The later pipelines pick a week by
+      this column.
+    config:
+      columns:
+        - {name: week_of, value: "add_days([borrowed_on], 1 - day_of_week([borrowed_on]))"}
+    inputs: {rows: dates_in_order.true}
+
+  - id: save
+    tool: write_csv
+    lane: checked
+    stage: write
+    why: The checked loans, for the loans_by_branch pipeline to read.
+    config:
+      path: output/loans_checked.csv
+      overwrite: true
+    inputs: {rows: with_week.rows}

@@ -7,29 +7,37 @@ rows at every step, and a viewer in your browser lets anyone see what each step 
 It is for people who need to answer "why is this number what it is?": the answer names a step,
 shows the rows that went in and came out, and can be checked by someone who does not program.
 
-![A pipeline in the viewer: its steps drawn as a flow, one step open with the rows it set aside](docs/images/tour/02-pipeline.png)
+![A pipeline in the viewer: its steps drawn as a flow, the join step open on the loan whose card is not on the member list](https://raw.githubusercontent.com/dantron-oss/dantron-etl-tools/main/docs/images/tour/02-pipeline.png)
 
-[See the tour](docs/tour.md) of the viewer, page by page. [`examples/month_end`](examples/month_end/README.md)
-is a complete project to try: four pipelines, a chain and an action that closes a month.
+[See the tour](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) of the viewer, page by page. [`examples/library`](https://github.com/dantron-oss/dantron-etl-tools/blob/main/examples/library/README.md)
+is a complete project to try: a lending library's weekly report, with four pipelines, a chain and an
+action that publishes the week.
 
 ## Quick start (5 minutes)
 
 You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
 
-**1. Install** into a virtual environment, and activate it:
+**1. Install** from [PyPI](https://pypi.org/project/dantron-etl-tools/). In a project that uv
+manages, add it with the version you want:
+
+```bash
+uv add dantron-etl-tools==0.11.1
+```
+
+Or into a virtual environment of its own, then activate it:
 
 ```bash
 uv venv
 source .venv/bin/activate          # on Windows: .venv\Scripts\activate
-uv pip install git+https://github.com/dantron-oss/dantron-etl-tools@main
+uv pip install dantron-etl-tools
 ```
 
-`@main` installs the latest released version. To keep a project on one version, name its tag
-instead, such as `@v0.2.0`. The versions are listed under the repository's tags, and what each
-one changed is in [CHANGELOG.md](CHANGELOG.md).
-
 With pip instead of uv: `python -m venv .venv`, activate it the same way, then
-`pip install git+https://github.com/dantron-oss/dantron-etl-tools@main`.
+`pip install dantron-etl-tools`.
+
+Name a version (`==0.11.1`) to keep a project on it; leave it out for the latest. What each version
+changed is in [CHANGELOG.md](https://github.com/dantron-oss/dantron-etl-tools/blob/main/CHANGELOG.md). The code not yet released can be installed from GitHub:
+`uv pip install git+https://github.com/dantron-oss/dantron-etl-tools@develop`.
 
 Check it worked:
 
@@ -141,12 +149,12 @@ tables. A real run writes, and tells you exactly what before it starts.
 **Several pipelines run as a chain.** A short file in `chains/` names the pipelines and what each
 runs after. The order is checked against the files and tables they pass on, shared values such as
 the period are set once, and the viewer draws the chain as a graph. It runs from the viewer, from the
-command line or under Prefect. See [Chains](docs/chains.md).
+command line or under Prefect. See [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md).
 
 **Your own scripts start from the viewer too.** When a run needs checks before or after its chain
-(which database it is connected to, a ledger of what was sent), keep them in your script and list
+(where it reads from, a record of what each run produced), keep them in your script and list
 the script under `actions:` in `etl-project.yaml`. The viewer shows it as a form with Preview and
-Run, and shows what it prints. See [Actions](docs/actions.md).
+Run, and shows what it prints. See [Actions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/actions.md).
 
 **Mistakes are refused early, by name.** A misspelt tool or setting, a missing input, a step whose
 output nothing uses, a rule with no value: each is refused when the file loads, before any data is
@@ -164,27 +172,27 @@ read. `dantron-etl check <file>` does just that check.
 | **assert** | `assert_rows` |
 | **output** | `publish_tables`, `write_csv`, `write_excel`, `write_table` |
 
-Each has a page in [docs/tools](docs/tools/README.md), and `dantron-etl help <tool>` prints the same
+Each has a page in [docs/tools](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tools/README.md), and `dantron-etl help <tool>` prints the same
 in the terminal. Every tool's worked examples are run by the test suite.
 
 ## Where to go next
 
 | page | what it covers |
 |---|---|
-| [A tour of the viewer](docs/tour.md) | What the viewer shows and what you can do there, in pictures, from the demo in `examples/month_end`. |
-| [Your first pipeline](docs/quickstart.md) | Write a pipeline from nothing: read, filter, join, total, write. |
-| [Concepts](docs/concepts.md) | Pipelines, steps, ports, containers, rules, runs, preview and real runs. |
-| [The pipeline file](docs/pipeline-file.md) | Every key the file may hold, rules, paths and the YAML traps. |
-| [Expressions](docs/expressions.md) | The formula language and every function. |
-| [Tools](docs/tools/README.md) | Every tool's ports, settings, rules and worked examples. |
-| [Chains](docs/chains.md) | Several pipelines run in order, from the command line or under Prefect. |
-| [Actions](docs/actions.md) | Your project's own scripts, started from the viewer with a form. |
-| [Cookbook](docs/cookbook.md) | Common shapes, ready to copy. |
-| [Checking your pipeline](docs/checking-your-pipeline.md) | How to know the figures are right. |
-| [The command](docs/command.md) | Every `dantron-etl` command. |
-| [Upgrading](docs/upgrading.md) | What changed in 0.2 and how to migrate your files. |
-| [CHANGELOG](CHANGELOG.md) | What changed in each release. |
-| [CONTRIBUTING](CONTRIBUTING.md) | Working on the library itself. |
+| [A tour of the viewer](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) | What the viewer shows and what you can do there, in pictures, from the demo in `examples/library`. |
+| [Your first pipeline](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/quickstart.md) | Write a pipeline from nothing: read, filter, join, total, write. |
+| [Concepts](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/concepts.md) | Pipelines, steps, ports, containers, rules, runs, preview and real runs. |
+| [The pipeline file](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/pipeline-file.md) | Every key the file may hold, rules, paths and the YAML traps. |
+| [Expressions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/expressions.md) | The formula language and every function. |
+| [Tools](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tools/README.md) | Every tool's ports, settings, rules and worked examples. |
+| [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md) | Several pipelines run in order, from the command line or under Prefect. |
+| [Actions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/actions.md) | Your project's own scripts, started from the viewer with a form. |
+| [Cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md) | Common shapes, ready to copy. |
+| [Checking your pipeline](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/checking-your-pipeline.md) | How to know the figures are right. |
+| [The command](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/command.md) | Every `dantron-etl` command. |
+| [Upgrading](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/upgrading.md) | What changed in 0.2 and how to migrate your files. |
+| [CHANGELOG](https://github.com/dantron-oss/dantron-etl-tools/blob/main/CHANGELOG.md) | What changed in each release. |
+| [CONTRIBUTING](https://github.com/dantron-oss/dantron-etl-tools/blob/main/CONTRIBUTING.md) | Working on the library itself. |
 
 From Python, everything to load and run a pipeline is in the package:
 
@@ -197,11 +205,12 @@ print(trace.frame("by_customer.rows"))
 ```
 
 Database tables (`read_table`, `write_table`, `publish_tables`) work with SQLite out of the box. For
-Postgres, install the extra: `uv pip install "dantron-etl-tools[postgres] @ git+https://github.com/dantron-oss/dantron-etl-tools@main"`.
+Postgres, install the extra: `uv add "dantron-etl-tools[postgres]"`, or
+`pip install "dantron-etl-tools[postgres]"`.
 
 For agents writing pipelines, `src/dantron_etl/MANUAL.md` ships inside the package with the rules
 that matter most.
 
 ## Licence
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](https://github.com/dantron-oss/dantron-etl-tools/blob/main/LICENSE).

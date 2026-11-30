@@ -215,16 +215,16 @@ class TestWorkbooks:
         return run_tool(ReadExcel(), Ports(), {"paths_matching": str(pattern), "file_column": "file", **config})
 
     def test_each_workbook_is_read_as_naming_it_would_and_stacked_in_name_order(self, tmp_path: Path) -> None:
-        _workbook(tmp_path / "deductions_july.xlsx", [["Client Name", "Amount"], ["B", 2]], title=4)
-        _workbook(tmp_path / "deductions_june.xlsx", [["Amount", "Client Name"], [1, "A"]], title=2)
+        _workbook(tmp_path / "sales_july.xlsx", [["Store Name", "Amount"], ["B", 2]], title=4)
+        _workbook(tmp_path / "sales_june.xlsx", [["Amount", "Store Name"], [1, "A"]], title=2)
 
         result = self._read(
-            tmp_path / "deductions_*.xlsx", sheet="Data", header_row_containing=["Client Name", "Amount"]
+            tmp_path / "sales_*.xlsx", sheet="Data", header_row_containing=["Store Name", "Amount"]
         )
 
-        assert result["rows"].rows() == [("B", 2, "deductions_july.xlsx"), ("A", 1, "deductions_june.xlsx")]
-        assert [read.name for read in result.files_read] == ["deductions_july.xlsx", "deductions_june.xlsx"]
-        assert result.files_read[0].sha256 == hashlib.sha256((tmp_path / "deductions_july.xlsx").read_bytes()).hexdigest()
+        assert result["rows"].rows() == [("B", 2, "sales_july.xlsx"), ("A", 1, "sales_june.xlsx")]
+        assert [read.name for read in result.files_read] == ["sales_july.xlsx", "sales_june.xlsx"]
+        assert result.files_read[0].sha256 == hashlib.sha256((tmp_path / "sales_july.xlsx").read_bytes()).hexdigest()
 
     def test_matching_sheets_in_matching_workbooks_name_both(self, tmp_path: Path) -> None:
         _workbook(tmp_path / "a.xlsx", [["k"], [1]], sheet="Jan")

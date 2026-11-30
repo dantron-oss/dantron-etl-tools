@@ -1,0 +1,35 @@
+# Settings for the lending library demo. Every key is optional; see docs/pipeline-file.md, "The project file".
+
+# today() reads the date in this zone: a loan is overdue when its due date is before today.
+time_zone: America/New_York
+
+pipelines:
+  load_loans:
+    # Follow one library card through every step on the viewer's page.
+    focus: card_number
+  load_members:
+    focus: card_number
+  loans_by_branch:
+    # The week a pipeline run on its own reports on, written as its Monday. The weekly_report
+    # chain gives its own value instead.
+    rules:
+      week: 2026-11-09
+    focus: card_number
+  report_workbook:
+    rules:
+      week: 2026-11-09
+    focus: card_number
+
+# The project's own script, shown in the viewer as a form with Preview and Run. See docs/actions.md.
+actions:
+  publish_week:
+    title: Publish the week's report
+    chain: weekly_report
+    command: [python, scripts/publish_week.py]
+    inputs:
+      - name: week
+        flag: --week
+        type: date
+        default: 2026-11-09
+        help: The Monday the week starts on. A week still to come, or one already published, is refused.
+    preview: [--dry-run]

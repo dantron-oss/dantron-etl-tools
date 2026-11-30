@@ -76,7 +76,7 @@ def check_pattern(tool: str, field: str, pattern: str, endings: Sequence[str]) -
     if not is_pattern(pattern):
         raise ConfigError(
             f"config field '{field}' is '{pattern}', which has no '*' or '?', so it names one file. Use "
-            f"'path' for one file, or put a '*' where the names differ, as in 'in/deductions_*.xlsx'"
+            f"'path' for one file, or put a '*' where the names differ, as in 'in/sales_*.xlsx'"
         )
     if not pattern.lower().endswith(tuple(endings)):
         raise ConfigError(

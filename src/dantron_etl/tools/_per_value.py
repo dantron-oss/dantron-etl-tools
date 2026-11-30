@@ -1,6 +1,6 @@
 """Writing one file per value of a column, shared by write_csv and write_excel.
 
-The step's ``path`` holds one ``*``, such as ``out/partners/*.xlsx``, and each value of the column in
+The step's ``path`` holds one ``*``, such as ``out/regions/*.xlsx``, and each value of the column in
 ``file_name_from`` takes its place. Everything that could stop the write is checked before any file is
 written or removed: each value as a file name, two values naming one file, each file's rows, and the
 files already in the folder.
@@ -52,7 +52,7 @@ def check_path(tool: str, path: str, column: str | None) -> None:
     if name.count("*") != 1 or "*" in str(Path(path).parent) or any(mark in path for mark in "?["):
         raise ConfigError(
             f"with '{FILE_NAME_FROM}', {tool}'s path must hold one '*' in the file name, standing for each "
-            f"value of column {column!r}, such as 'out/partners/*.xlsx'; got '{path}'"
+            f"value of column {column!r}, such as 'out/regions/*.xlsx'; got '{path}'"
         )
 
 
@@ -73,7 +73,7 @@ def split(tool: str, frame: pl.DataFrame, column: str, path: str, port: str) -> 
     if dtype != pl.String:
         raise ConfigError(
             f"config field '{FILE_NAME_FROM}' names column {column!r}, which holds {dtype}, but a file name is "
-            f"text. Make the name with a formula, for example concat([partner], '_', [period])"
+            f"text. Make the name with a formula, for example concat([region], '_', [period])"
         )
     _refuse_names_no_file_can_have(tool, frame, column)
     values = frame[column].unique(maintain_order=True).to_list()

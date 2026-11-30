@@ -73,7 +73,7 @@ class TestInsideQuotesInAnExpression:
 
 class TestOutsideQuotesInAnExpression:
     def test_an_empty_list_keeps_no_row_with_in(self) -> None:
-        """A list parameter with nothing in it is a normal week, such as no partners to catch up."""
+        """A list parameter with nothing in it is a normal week, such as no regions to add."""
         resolved = _predicate("[code] in ${rules.codes}", codes=[])
 
         assert resolved == "[code] in ()"

@@ -35,7 +35,7 @@ def _csv(folder: Path, frame: pl.DataFrame = ROWS, **config: Any) -> Ports:
 
 
 def _excel(folder: Path, frame: pl.DataFrame = ROWS, sheet: Mapping[str, Any] | None = None, **config: Any) -> Ports:
-    entry = {"port": "rows", "sheet": "Deductions", **(sheet or {})}
+    entry = {"port": "rows", "sheet": "Sales", **(sheet or {})}
     return run_tool(
         WriteExcel(),
         Ports({"rows": frame}),
@@ -49,7 +49,7 @@ WRITERS = {"csv": (_csv, ".csv"), "excel": (_excel, ".xlsx")}
 def _cells(path: Path) -> list[tuple[Any, ...]]:
     book = openpyxl.load_workbook(path)
     try:
-        return [tuple(row) for row in book["Deductions"].iter_rows(values_only=True)]
+        return [tuple(row) for row in book["Sales"].iter_rows(values_only=True)]
     finally:
         book.close()
 
@@ -89,7 +89,7 @@ class TestOneFilePerValue:
         template.parent.mkdir()
         book = openpyxl.Workbook()
         book.active.title = "Read me"
-        book.active["A1"] = "Deductions for one partner"
+        book.active["A1"] = "Sales for one region"
         book.save(template)
         out = tmp_path / "out"
         out.mkdir()
@@ -98,18 +98,18 @@ class TestOneFilePerValue:
 
         for name in _names(out):
             written = openpyxl.load_workbook(out / name)
-            assert written.sheetnames == ["Read me", "Deductions"]
-            assert written["Deductions"]["B2"].number_format == "0.000"
+            assert written.sheetnames == ["Read me", "Sales"]
+            assert written["Sales"]["B2"].number_format == "0.000"
 
     def test_a_pipeline_writes_one_workbook_per_value(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.chdir(tmp_path)
         (tmp_path / "data.csv").write_text("file,amount\nA,1\nB,2\n", encoding="utf8")
         (tmp_path / "out").mkdir()
         (tmp_path / "flow.yaml").write_text(
-            "name: per_partner\nsteps:\n"
+            "name: per_region\nsteps:\n"
             "  - {id: read, tool: read_csv, config: {path: data.csv}}\n"
             "  - id: write\n    tool: write_excel\n    inputs: {rows: read.rows}\n"
-            "    config: {path: out/*.xlsx, file_name_from: file, sheets: [{port: rows, sheet: Deductions}]}\n",
+            "    config: {path: out/*.xlsx, file_name_from: file, sheets: [{port: rows, sheet: Sales}]}\n",
             encoding="utf8",
         )
 
@@ -261,7 +261,7 @@ class TestFilesAlreadyInTheFolder:
     def test_a_template_tab_refused_without_overwrite_leaves_the_folder_untouched(self, tmp_path: Path) -> None:
         template = tmp_path / "template.xlsx"
         book = openpyxl.Workbook()
-        book.active.title = "Deductions"
+        book.active.title = "Sales"
         book.save(template)
         out = tmp_path / "out"
         out.mkdir()
@@ -270,7 +270,7 @@ class TestFilesAlreadyInTheFolder:
         with pytest.raises(ConfigError) as raised:
             _excel(out, template=str(template), clear_matching_files=True)
 
-        assert "refuses to overwrite the tab 'Deductions'" in str(raised.value)
+        assert "refuses to overwrite the tab 'Sales'" in str(raised.value)
         assert _names(out) == ["Dogwood.xlsx"], "nothing is removed when the write is refused"
 
 
@@ -401,7 +401,7 @@ class TestSettingsThatCannotWork:
         ("config", "said"),
         [
             ({"path": "out/*.csv"}, "'file_name_from'"),
-            ({"path": "out/partners.csv", "file_name_from": "file"}, "one '*'"),
+            ({"path": "out/regions.csv", "file_name_from": "file"}, "one '*'"),
             ({"path": "out/*_*.csv", "file_name_from": "file"}, "one '*'"),
             ({"path": "*/x_*.csv", "file_name_from": "file"}, "one '*'"),
             ({"path": "out/?_*.csv", "file_name_from": "file"}, "one '*'"),

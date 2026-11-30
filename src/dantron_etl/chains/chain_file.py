@@ -41,7 +41,7 @@ MEMBER_KEYS = ("name", "after", "why")
 #: How many pipelines run at the same moment when the chain file does not say.
 DEFAULT_MAX_PARALLEL = 2
 
-_EXAMPLE = "pipelines:\n  - name: load_sources\n  - name: clean_ledger\n    after: [load_sources]"
+_EXAMPLE = "pipelines:\n  - name: load_sources\n  - name: clean_loans\n    after: [load_sources]"
 
 
 class ChainError(ProjectError):
@@ -192,7 +192,7 @@ def _parameters(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ChainError(
             f"'parameters' in {where} is {value!r}. Write one 'name: default value' line per parameter, "
-            f"for example\nparameters:\n  period: \"2026-11\""
+            f"for example\nparameters:\n  week: \"2026-W47\""
         )
     found: dict[str, Any] = {}
     for key, default in value.items():

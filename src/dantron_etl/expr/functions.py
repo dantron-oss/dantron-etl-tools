@@ -150,7 +150,7 @@ def _abs(subject: pl.Expr, *, dtype: pl.DataType | None = None) -> pl.Expr:
 
 
 def _without_negative_zero(value: pl.Expr) -> pl.Expr:
-    """-0.0 as 0.0, every other value as it is: a minus sign on a zero reads as a debit in a written file."""
+    """-0.0 as 0.0, every other value as it is: a minus sign on a zero reads as a negative figure in a written file."""
     return pl.when(value == 0).then(value.abs()).otherwise(value)
 
 

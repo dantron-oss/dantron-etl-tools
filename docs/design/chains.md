@@ -15,42 +15,42 @@ Four pipelines in one project. Each one is an ordinary pipeline file that runs a
 
 | pipeline | reads | writes |
 |---|---|---|
-| `load_sources` | `inbox/ledger.xlsx`, `inbox/customers.csv` | `stage/ledger.csv`, `stage/customers.csv` |
-| `clean_ledger` | `stage/ledger.csv` | `clean/ledger_${rules.period}.csv` |
-| `clean_customers` | `stage/customers.csv` | `clean/customers.csv` |
-| `revenue` | `clean/ledger_${rules.period}.csv`, `clean/customers.csv` | `reports/revenue_${rules.period}.xlsx` |
+| `load_sources` | `inbox/loans.xlsx`, `inbox/members.csv` | `stage/loans.csv`, `stage/members.csv` |
+| `clean_loans` | `stage/loans.csv` | `clean/loans_${rules.week}.csv` |
+| `clean_members` | `stage/members.csv` | `clean/members.csv` |
+| `loans_by_branch` | `clean/loans_${rules.week}.csv`, `clean/members.csv` | `reports/loans_by_branch_${rules.week}.xlsx` |
 
-The chain, `chains/month_end.yaml`:
+The chain, `chains/weekly_report.yaml`:
 
 ```yaml
-title: Month-end close
+title: Weekly branch report
 
 parameters:
-  period: "2026-11"            # the default. Change it for one run with --set period=2026-12
+  week: "2026-W47"            # the default. Change it for one run with --set week=2026-W48
 
 pipelines:
   - name: load_sources
-  - name: clean_ledger
+  - name: clean_loans
     after: [load_sources]
-  - name: clean_customers
+  - name: clean_members
     after: [load_sources]
-  - name: revenue
-    after: [clean_ledger, clean_customers]
+  - name: loans_by_branch
+    after: [clean_loans, clean_members]
 ```
 
 How it is drawn. Each line is labelled with what passes along it:
 
 ```
-                          stage/ledger.csv        clean/ledger_2026-11.csv
-                       ┌──────────────────▶ clean_ledger ──────────────────┐
-  inbox/ledger.xlsx    │                                                   ▼
-  inbox/customers.csv ─▶ load_sources                                   revenue ─▶ reports/revenue_2026-11.xlsx
-                       │                                                   ▲
-                       └──────────────────▶ clean_customers ───────────────┘
-                          stage/customers.csv     clean/customers.csv
+                          stage/loans.csv         clean/loans_2026-W47.csv
+                       ┌──────────────────▶ clean_loans ────┐
+  inbox/loans.xlsx     │                                    ▼
+  inbox/members.csv  ─▶ load_sources                loans_by_branch ─▶ reports/loans_by_branch_2026-W47.xlsx
+                       │                                    ▲
+                       └──────────────────▶ clean_members ──┘
+                          stage/members.csv       clean/members.csv
 ```
 
-`clean_ledger` and `clean_customers` run side by side. `revenue` starts when both have finished.
+`clean_loans` and `clean_members` run side by side. `loans_by_branch` starts when both have finished.
 
 ## A chain is not a tool
 
@@ -85,9 +85,9 @@ frames in memory could then give different figures from the same pipelines run o
 works out every file and table each pipeline reads and writes, and refuses the chain by name if the
 two disagree:
 
-- *"revenue reads clean/customers.csv, which clean_customers writes, but revenue does not run after
-  clean_customers. Add clean_customers to revenue's after."* Without this, the two run side by side
-  and revenue reads last month's file. Nothing would report it.
+- *"loans_by_branch reads clean/members.csv, which clean_members writes, but loans_by_branch does not run after
+  clean_members. Add clean_members to loans_by_branch's after."* Without this, the two run side by side
+  and loans_by_branch reads last week's file. Nothing would report it.
 - Two pipelines in the chain write the same file or table.
 - A pipeline runs after one that reads what it writes. The order is backwards.
 - Loops, a name that is not a pipeline in the project, a name listed twice, an empty chain.
@@ -121,21 +121,21 @@ and never checked.
 ## Parameters shared by the whole chain
 
 **Decided.** A chain can declare parameters, each with a default value. A run can change any of
-them: `--set period=2026-12` on the command line, or a flow parameter in Prefect. Each parameter is
+them: `--set week=2026-W48` on the command line, or a flow parameter in Prefect. Each parameter is
 handed to every pipeline in the chain that uses `${rules.<name>}`. For that run, it replaces the
 value the pipeline's own settings give.
 
-- The chain's page and its saved run show each parameter and where it went. For example *"period:
-  2026-12 (from the chain; clean_ledger's own setting says 2026-11)"*.
+- The chain's page and its saved run show each parameter and where it went. For example *"week:
+  2026-W48 (from the chain; clean_loans's own setting says 2026-W47)"*.
 - Refused: a parameter that no pipeline in the chain uses (a misspelling would otherwise do nothing),
   a value given for a parameter the chain does not declare, and a value of a different kind from its
   default (a date where the default is a date, text where it is text).
-- Parameters are filled in before the hand-off check. So `clean/ledger_${rules.period}.csv` is matched
-  under the period the run will actually use.
+- Parameters are filled in before the hand-off check. So `clean/loans_${rules.week}.csv` is matched
+  under the week the run will actually use.
 
 Parameters are optional. A chain without any runs each pipeline with its own settings.
 
-**Why.** A month-end chain is the same work every month with one value changed. Typing that value
+**Why.** A weekly chain is the same work every week with one value changed. Typing that value
 once, for the whole chain, is the only way to be sure every pipeline used the same one.
 
 **Rejected.** Silently letting the chain's value win with nothing shown. Refusing any rule a
@@ -180,13 +180,13 @@ page would skip them. Check still works, because it runs nothing.
 
 **Decided.**
 
-- `dantron-etl run month_end` checks the chain, prints the order and the hand-offs, and runs nothing.
+- `dantron-etl run weekly_report` checks the chain, prints the order and the hand-offs, and runs nothing.
 - `--write` runs it for real. As with one pipeline, it first lists everything every pipeline will
   write, and you type the chain's name to confirm. If anything changes between being shown and being
   run, the run is refused.
 - `--set name=value` changes a parameter for this run.
-- `--from clean_ledger` runs that pipeline and everything after it, for a rerun after a fix.
-  `--until revenue` runs that pipeline and everything before it. This is the same idea as `until` on
+- `--from clean_loans` runs that pipeline and everything after it, for a rerun after a fix.
+  `--until loans_by_branch` runs that pipeline and everything before it. This is the same idea as `until` on
   one pipeline.
 - Pipelines that do not depend on each other run side by side, each in its own process, up to
   `max_parallel` at a time. The default is 2. `max_parallel` is set in the chain file.
@@ -270,8 +270,8 @@ stale the moment someone edited the file. Building the flow each run cannot go s
 
 Each rule gets a test, and so does its mirror case:
 
-- Revenue reads what clean_customers writes without being after it: refused. The same with a table,
-  with `publish_tables`, and with a path that contains `${rules.period}`.
+- loans_by_branch reads what clean_members writes without being after it: refused. The same with a table,
+  with `publish_tables`, and with a path that contains `${rules.week}`.
 - The mirror: running after a pipeline that writes nothing you read is allowed and drawn dashed.
 - Two writers of one file: refused, whichever of them comes first in the file.
 - A parameter that no pipeline uses, and a parameter that two pipelines use: refused, and handed to

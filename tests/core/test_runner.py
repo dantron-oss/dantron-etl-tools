@@ -1326,7 +1326,7 @@ def _paired_frames() -> dict[PortRef, pl.DataFrame]:
 def _pairable_headers() -> pl.DataFrame:
     """Headers that pair with the cached split above, so neither side of the join comes out empty.
 
-    Both cached sides of the split have a partner here, which is what makes the pairing's answer a
+    Both cached sides of the split have a region here, which is what makes the pairing's answer a
     discriminator: whichever frame reaches its left port produces rows, and they are different rows.
     """
     return pl.DataFrame({"entry_id": [7, 8, 99], "header_code": ["A", "B", "Z"]})
@@ -1588,7 +1588,7 @@ class TestAMultiOutputStepIsCachedPortByPort:
         consumers the wrong one, and every assertion in the test above would pass. So this follows
         the rows: the pairing reads 'kept.true', and the entries that come out of it -- 7 and 8, and
         not 99 -- are the ones cached on that port and on no other. The headers were chosen so that
-        both sides have a partner, which means the wrong frame would produce rows too, and a
+        both sides have a region, which means the wrong frame would produce rows too, and a
         different set of them, rather than an empty result that could have come from anywhere.
         """
         spec = _spec()

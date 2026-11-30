@@ -113,20 +113,20 @@ def laid_out_example() -> WorkedExample:
     )
 
 
-_PER_PARTNER_PATH: Final[str] = f"{SCRATCH_TOKEN}/deductions_*.xlsx"
+_PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 
 def one_workbook_per_value_example() -> WorkedExample:
     return WorkedExample(
-        scenario="write one workbook per partner, each with the same tab",
+        scenario="write one workbook per region, each with the same tab",
         configuration={
-            "path": _PER_PARTNER_PATH,
-            "file_name_from": "partner",
-            "sheets": [{"port": "rows", "sheet": "Deductions", "formats": [{"type": "Float64", "format": "#,##0.00"}]}],
+            "path": _PER_REGION_PATH,
+            "file_name_from": "region",
+            "sheets": [{"port": "rows", "sheet": "Sales", "formats": [{"type": "Float64", "format": "#,##0.00"}]}],
         },
-        explanation="Two partners give two workbooks, deductions_Acme.xlsx and deductions_Birch.xlsx, each "
-        "with one tab named Deductions holding that partner's rows in the order they came. The 'partner' "
+        explanation="Two regions give two workbooks, sales_North.xlsx and sales_South.xlsx, each "
+        "with one tab named Sales holding that region's rows in the order they came. The 'region' "
         "column names the file and is not written into it.",
-        inputs=Ports({"rows": pl.DataFrame({"partner": ["Acme", "Birch", "Acme"], "amount": [120.0, 290.0, 15.5]})}),
+        inputs=Ports({"rows": pl.DataFrame({"region": ["North", "South", "North"], "amount": [120.0, 290.0, 15.5]})}),
         outputs=Ports(),
     )

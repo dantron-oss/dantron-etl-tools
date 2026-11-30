@@ -7,9 +7,33 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-11-30
+
+The library is on PyPI, and every example uses everyday names. Nothing a pipeline does changes.
+
+### Added
+
+- **The library is on PyPI.** Install it with `uv add dantron-etl-tools==0.11.1`, or
+  `pip install dantron-etl-tools`. Installing from GitHub still works. README.md's links and picture
+  are full addresses, so they work on PyPI's page too.
+
+### Changed
+
+- **The demo project is now a lending library's weekly report**, in `examples/library/`. It has the
+  same parts as before: four pipelines that count a branch's loans for one
+  week and set aside the loans on cards not on the member list, a chain with the week as its
+  parameter, and an action whose script checks the week before running the chain and records it
+  after. Its script prints paths with forward slashes on every system. [The tour](docs/tour.md) and
+  its pictures are taken from it.
+
+- **Examples use everyday names.** The chain and action examples in the docs follow the same weekly
+  library report, and the examples in the help of `read_excel`, `write_csv` and `write_excel` write
+  one file per region and read sales files. Only example text changed: no setting, port or result
+  did.
+
 ## [0.11.0] - 2026-11-30
 
-Finance staff can now start a project's real runs from the viewer instead of a terminal. Nothing an
+People who do not use a terminal can now start a project's real runs from the viewer. Nothing an
 existing pipeline or chain does changes, and no figure moves.
 
 ### Added
@@ -33,10 +57,10 @@ existing pipeline or chain does changes, and no figure moves.
   to the Makefile, and makes sure saved runs are ignored by git. It never overwrites a file, and says
   what it left alone. `dantron-etl new` now writes a Makefile too, so `make viewer` opens the viewer.
 
-- **A demo project and a tour of the viewer.** `examples/month_end/` is a complete month-end close to
-  try: four pipelines, a chain, and an action whose script checks the month before running the
-  chain and records it after. [The tour](docs/tour.md) shows each page of the viewer with
-  screenshots taken from that project.
+- **A demo project and a tour of the viewer.** A complete project to try: four pipelines, a chain,
+  and an action whose script checks its input before running the chain and records the run after.
+  [The tour](docs/tour.md) shows each page of the viewer with screenshots taken from it. 0.11.1
+  replaced this demo with the lending library one.
 
 ### Changed
 
@@ -51,15 +75,15 @@ does changes, and no figure moves, except that a chain parameter's number is now
 
 ### Added
 
-- **`read_excel` can find the header row by what it holds.** `header_row_containing: [Client Name,
-  Deduction Amount]` makes the header the first row holding every heading listed, in any column. It
+- **`read_excel` can find the header row by what it holds.** `header_row_containing: [Store Name,
+  Sales Total]` makes the header the first row holding every heading listed, in any column. It
   is for a client file whose title block is a different height each time, where `skip_rows` would
   read the wrong row. A sheet with no such row is refused, and a near miss in capitals or spaces is
   named.
 
-- **A list parameter takes several values in one run, written `A;B`.** `--set partners="A;B"` gives
+- **A list parameter takes several values in one run, written `A;B`.** `--set regions="A;B"` gives
   a chain parameter whose default is a list the two values, used in a pipeline as
-  `[partner] in ${rules.partners}`. `[A, B]` still works. Each value is read as the kind the
+  `[region] in ${rules.regions}`. `[A, B]` still works. Each value is read as the kind the
   default's values are.
 
 - **`read_csv` and `read_excel` can read every file a pattern matches.** `paths_matching:
@@ -71,7 +95,7 @@ does changes, and no figure moves, except that a chain parameter's number is now
   pattern as every file it could match when it checks the order.
 
 - **`write_excel` and `write_csv` can write one file per value of a column.** `file_name_from:
-  file_name` with `path: output/partners/*.xlsx` writes one workbook per value, the value taking the
+  file_name` with `path: output/regions/*.xlsx` writes one workbook per value, the value taking the
   place of the `*`; the column is not written into the files. `write_excel` writes the one tab its
   sheet entry names, from the template if there is one. Before any file is written, every value is
   checked as a safe file name (no `/`, `..`, blank, or names that differ only in capitals), every
@@ -102,9 +126,9 @@ does changes, and no figure moves, except that a chain parameter's number is now
 
 ### Changed
 
-- **A list rule may be empty.** `--set partners=`, or `partners: []` in a rules file, used to be
+- **A list rule may be empty.** `--set regions=`, or `regions: []` in a rules file, used to be
   refused. It is now written `in ()`, which keeps no row, while `not in ()` keeps every row with a
-  value. A week with no partners to catch up is a normal week. `read_table`'s `where` accepts it too.
+  value. A week with no regions to add is a normal week. `read_table`'s `where` accepts it too.
 
 ## [0.9.0] - 2026-11-29
 
@@ -529,7 +553,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.8.0...v0.9.0
