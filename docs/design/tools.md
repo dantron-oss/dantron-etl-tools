@@ -407,6 +407,30 @@ a collision taken quietly destroys a column and reports success. There is no ove
 from the configuration. A start that fits but would pass the ceiling part way down depends on the row
 count, so it is refused when the frame arrives; left alone it would wrap to large negative numbers.
 
+## list_to_rows
+
+**Why a tool.** Every other tool works on rows it is given, so a list typed for one run had to borrow
+another table's rows: split the same text on each of them, then drop the copies and the borrowed
+columns. A reader then saw 24 rows for one typed name. Starting a table is a change to the frame's
+shape that no function and no pair of tools can make, which is what makes it a tool.
+
+**Nothing typed is zero rows, not a refusal.** "No names this run" is a normal setting. The columns
+are declared even with no rows, so a later join finds nothing rather than failing on a missing
+column. The whole text being empty or spaces counts as nothing typed whatever `drop_blank` says,
+because splitting `''` would otherwise give one empty item.
+
+**Neither `text` nor `values` is refused.** A rule left blank in a settings file arrives as null, the
+same as a field never written. The tool cannot tell the two apart, and treating a forgotten field as
+"nothing typed" would give zero rows and a clean run: the quiet failure this library refuses. So both
+are refused, and the message says to write `''` or `[]`.
+
+**Items in `values` must be text.** A date or number turned into text here would be spelled one way
+by YAML and another by the author. Refusing it keeps the conversion in a `cast_columns` step someone
+can read.
+
+**`separator` has no default in the template.** It is refused alongside `values`, which can only be
+told from a separator the author wrote if nothing fills it in. Left out, it means `;`.
+
 ## formula
 
 **A list of `{name, value, replace}` entries, not one `[out] = expr` string.** A single string would
