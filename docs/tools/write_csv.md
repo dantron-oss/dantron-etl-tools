@@ -18,6 +18,7 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 | `path` | string | required |  | The file to write. It must end in .csv or .tsv. |
 | `delimiter` | string | default `,` |  | The character between fields. Left out, a comma. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path'. |
+| `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each file. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
 | `allow_empty` | boolean | default `false` |  | Set true to write a table with no rows as a file with only the header. |
 | `file_name_from` | string | optional |  | Write one file per value of this column: each value takes the place of the '*' in 'path'. Left out, one file. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
@@ -32,6 +33,7 @@ More on some settings:
 
 ## Notes
 
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - A file already at 'path' is refused unless 'overwrite' is true. 'overwrite: true' with no file there is fine.
 - The file is UTF-8 with no byte order mark, and lines end with a line feed. Neither can be changed: unlike reading, writing chooses rather than discovers.
 - A null and empty text are both written as an empty field, and read_csv reads both back as null. That difference is lost.

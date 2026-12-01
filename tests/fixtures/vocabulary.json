@@ -2360,6 +2360,17 @@
           "non_empty": true,
           "required": true,
           "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
         }
       },
       "input_ports": [
@@ -2407,6 +2418,17 @@
           "items": null,
           "non_empty": true,
           "required": true,
+          "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
           "type": "string"
         },
         "sheets": {
@@ -7550,6 +7572,17 @@
           "items": null,
           "non_empty": true,
           "required": true,
+          "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
           "type": "string"
         }
       },

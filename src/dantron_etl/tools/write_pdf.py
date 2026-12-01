@@ -28,6 +28,7 @@ from ..authoring import (
     compile_for,
     require_columns,
 )
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows, write_file
 from ._files import refuse_to_overwrite, require_output_folder
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, name_key, named, split
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
@@ -96,6 +97,7 @@ class WritePdf:
                 default=False,
             ),
             "overwrite": ConfigField(type="boolean", description="Set true to replace a file already there.", default=False),
+            PERMISSIONS: permissions_field("each PDF"),
             "page_size": ConfigField(type="string", description="'letter' or 'a4'.", default="letter", enum=_PAGE_SIZES),
             "orientation": ConfigField(type="string", description="'portrait' or 'landscape'.", default="portrait", enum=_ORIENTATIONS),
             "margin": ConfigField(type="number", description="The margin on every side, in inches.", default=0.5),
@@ -213,6 +215,7 @@ class WritePdf:
             ),
             examples=(_invoice_example(),),
             notes=(
+                OWNER_ONLY_NOTE,
                 "A number column is written as its 'formats' rule says: decimal places, digits grouped "
                 "in threes, and text before or after, such as '$'. A decimal column with no rule is "
                 "refused rather than drawn as 1260.0; a whole number column with none is written as it is.",
@@ -251,7 +254,8 @@ class WritePdf:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a path that is not a PDF, a logo that is missing with nothing to draw instead, and a
-        block whose settings do not fit its kind."""
+        block whose settings do not fit its kind, and owner-only permissions on Windows."""
+        refuse_owner_only_on_windows("write_pdf", config)
         path, column = config["path"], config.get(FILE_NAME_FROM)
         if not path.lower().endswith(".pdf"):
             raise ConfigError(f"write_pdf writes .pdf files; got path '{path}'")
@@ -323,7 +327,7 @@ class WritePdf:
         if config.get(FILE_NAME_FROM) is not None and config[CLEAR_MATCHING_FILES]:
             clear(config["path"])
         for path, data in documents:
-            Path(path).write_bytes(data)
+            write_file(path, data, config)
         return Ports({WRITTEN_PORT: receipt([(path, WRITTEN) for path, _ in documents])})
 
 

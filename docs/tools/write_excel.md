@@ -372,6 +372,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
+| `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each workbook. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
 | `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
 | `text_styles` | object | optional |  | Changes to the named text styles of title rows, notes and labels, for this workbook: such as {note: {font_colour: '#404040'}, h2: {size: 11}}. |
 | `text_styles.h1` | object | optional |  | Changes to h1. |
@@ -458,6 +459,7 @@ More on some settings:
 
 ## Notes
 
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - The template is only read. A 'path' naming the same file as the template is refused.
 - The file already at 'path' is never read. Each run builds the workbook again from the template, or from nothing, so a tab the flow stops writing does not linger.
 - A file already at 'path', or a template tab that a sheet entry names, is refused unless 'overwrite' is true.

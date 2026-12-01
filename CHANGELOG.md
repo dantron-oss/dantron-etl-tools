@@ -15,6 +15,9 @@ things; each such release says how to upgrade.
 - **formula `places`** writes a column as an exact Decimal with those places, so a typed-in `0.00`
   stacks under a Decimal column without a cast_columns step. A value that does not fit without
   rounding stops the run.
+- **`permissions: owner_only` on write_excel, write_csv and write_pdf**, as on package_files: only
+  the account that ran the flow can open each file, from the moment it is made, including a file
+  overwritten that others could read before. Refused on Windows.
 
 ### Fixed
 

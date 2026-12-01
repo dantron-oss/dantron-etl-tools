@@ -23,6 +23,7 @@ from ..authoring import (
     WorkedExample,
     scratch_path,
 )
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, opened_for_writing, permissions_field, refuse_owner_only_on_windows
 from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, named, split
@@ -63,6 +64,7 @@ class WriteCsv:
                 description="Set true to allow replacing a file already at 'path'.",
                 default=False,
             ),
+            PERMISSIONS: permissions_field("each file"),
             "allow_empty": ConfigField(
                 type="boolean",
                 description="Set true to write a table with no rows as a file with only the header.",
@@ -91,6 +93,7 @@ class WriteCsv:
             ),
             examples=(_plain_write_example(), _overwrite_example(), _one_file_per_report_example()),
             notes=(
+                OWNER_ONLY_NOTE,
                 "A file already at 'path' is refused unless 'overwrite' is true. 'overwrite: true' with "
                 "no file there is fine.",
                 "The file is UTF-8 with no byte order mark, and lines end with a line feed. Neither can "
@@ -136,7 +139,9 @@ class WriteCsv:
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
-        """Refuse the wrong extension, a bad delimiter, a missing folder, and an overwrite not allowed."""
+        """Refuse the wrong extension, a bad delimiter, a missing folder, an overwrite not allowed, and
+        owner-only permissions on Windows."""
+        refuse_owner_only_on_windows("write_csv", config)
         path = config["path"]
         if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
             raise ConfigError(f"write_csv only writes {' or '.join(_ACCEPTED_EXTENSIONS)} files; got path '{path}'")
@@ -178,17 +183,17 @@ class WriteCsv:
         frame = inputs["rows"]
         column = config.get(FILE_NAME_FROM)
         if column is None:
-            _write_csv(frame, config["path"], config["delimiter"])
+            _write_csv(frame, config["path"], config)
             return Ports({"rows": frame, WRITTEN_PORT: receipt([(config["path"], WRITTEN)])})
         files = split("write_csv", frame, column, config["path"], "rows")
         if config[CLEAR_MATCHING_FILES]:
             clear(config["path"])
         for _, file, rows in files:
-            _write_csv(rows, str(file), config["delimiter"])
+            _write_csv(rows, str(file), config)
         return Ports({"rows": frame, WRITTEN_PORT: receipt([(named(config["path"], value), WRITTEN) for value, _, _ in files])})
 
 
-def _write_csv(frame: pl.DataFrame, path: str, delimiter: str) -> None:
+def _write_csv(frame: pl.DataFrame, path: str, config: Mapping[str, Any]) -> None:
     """Write `frame` to `path`, with empty text written exactly like a null.
 
     polars quotes an empty string to tell it from a null; this format does not keep that difference, so a
@@ -200,7 +205,8 @@ def _write_csv(frame: pl.DataFrame, path: str, delimiter: str) -> None:
         to_write = frame.with_columns(
             pl.when(pl.col(name) == "").then(None).otherwise(pl.col(name)).alias(name) for name in string_columns
         )
-    to_write.write_csv(path, separator=delimiter)
+    with opened_for_writing(path, config) as out:
+        to_write.write_csv(out, separator=config["delimiter"])
 
 
 def _unsupported_dtype_reason(dtype: pl.DataType) -> str | None:

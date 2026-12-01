@@ -34,6 +34,7 @@ from ._spreadsheet import (
     past_cell_digits,
     unsupported_dtype_reason,
 )
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
 from ._files import refuse_to_overwrite, require_output_folder
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits
 from ._workbook_checks import (
@@ -345,6 +346,7 @@ class WriteExcel:
                 "tab that a sheet entry names.",
                 default=False,
             ),
+            PERMISSIONS: permissions_field("each workbook"),
             FILE_NAME_FROM: ConfigField(
                 type="string",
                 description="Write one workbook per value of this column: each value takes the place of "
@@ -392,6 +394,7 @@ class WriteExcel:
                 one_workbook_per_value_example(),
             ),
             notes=(
+                OWNER_ONLY_NOTE,
                 "The template is only read. A 'path' naming the same file as the template is refused.",
                 "The file already at 'path' is never read. Each run builds the workbook again from "
                 "the template, or from nothing, so a tab the flow stops writing does not linger.",
@@ -641,9 +644,11 @@ class WriteExcel:
         """Refuse what the configuration and the disk can show is wrong, before any workbook opens.
 
         That is: a path that is not .xlsx, a bad tab name, a tab or port named twice, a bad format or layout
-        rule, a missing template or one equal to `path`, and a file already at `path` without `overwrite`.
+        rule, a missing template or one equal to `path`, a file already at `path` without `overwrite`, and
+        owner-only permissions on Windows.
         A port named twice is also refused by the loader; it is checked here too for a tool run on its own.
         """
+        refuse_owner_only_on_windows("write_excel", config)
         path = config["path"]
         require_xlsx_path("write_excel", path)
 
@@ -1146,7 +1151,7 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
                 firsts.append(worksheet)
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
-        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values)
+        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
 
 
 def _skipped(config: Mapping[str, Any], book: Book) -> bool:

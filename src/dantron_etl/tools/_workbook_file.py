@@ -9,10 +9,10 @@ import re
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Final
 
 from ..authoring import ConfigError
+from ._file_access import write_file
 
 
 @contextmanager
@@ -50,7 +50,9 @@ _MODIFIED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:modified\b[^>]*>[^<
 _CREATED: Final[re.Pattern[bytes]] = re.compile(rb"(<dcterms:created\b[^>]*>)([^<]*)(</dcterms:created>)")
 
 
-def save_stable(book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+def save_stable(
+    book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, Any]] | None = None, access: Mapping[str, Any] | None = None
+) -> None:
     """Save `book` to `path` so the same rows and settings always give the same bytes.
 
     openpyxl stamps the save time into the workbook and onto every part of the zip file. Both are
@@ -78,7 +80,7 @@ def save_stable(book: Any, path: str, *, template: str | None, saved_values: Map
             part.compress_type = zipfile.ZIP_DEFLATED
             part.external_attr = 0o600 << 16
             out.writestr(part, data)
-    Path(path).write_bytes(stable.getvalue())
+    write_file(path, stable.getvalue(), access or {})
 
 
 def _sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:
