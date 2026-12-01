@@ -1004,7 +1004,7 @@ class TestTwoStepsOfOneConfigDerivedTool:
 #: ``read_table`` is the third: it reads a ``keys`` port only when its ``where_in`` asks for rows
 #: matching keys from an earlier step, and nothing otherwise. Its coverage is in
 #: ``tests/tools/test_read_table_keys.py``.
-SHIPPED_TOOLS_THAT_DERIVE_THEIR_PORTS: frozenset[str] = frozenset({"write_excel", "publish_tables", "read_table", "package_files"})
+SHIPPED_TOOLS_THAT_DERIVE_THEIR_PORTS: frozenset[str] = frozenset({"write_excel", "publish_tables", "read_table", "package_files", "write_pdf"})
 
 
 class TestTheShippedCatalogIsCheckedNotExcused:

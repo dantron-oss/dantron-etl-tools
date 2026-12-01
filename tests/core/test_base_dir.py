@@ -87,4 +87,5 @@ def test_every_file_reading_and_writing_tool_marks_its_path_fields() -> None:
         "write_csv": ["path"],
         "write_excel": ["path", "template"],
         "package_files": ["folder"],
+        "write_pdf": ["logo", "path"],
     }

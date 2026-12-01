@@ -1060,6 +1060,27 @@ carry the time of the run, and the same run twice would then differ.
 **'must_contain' reads the name, not the content.** A stale file is nearly always named for its
 period, and reading inside a workbook or a PDF for text is a parser per kind of file.
 
+## write_pdf
+
+**The PDF only draws.** Every figure, rate and total comes from a port; the renderer scripts this
+replaces had calculations hidden in them, which a reader of the run could not see. The spec's 'grid'
+block, which turned lines and periods into a grid, is left out: that is cross_tab's job, and a
+reshape inside a writer has no step on the drawn page.
+
+**Numbers are written as stated.** A PDF shows text, so a figure becomes text somewhere. It is done
+with the expression language's format_number, so there is one way to write a number in the
+library, and a decimal column with no rule is refused rather than drawn as 1260.0. A minus goes
+before the prefix: -$40.00.
+
+**reportlab is a dependency, not an extra.** Every tool's worked example runs in the catalog check,
+wherever the package is installed; an optional extra would fail that check for anyone without it.
+It is still imported only when a PDF is drawn. Its `invariant` setting keeps the creation time and
+document id out of the file, so the same rows give the same bytes. The standard Helvetica fonts are
+used, so no font file has to ship.
+
+**Too wide is refused, not cut.** A table is drawn smaller, down to 6 points, and then refused,
+naming it; a column drawn off the page is a figure nobody sees.
+
 ## write_csv
 
 **A sibling of write_excel, not a format switch.** A text file has no row limit, no cell holding a

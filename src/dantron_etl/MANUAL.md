@@ -233,7 +233,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-35 tools, by category:
+36 tools, by category:
 
 | category | tools |
 |---|---|
@@ -243,7 +243,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
-| `output` | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_table` |
+| `output` | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 "Preparation" selects among what is already there. "Transform" produces something that was not.
 

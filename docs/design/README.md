@@ -147,6 +147,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [read_csv](tools.md#read_csv)
 - [read_excel](tools.md#read_excel)
 - [package_files](tools.md#package_files)
+- [write_pdf](tools.md#write_pdf)
 - [write_csv](tools.md#write_csv)
 - [read_table](tools.md#read_table)
 - [One file per value (write_csv and write_excel)](tools.md#one-file-per-value-write_csv-and-write_excel)

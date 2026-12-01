@@ -38,6 +38,9 @@ dependencies = [
     "fastexcel>=0.21.0",
     # write_excel fills a template workbook without flattening it, which needs openpyxl.
     "openpyxl>=3.1.0",
+    # write_pdf draws invoices and statements. Required, not an extra: every tool's worked example
+    # runs in the catalog check, wherever the package is installed.
+    "reportlab>=4.0",
     "PyYAML>=6.0.0",
 ]
 
@@ -51,6 +54,7 @@ postgres = [
 # ruff is pinned exactly because lint is the gate and a new ruff brings new default rules.
 # Raise the pin on purpose, and fix what the new version finds in the same change.
 dev = [
+    "pypdf>=4.0",
     "pytest>=8.0.0",
     "ruff==0.14.0",
 ]
