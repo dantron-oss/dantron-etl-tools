@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-01
+
+Pipelines can now produce their finished deliverables themselves: styled and laid-out workbooks
+with checked formulas, PDF invoices and statements, and a checked folder to send. Existing
+pipelines run as before. reportlab is a new dependency.
+
 ### Added
 
 - **write_excel styles a tab the way a finished deliverable looks.** On a sheet entry: `font`
@@ -671,7 +677,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...v0.11.3
