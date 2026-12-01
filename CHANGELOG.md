@@ -7,6 +7,13 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **write_pdf lays out a period grid.** Format rules by `type` as well as `column`, and per row with
+  `when`; `percent`; `zero_text` and `empty_text` such as "-"; `cell_styles` for one column of the
+  rows picked; single rules with `line_above` and `line_below` on a row or a cell, at a
+  `line_weight`; and column `widths` in inches.
+
 ## [0.14.2] - 2026-12-01
 
 The last layout points for real workbooks, and every journal and summary example made synthetic.
