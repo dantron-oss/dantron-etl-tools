@@ -15,6 +15,7 @@ from typing import Any, Final
 
 import polars as pl
 
+from ..column_types import DECLARED_TYPES
 from ..authoring import (
     REGISTRY,
     SCRATCH_TOKEN,
@@ -65,7 +66,17 @@ class WritePdf:
             "bold": ConfigField(type="boolean", description="Bold text."),
             "fill": ConfigField(type="string", description="A background colour, as '#RRGGBB'."),
             "font_colour": ConfigField(type="string", description="The text colour, as '#RRGGBB'."),
-            "box": ConfigField(type="boolean", description="A line around the row."),
+            "box": ConfigField(type="boolean", description="A line around the row or cell."),
+            "line_above": ConfigField(type="boolean", description="A line above the row or cell."),
+            "line_below": ConfigField(type="boolean", description="A line below the row or cell."),
+            "line_weight": ConfigField(
+                type="number",
+                description="How thick this rule's lines and box are, in points. Left out, 0.75 for a line and 1 for a box.",
+            ),
+        }
+        aim = {
+            "column": ConfigField(type="string", description="One column.", non_empty=True),
+            "type": ConfigField(type="string", description="Every column of this type, such as Float64.", enum=DECLARED_TYPES),
         }
         return {
             "path": ConfigField(
@@ -141,8 +152,17 @@ class WritePdf:
                                 type="object",
                                 description="One column's numbers.",
                                 fields={
-                                    "column": ConfigField(type="string", description="The column.", required=True, non_empty=True),
+                                    **aim,
+                                    "when": ConfigField(
+                                        type="string",
+                                        description="A true/false column: the rule holds only on rows where it is true, "
+                                        "and beats a rule without one there. The column is not drawn.",
+                                        non_empty=True,
+                                    ),
                                     "decimals": ConfigField(type="integer", description="Decimal places.", required=True),
+                                    "percent": ConfigField(type="boolean", description="Show 0.3 as 30% (times 100, with '%')."),
+                                    "zero_text": ConfigField(type="string", description="What a zero shows as, such as '-'."),
+                                    "empty_text": ConfigField(type="string", description="What an empty value shows as, such as '-'."),
                                     "thousands": ConfigField(type="boolean", description="Group digits in threes with ','. Left out, true."),
                                     "prefix": ConfigField(type="string", description="Text before the number, such as '$'."),
                                     "suffix": ConfigField(type="string", description="Text after the number, such as ' USD'."),
@@ -156,6 +176,25 @@ class WritePdf:
                                 type="object",
                                 description="One rule.",
                                 fields={"when": ConfigField(type="string", description="The true/false column.", required=True, non_empty=True), **style},
+                            ),
+                        ),
+                        "cell_styles": ConfigField(
+                            type="array",
+                            description="With 'table': styles for one column, or every column of a type, on every row or "
+                            "where a true/false column is true. A cell style beats a row style.",
+                            items=ConfigField(
+                                type="object",
+                                description="One rule.",
+                                fields={**aim, "when": ConfigField(type="string", description="The true/false column.", non_empty=True), **style},
+                            ),
+                        ),
+                        "widths": ConfigField(
+                            type="array",
+                            description="With 'table': column widths in inches. Left out, a column is as wide as its text.",
+                            items=ConfigField(
+                                type="object",
+                                description="One rule.",
+                                fields={**aim, "inches": ConfigField(type="number", description="The width, in inches.", required=True)},
                             ),
                         ),
                     },
@@ -178,6 +217,16 @@ class WritePdf:
                 "in threes, and text before or after, such as '$'. A decimal column with no rule is "
                 "refused rather than drawn as 1260.0; a whole number column with none is written as it is.",
                 "A minus sign goes before the prefix: -$40.00.",
+                "A 'formats' rule names one 'column', or a 'type' to reach every column of it, such as the "
+                "period columns a cross_tab made. A rule with 'when' holds on the rows that column picks and "
+                "beats one without: whole numbers on a count row, percentages on a rate row. A column rule "
+                "beats a type rule.",
+                "'percent: true' shows 0.3 as 30.0%. 'zero_text' and 'empty_text' show a zero or an empty "
+                "value as other text, such as '-'.",
+                "'line_above' and 'line_below' draw one rule over a row ('row_styles') or a single cell "
+                "('cell_styles'); 'line_weight' sets its thickness in points. A cell style beats a row style.",
+                "'widths' fixes a column's width in inches; columns without one fit their text. Fixed widths "
+                "too wide for the page are refused rather than cut.",
                 "Dates are written YYYY-MM-DD. A true/false column is refused unless it only picks rows "
                 "for 'row_styles', where it is not drawn.",
                 "To lay out a grid of lines by period, make it with cross_tab first and draw the wide "
@@ -229,16 +278,35 @@ class WritePdf:
         for index, block in enumerate(config["blocks"]):
             where = f"block {index + 1} (port {block['port']!r})"
             if block["kind"] == "text":
-                stray = [name for name in ("headings", "font_size", "formats", "row_styles") if block.get(name) is not None]
+                stray = [name for name in ("headings", "font_size", "formats", "row_styles", "cell_styles", "widths") if block.get(name) is not None]
                 if stray:
                     raise ConfigError(f"write_pdf was given {', '.join(map(repr, stray))} on {where}, a text block; those are for a table.")
             size = block.get("font_size")
             if size is not None and not _SMALLEST_FONT <= size <= 40:
                 raise ConfigError(f"write_pdf was given 'font_size' {size} on {where}; give {_SMALLEST_FONT:g} to 40.")
+            for field in ("formats", "cell_styles", "widths"):
+                seen: set[tuple[Any, Any, Any]] = set()
+                for rule in block.get(field) or ():
+                    aimed = [name for name in ("column", "type") if rule.get(name) is not None]
+                    if len(aimed) != 1:
+                        raise ConfigError(
+                            f"write_pdf was given a {field!r} rule on {where} with {'both' if aimed else 'neither'} of 'column' "
+                            f"and 'type'; give one."
+                        )
+                    key = (rule.get("column"), rule.get("type"), rule.get("when"))
+                    if field != "cell_styles" and key in seen:
+                        raise ConfigError(f"write_pdf was given two {field!r} rules for the same {aimed[0]} on {where}; keep one.")
+                    seen.add(key)
             for rule in block.get("formats") or ():
                 if not 0 <= rule["decimals"] <= 10:
                     raise ConfigError(f"write_pdf was given 'decimals' {rule['decimals']} on {where}; give 0 to 10.")
-            for rule in block.get("row_styles") or ():
+            for rule in block.get("widths") or ():
+                if not 0 < rule["inches"] <= 20:
+                    raise ConfigError(f"write_pdf was given a width of {rule['inches']} inches on {where}; give more than 0 and at most 20.")
+            for rule in [*(block.get("row_styles") or ()), *(block.get("cell_styles") or ())]:
+                weight = rule.get("line_weight")
+                if weight is not None and not 0 < weight <= 5:
+                    raise ConfigError(f"write_pdf was given 'line_weight' {weight} on {where}; give more than 0 and at most 5 points.")
                 for name in ("fill", "font_colour"):
                     colour = rule.get(name)
                     if colour is not None and (len(colour) != _COLOUR_LENGTH or not colour.startswith("#")):
@@ -420,55 +488,115 @@ def _table(block: Mapping[str, Any], frame: pl.DataFrame, width: float, where: s
     from reportlab.lib import colors
     from reportlab.platypus import Table, TableStyle
 
-    when = [rule["when"] for rule in block.get("row_styles") or ()]
-    require_columns(frame, when, "row_styles", block["port"])
+    when = list(dict.fromkeys(rule["when"] for field in ("row_styles", "cell_styles", "formats") for rule in block.get(field) or () if rule.get("when")))
+    require_columns(frame, when, "when", block["port"])
     for column in when:
         if frame.schema[column] != pl.Boolean:
             raise ConfigError(f"write_pdf needs 'when' column {column!r} in {where} to be true/false; it holds {frame.schema[column]}")
     drawn = frame.drop(when)
-    formats = {rule["column"]: rule for rule in block.get("formats") or ()}
-    missing = [column for column in formats if column not in drawn.columns]
-    if missing:
-        raise ConfigError(f"write_pdf was given formats for {', '.join(map(repr, missing))} in {where}, which it does not draw; it draws: {', '.join(drawn.columns)}")
+    for field in ("formats", "cell_styles", "widths"):
+        missing = [rule["column"] for rule in block.get(field) or () if rule.get("column") is not None and rule["column"] not in drawn.columns]
+        if missing:
+            raise ConfigError(f"write_pdf was given {field!r} for {', '.join(map(repr, missing))} in {where}, which it does not draw; it draws: {', '.join(drawn.columns)}")
     cells: list[list[str]] = []
     right: list[bool] = []
     for column in drawn.columns:
-        texts, is_number = _as_text(drawn[column], formats.get(column), f"column {column!r} in {where}")
+        texts, is_number = _column_text(drawn[column], frame, block.get("formats") or (), f"column {column!r} in {where}")
         cells.append(texts)
         right.append(is_number)
     headings = block.get("headings", True) is not False
     data = ([list(drawn.columns)] if headings else []) + [list(row) for row in zip(*cells, strict=True)] if cells else []
     offset = 1 if headings else 0
+    inches = _reached(drawn, [rule for rule in block.get("widths") or () if rule.get("type")]) | _reached(drawn, [rule for rule in block.get("widths") or () if rule.get("column")])
+    widths = [inches[name]["inches"] * 72 if name in inches else None for name in drawn.columns]
     size = block.get("font_size") or _DEFAULT_FONT
     while True:
-        table = Table(data or [[""]], repeatRows=1 if headings else 0, hAlign="LEFT")
+        table = Table(data or [[""]], repeatRows=1 if headings else 0, hAlign="LEFT", colWidths=widths if any(widths) else None)
         commands: list[Any] = [("FONT", (0, 0), (-1, -1), "Helvetica", size), ("VALIGN", (0, 0), (-1, -1), "TOP")]
         if headings:
             commands += [("FONT", (0, 0), (-1, 0), "Helvetica-Bold", size), ("LINEBELOW", (0, 0), (-1, 0), 0.75, colors.black)]
         commands += [("ALIGN", (index, 0), (index, -1), "RIGHT") for index, flag in enumerate(right) if flag]
         for rule in block.get("row_styles") or ():
             for index in frame[rule["when"]].fill_null(False).arg_true().to_list():
-                row = index + offset
-                if rule.get("bold"):
-                    commands.append(("FONT", (0, row), (-1, row), "Helvetica-Bold", size))
-                if rule.get("fill"):
-                    commands.append(("BACKGROUND", (0, row), (-1, row), colors.HexColor(rule["fill"])))
-                if rule.get("font_colour"):
-                    commands.append(("TEXTCOLOR", (0, row), (-1, row), colors.HexColor(rule["font_colour"])))
-                if rule.get("box"):
-                    commands.append(("BOX", (0, row), (-1, row), 1, colors.black))
+                commands += _style_commands(rule, (0, index + offset), (-1, index + offset), size)
+        cell_rules = block.get("cell_styles") or ()
+        # A type rule first, then a column rule, so the column rule wins whatever the order written.
+        for rule in [r for r in cell_rules if r.get("type")] + [r for r in cell_rules if r.get("column")]:
+            rows = frame[rule["when"]].fill_null(False).arg_true().to_list() if rule.get("when") else range(frame.height)
+            for name in _reached(drawn, [rule]):
+                column = drawn.columns.index(name)
+                for index in rows:
+                    commands += _style_commands(rule, (column, index + offset), (column, index + offset), size)
         table.setStyle(TableStyle(commands))
         drawn_width, _ = table.wrap(width, 10_000)
         if drawn_width <= width:
             return table
-        if size <= _SMALLEST_FONT:
+        if size <= _SMALLEST_FONT or all(widths):
             raise DataError(
-                f"write_pdf cannot fit {where} on the page: at {_SMALLEST_FONT:g} points it is {drawn_width / 72:.1f} inches "
-                f"wide, and the page leaves {width / 72:.1f}. Draw fewer columns, or use orientation: landscape",
+                f"write_pdf cannot fit {where} on the page: it is {drawn_width / 72:.1f} inches wide, and the page leaves "
+                f"{width / 72:.1f}. Draw fewer or narrower columns, or use orientation: landscape",
                 offending=None,
                 total=frame.height,
             )
         size = max(_SMALLEST_FONT, size - 0.5)
+
+
+def _style_commands(rule: Mapping[str, Any], start: tuple[int, int], end: tuple[int, int], size: float) -> list[Any]:
+    """The table commands for one style over the cells from `start` to `end`."""
+    from reportlab.lib import colors
+
+    commands: list[Any] = []
+    if rule.get("bold"):
+        commands.append(("FONT", start, end, "Helvetica-Bold", size))
+    if rule.get("fill"):
+        commands.append(("BACKGROUND", start, end, colors.HexColor(rule["fill"])))
+    if rule.get("font_colour"):
+        commands.append(("TEXTCOLOR", start, end, colors.HexColor(rule["font_colour"])))
+    weight = rule.get("line_weight")
+    if rule.get("box"):
+        commands.append(("BOX", start, end, weight or 1, colors.black))
+    if rule.get("line_above"):
+        commands.append(("LINEABOVE", start, end, weight or 0.75, colors.black))
+    if rule.get("line_below"):
+        commands.append(("LINEBELOW", start, end, weight or 0.75, colors.black))
+    return commands
+
+
+def _reached(drawn: pl.DataFrame, rules: Any) -> dict[str, Mapping[str, Any]]:
+    """The columns each rule reaches, by its 'column', or by its 'type' as write_excel's rules do."""
+    from ._workbook_rules import resolve_rules
+
+    reached: dict[str, Mapping[str, Any]] = {}
+    for rule in rules:
+        for name in resolve_rules(drawn.schema, [{"type": rule.get("type"), "column": rule.get("column")}]):
+            reached[name] = rule
+    return reached
+
+
+def _column_text(column: pl.Series, frame: pl.DataFrame, rules: Any, where: str) -> tuple[list[str], bool]:
+    """A column written as text: by its rule without 'when' (a column rule beats a type rule), then on
+    the rows each 'when' picks by that rule. A decimal cell no rule reaches is refused."""
+    name = column.name
+    single = column.to_frame()
+    plain = [rule for rule in rules if not rule.get("when")]
+    base = (_reached(single, [r for r in plain if r.get("type")]) | _reached(single, [r for r in plain if r.get("column")])).get(name)
+    picked = [rule for rule in rules if rule.get("when")]
+    overrides = [r for r in picked if r.get("type")] + [r for r in picked if r.get("column")]
+    overrides = [rule for rule in overrides if name in _reached(single, [rule])]
+    covered = pl.Series([base is not None] * frame.height, dtype=pl.Boolean)
+    for rule in overrides:
+        covered = covered | frame[rule["when"]].fill_null(False)
+    if column.dtype.is_numeric() and (column.dtype.is_float() or isinstance(column.dtype, pl.Decimal)) and not covered.all():
+        raise ConfigError(
+            f"write_pdf needs a 'formats' rule for the decimal {where} on every row, so it is not drawn as 1260.0; give its "
+            f"decimals, such as {{column: {name}, decimals: 2, prefix: '$'}}"
+        )
+    texts, is_number = _as_text(column, base, where) if base is not None or not overrides else ([""] * frame.height, True)
+    for rule in overrides:
+        alternative, _ = _as_text(column, rule, where)
+        for index in frame[rule["when"]].fill_null(False).arg_true().to_list():
+            texts[index] = alternative[index]
+    return texts, is_number
 
 
 def _as_text(column: pl.Series, rule: Mapping[str, Any] | None, where: str) -> tuple[list[str], bool]:
@@ -476,21 +604,20 @@ def _as_text(column: pl.Series, rule: Mapping[str, Any] | None, where: str) -> t
     dtype = column.dtype
     if dtype.is_numeric():
         if rule is None:
-            if dtype.is_float() or isinstance(dtype, pl.Decimal):
-                raise ConfigError(
-                    f"write_pdf needs a 'formats' rule for the decimal {where}, so it is not drawn as 1260.0; give its "
-                    f"decimals, such as {{column: {column.name}, decimals: 2, prefix: '$'}}"
-                )
             return [("" if value is None else str(value)) for value in column.to_list()], True
         frame = column.to_frame("value")
+        if rule.get("percent"):
+            frame = frame.with_columns(pl.col("value").cast(pl.Float64) * 100)
         separator = "','" if rule.get("thousands", True) is not False else "''"
         written = frame.select(compile_for(frame, f"format_number([value], {rule['decimals']}, {separator}, '.')", "formats"))[:, 0]
-        prefix, suffix = rule.get("prefix") or "", rule.get("suffix") or ""
+        prefix = rule.get("prefix") or ""
+        suffix = (rule.get("suffix") or "") if not rule.get("percent") else "%" + (rule.get("suffix") or "")
         value = pl.col("written")
-        texts = pl.DataFrame({"written": written}).select(
-            pl.when(value.is_null())
-            .then(pl.lit(""))
-            .when(value.str.starts_with("-"))
+        shown = pl.when(value.is_null()).then(pl.lit(rule.get("empty_text") or ""))
+        if rule.get("zero_text") is not None:
+            shown = shown.when(pl.col("number") == 0).then(pl.lit(rule["zero_text"]))
+        texts = pl.DataFrame({"written": written, "number": column}).select(
+            shown.when(value.str.starts_with("-"))
             .then(pl.concat_str(pl.lit("-" + prefix), value.str.slice(1), pl.lit(suffix)))
             .otherwise(pl.concat_str(pl.lit(prefix), value, pl.lit(suffix)))
         ).to_series()

@@ -38,8 +38,13 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].font_size` | number | optional |  | With 'table': the size of its text. Left out, 9. |
 | `blocks[].allow_empty` | boolean | optional |  | Draw the block when its port has no rows. |
 | `blocks[].formats` | array | optional |  | With 'table': how each number column is written. A decimal column needs one. |
-| `blocks[].formats[].column` | string | required |  | The column. |
+| `blocks[].formats[].column` | string | optional |  | One column. |
+| `blocks[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
+| `blocks[].formats[].when` | string | optional |  | A true/false column: the rule holds only on rows where it is true, and beats a rule without one there. The column is not drawn. |
 | `blocks[].formats[].decimals` | integer | required |  | Decimal places. |
+| `blocks[].formats[].percent` | boolean | optional |  | Show 0.3 as 30% (times 100, with '%'). |
+| `blocks[].formats[].zero_text` | string | optional |  | What a zero shows as, such as '-'. |
+| `blocks[].formats[].empty_text` | string | optional |  | What an empty value shows as, such as '-'. |
 | `blocks[].formats[].thousands` | boolean | optional |  | Group digits in threes with ','. Left out, true. |
 | `blocks[].formats[].prefix` | string | optional |  | Text before the number, such as '$'. |
 | `blocks[].formats[].suffix` | string | optional |  | Text after the number, such as ' USD'. |
@@ -48,7 +53,25 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].row_styles[].bold` | boolean | optional |  | Bold text. |
 | `blocks[].row_styles[].fill` | string | optional |  | A background colour, as '#RRGGBB'. |
 | `blocks[].row_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB'. |
-| `blocks[].row_styles[].box` | boolean | optional |  | A line around the row. |
+| `blocks[].row_styles[].box` | boolean | optional |  | A line around the row or cell. |
+| `blocks[].row_styles[].line_above` | boolean | optional |  | A line above the row or cell. |
+| `blocks[].row_styles[].line_below` | boolean | optional |  | A line below the row or cell. |
+| `blocks[].row_styles[].line_weight` | number | optional |  | How thick this rule's lines and box are, in points. Left out, 0.75 for a line and 1 for a box. |
+| `blocks[].cell_styles` | array | optional |  | With 'table': styles for one column, or every column of a type, on every row or where a true/false column is true. A cell style beats a row style. |
+| `blocks[].cell_styles[].column` | string | optional |  | One column. |
+| `blocks[].cell_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
+| `blocks[].cell_styles[].when` | string | optional |  | The true/false column. |
+| `blocks[].cell_styles[].bold` | boolean | optional |  | Bold text. |
+| `blocks[].cell_styles[].fill` | string | optional |  | A background colour, as '#RRGGBB'. |
+| `blocks[].cell_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB'. |
+| `blocks[].cell_styles[].box` | boolean | optional |  | A line around the row or cell. |
+| `blocks[].cell_styles[].line_above` | boolean | optional |  | A line above the row or cell. |
+| `blocks[].cell_styles[].line_below` | boolean | optional |  | A line below the row or cell. |
+| `blocks[].cell_styles[].line_weight` | number | optional |  | How thick this rule's lines and box are, in points. Left out, 0.75 for a line and 1 for a box. |
+| `blocks[].widths` | array | optional |  | With 'table': column widths in inches. Left out, a column is as wide as its text. |
+| `blocks[].widths[].column` | string | optional |  | One column. |
+| `blocks[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
+| `blocks[].widths[].inches` | number | required |  | The width, in inches. |
 
 More on some settings:
 
@@ -59,6 +82,10 @@ More on some settings:
 
 - A number column is written as its 'formats' rule says: decimal places, digits grouped in threes, and text before or after, such as '$'. A decimal column with no rule is refused rather than drawn as 1260.0; a whole number column with none is written as it is.
 - A minus sign goes before the prefix: -$40.00.
+- A 'formats' rule names one 'column', or a 'type' to reach every column of it, such as the period columns a cross_tab made. A rule with 'when' holds on the rows that column picks and beats one without: whole numbers on a count row, percentages on a rate row. A column rule beats a type rule.
+- 'percent: true' shows 0.3 as 30.0%. 'zero_text' and 'empty_text' show a zero or an empty value as other text, such as '-'.
+- 'line_above' and 'line_below' draw one rule over a row ('row_styles') or a single cell ('cell_styles'); 'line_weight' sets its thickness in points. A cell style beats a row style.
+- 'widths' fixes a column's width in inches; columns without one fit their text. Fixed widths too wide for the page are refused rather than cut.
 - Dates are written YYYY-MM-DD. A true/false column is refused unless it only picks rows for 'row_styles', where it is not drawn.
 - To lay out a grid of lines by period, make it with cross_tab first and draw the wide table: the PDF draws rows, it does not reshape them.
 - A 'text' block's port has a 'text' column and may have a 'style' column: h1, h2, body, note or warn, as write_excel's notes tab.
