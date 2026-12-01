@@ -24,6 +24,7 @@ from ..authoring import (
     scratch_path,
 )
 from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
+from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, split
 
 _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
@@ -40,7 +41,7 @@ class WriteCsv:
     description = "Write a table to a CSV file."
     category = "output"
     input_ports = ("rows",)
-    output_ports = ("rows",)
+    output_ports = ("rows", WRITTEN_PORT)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
@@ -178,13 +179,13 @@ class WriteCsv:
         column = config.get(FILE_NAME_FROM)
         if column is None:
             _write_csv(frame, config["path"], config["delimiter"])
-            return Ports({"rows": frame})
+            return Ports({"rows": frame, WRITTEN_PORT: receipt([(config["path"], WRITTEN)])})
         files = split("write_csv", frame, column, config["path"], "rows")
         if config[CLEAR_MATCHING_FILES]:
             clear(config["path"])
         for _, file, rows in files:
             _write_csv(rows, str(file), config["delimiter"])
-        return Ports({"rows": frame})
+        return Ports({"rows": frame, WRITTEN_PORT: receipt([(file, WRITTEN) for _, file, _ in files])})
 
 
 def _write_csv(frame: pl.DataFrame, path: str, delimiter: str) -> None:
@@ -227,9 +228,9 @@ def _plain_write_example() -> WorkedExample:
         scenario="write a table to a new CSV file",
         configuration={"path": _PLAIN_PATH},
         explanation="No file is at the path yet, so 'overwrite' is not needed. The same two rows pass on through "
-        "'rows'.",
+        "'rows', and 'written' names the file written.",
         inputs=Ports({"rows": frame}),
-        outputs=Ports({"rows": frame}),
+        outputs=Ports({"rows": frame, WRITTEN_PORT: receipt([(_PLAIN_PATH, WRITTEN)])}),
         check_row_order=True,
     )
 
@@ -242,7 +243,7 @@ def _overwrite_example() -> WorkedExample:
         explanation="A file is already at the path, so 'overwrite: true' is needed to replace it. The same two "
         "rows pass on through 'rows'.",
         inputs=Ports({"rows": frame}),
-        outputs=Ports({"rows": frame}),
+        outputs=Ports({"rows": frame, WRITTEN_PORT: receipt([(_OVERWRITE_PATH, WRITTEN)])}),
         check_row_order=True,
         setup=_overwrite_setup,
     )
@@ -257,9 +258,16 @@ def _one_file_per_report_example() -> WorkedExample:
         configuration={"path": _PER_REGION_PATH, FILE_NAME_FROM: "file"},
         explanation="Two values in 'file' give two files: report_Acme_2026-06.csv with rows r1 and r3, and "
         "report_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into "
-        "it. All the rows pass on through 'rows'.",
+        "it. All the rows pass on through 'rows'; 'written' names both files.",
         inputs=Ports({"rows": frame}),
-        outputs=Ports({"rows": frame}),
+        outputs=Ports(
+            {
+                "rows": frame,
+                WRITTEN_PORT: receipt(
+                    [(_PER_REGION_PATH.replace("*", "Acme_2026-06"), WRITTEN), (_PER_REGION_PATH.replace("*", "Birch_2026-06"), WRITTEN)]
+                ),
+            }
+        ),
         check_row_order=True,
     )
 

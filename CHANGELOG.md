@@ -7,6 +7,65 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-01
+
+Pipelines can now produce their finished deliverables themselves: styled and laid-out workbooks
+with checked formulas, PDF invoices and statements, and a checked folder to send. Existing
+pipelines run as before. reportlab is a new dependency.
+
+### Added
+
+- **write_excel styles a tab the way a finished deliverable looks.** On a sheet entry: `font`
+  for every cell; a fuller `header` (fill, border, colour, alignment, wrapping, beside bold and
+  size); `row_styles` to style whole rows where a true/false column is true, such as a bold total
+  row; `cell_styles` for one column or every column of a type, on every row or only where a
+  true/false column is true; `body` for every data cell, such as a thin box border;
+  `header_styles` for one column's heading; `freeze`, `autofilter` and `gridlines`; and `fit_max_width` to change
+  the 60-character cap of `fit_widths`. A column that only picks styled rows is not written. No
+  style changes a value or a number format.
+- **write_excel builds packs, not only tabs.** `title` puts rows of text above a table;
+  `kind: notes` makes a cover tab of styled paragraphs, such as READ ME; `first: true` puts a tab
+  first, before the template's; `sheet_name_from` writes one tab per value of a column; and
+  `file_name_from` now works with several sheet entries, each workbook getting every tab with
+  that value's rows. `valign` sets where text sits up and down a cell.
+- **write_pdf draws invoices and statements.** A logo (or a name in its place) and letterhead
+  fields at the top, then tables and paragraphs from ports; one PDF per value with
+  `file_name_from`. Numbers are written as each `formats` rule states, a total row can be bold,
+  filled and boxed, and the same rows always give the same file. reportlab is now a dependency.
+- **package_files puts a run's deliverables into one folder, checked.** Each file is copied to
+  its place in the bundle, with a README.txt and, if asked, a zip. Every file is checked before any
+  is copied: there, not damaged, named with the text it must hold, no two on one name. A bundle
+  already there is never replaced (`on_existing: new_version` makes `_v2`), and
+  `permissions: owner_only` keeps it to its owner on Linux and macOS.
+- **Writers say what they wrote.** write_excel and write_csv hand on `written`, one row per file
+  with its path and `written` or `skipped`, so package_files or assert_rows can run after them.
+  write_excel's `skip_file_when_empty: <port>` writes no workbook when that port has no rows.
+- **write_excel writes formulas that show how a figure is reached.** `formulas` on a table puts
+  a spreadsheet formula in a column's cells: `value: "round([gross] * [rate], 2)"` becomes
+  `=ROUND(B5*C5,2)`; `total: sum` totals the rows above; `sum_from` adds up matching rows of
+  another table (SUMIFS). The flow still works out every figure: each formula is checked against
+  it, and a formula giving another figure stops the run. The figure is saved in the cell too, so
+  read_excel sees it. For journals and summaries: `refs` names one cell of another table (a rate
+  in a parameters table, another tab's total, or a row of the same column); `row_total` sums
+  across a row; `terms` builds each journal line from a port of SUMIFS terms with rates;
+  `across` fills a table of period columns by matching each column's heading. A rule may fill
+  several `columns` or a `column_type`, and a `formats` rule may hold only where a `when` column
+  is true.
+- **write_excel places tables where a layout needs them.** `at` puts a table at a cell; `blocks`
+  adds more tables to a tab, each from its own port, at a cell or a few rows under the one before,
+  with settings of its own; `cells` writes a fixed label; `header_band` merges a band, such as a
+  year, over its columns in a row above the headings. Two things on the same cells are refused.
+- **`omit_when_empty` leaves a tab out when its port has no rows.** It is off by default: an empty
+  port still stops the run, or writes headings with `allow_empty`. A template tab of that name is
+  removed rather than kept with old figures.
+
+### Changed
+
+- **write_excel writes the same bytes for the same rows.** The moment of saving is no longer
+  recorded in the file, so a rerun on unchanged data gives an identical workbook, and a changed
+  file always means changed content. A new workbook no longer records when it was created; one
+  built from a template keeps the template's date.
+
 ## [0.13.0] - 2026-11-30
 
 `join` can pair every row with every row, with `how: cross`. Existing pipelines run as before.
@@ -618,7 +677,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.2...v0.11.3

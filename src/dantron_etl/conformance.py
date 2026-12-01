@@ -16,12 +16,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
+import polars as pl
 from polars.testing import assert_frame_equal
 
 from .boundary import run_tool
 from .config import _SIZED_TYPES, FIELD_TYPES, ConfigField, _check_value, _joined, apply_defaults, validate_against_template
 from .contract import CATEGORIES, Tool, WorkedExample, call_tool_code, input_ports_for, ports_from_config
 from .errors import ConfigError, ConformanceError, ToolError
+from .ports import Ports
 from .example_world import _current_scratch_directory, _process_state, _refuse_disturbance, _resolved_scratch, _uses_scratch
 from .registry import ToolRegistry
 
@@ -377,6 +379,23 @@ def _check_example_with_setup(tool: Tool, template: Mapping[str, ConfigField], e
         )
 
 
+def _resolved_outputs(outputs: Ports, directory: Path) -> Ports:
+    """An example's frames with `{scratch}` in their text replaced, as the settings are.
+
+    A writer's receipt names the files it wrote, and a step bundling files is given their paths,
+    which are in the scratch directory.
+    """
+    resolved = {}
+    for name in outputs.names:
+        frame = outputs[name]
+        text = [column for column, dtype in frame.schema.items() if dtype == pl.String]
+        resolved[name] = frame.with_columns(
+            pl.col(column).map_elements(lambda value: _resolved_scratch(value, directory), return_dtype=pl.String)
+            for column in text
+        )
+    return Ports(resolved)
+
+
 def _check_example(tool: Tool, template: Mapping[str, ConfigField], example: WorkedExample) -> None:
     """Check one worked example, first opening a ``{scratch}`` directory if its settings use one.
 
@@ -395,7 +414,12 @@ def _check_example(tool: Tool, template: Mapping[str, ConfigField], example: Wor
     token = _current_scratch_directory.set(directory)
     destroyed = False
     try:
-        resolved_example = replace(example, configuration=_resolved_scratch(example.configuration, directory))
+        resolved_example = replace(
+            example,
+            configuration=_resolved_scratch(example.configuration, directory),
+            inputs=_resolved_outputs(example.inputs, directory),
+            outputs=_resolved_outputs(example.outputs, directory),
+        )
         try:
             _check_example_with_setup(tool, template, resolved_example)
         finally:

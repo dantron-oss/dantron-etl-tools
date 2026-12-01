@@ -253,6 +253,81 @@ underscores. Two tables of one name are refused ignoring case, as a spreadsheet 
 is a name the template already uses on a tab this step leaves alone. A port with no rows gets a
 table over its headings and one empty row, the smallest a spreadsheet accepts.
 
+**The same rows give the same bytes.** openpyxl stamps the moment of saving into the workbook's
+properties and onto every part of the zip file an `.xlsx` is. So a rerun on the same data wrote a
+different file, and nobody could tell a changed figure from a changed timestamp. The workbook is
+saved into memory, then each part is written again at one fixed time (1980-01-01, the earliest a
+zip records), without the "modified" stamp. A new workbook records no creation time; a workbook
+from a template keeps the template's own, which does not change between runs.
+
+**Styles are picked by a true/false column, never by a value.** A total row is bold because the flow
+says so in a column (`is_total`), not because a cell reads "Total": a renamed label would quietly
+lose its style. The column only picks rows and is not written. A null is not true, as in `filter`.
+A cell style beats a row style, a column rule beats a type rule, and a rule with `when` beats one
+without: stated precedences, not guesses. Two rules on the same cells that set one property two
+ways are a guess only on a row where both are true. Refusing every such pair from the configuration
+blocked a real output, a verdict green where `is_pass` and red where `is_fail`, which are never both
+true. So the pair is refused from the configuration only when one column picks both rules, and
+otherwise the rows are checked before the workbook is written, and a row where both are true stops
+the run, named.
+
+**`omit_when_empty` is a choice, off by default.** The owner's ruling of 2026-09-11 stands: an empty
+port writes a tab of headings, never no tab, because a missing tab reads as a broken report. Some
+deliverables want the tab gone instead (a partner with no payments this month), so the owner agreed
+a per-tab setting (2026-12-01). A template tab of that name is removed, not kept with last month's
+figures. A workbook cannot have no tabs, so the only tab of a workbook with no template refuses it.
+
+**A pack is planned before it is written.** One sheet entry can be many tabs (`sheet_name_from`)
+and one step many workbooks (`file_name_from`, now over several sheet entries). Every workbook and
+tab is worked out first, with every name checked, and only then is anything opened or written, so a
+bad name in the last workbook leaves no first workbook behind. Tab names are compared ignoring
+capitals, as a workbook compares them. A value missing from one port gives that workbook's tab no
+rows, which `allow_empty` or `omit_when_empty` must allow: a workbook missing a tab another workbook
+has is the kind of difference a reader does not see.
+
+**Title rows and notes tabs carry text, not figures.** A title row's style is one of five names (h1,
+h2, body, note, warn) rather than a free style, so every pack's titles look alike. A notes tab takes
+its paragraphs from a port, so a cover page can say what the run did, and refuses every table
+setting, since it has no table. Text starting with `=` stays text in both.
+
+**Blocks carry their own table settings.** The first sketch let a block inherit the tab's formats
+and styles. Then a rule naming a column one table has and another lacks is either refused for the
+table that lacks it, which blocks a sensible configuration, or skipped there, which is the quiet
+kind of failure this library refuses. So a block states its own formats, header and styles, checked
+against its own port; only the font is the tab's. Where tables share a sheet column, the wider width
+wins, so neither shows '####'. A sheet entry's own port stays its first table, so every tab still has
+one port that answers for it, and its emptiness rules are the ones that leave a tab out.
+
+**Overlaps are refused, not drawn over.** A block placed at a cell can land on rows a growing table
+reaches next month. Every title row, fixed cell, band and table is a box on the tab, and two boxes
+sharing a cell stop the run before anything is written. Row counts decide some of these, so it is
+checked when the rows arrive.
+
+**Formulas are written by the library and checked against the flow.** A reader wants to click a
+figure and see how it was reached, so a workbook carries formulas, not only values. But a formula
+is worked out again by the spreadsheet, and if it disagrees with the flow the workbook shows a
+different figure from the run. So the owner ruled (2026-12-01): formulas are written in the
+expression language, which the library turns into the spreadsheet's formula and works out itself on
+the rows written; a formula giving another figure stops the run. Free-text spreadsheet formulas
+were turned down: checking them needs a spreadsheet engine, and a typed formula can call any
+function, including ones that reach the internet. Only what a spreadsheet works out the same way is
+allowed: numbers, columns, + - * /, round (the language's round already follows the spreadsheet's,
+to 15 significant digits), abs, least and greatest. An empty cell is refused because a spreadsheet
+counts it as 0. 'sum_from' matches text ignoring capitals, as SUMIFS does, and refuses keys a
+spreadsheet would read as a pattern. The flow's figure is saved in each formula cell, written into the
+file's XML after openpyxl saves it, because openpyxl keeps a formula or a value, never both.
+
+**Journals and summaries need formulas whose shape comes from rows.** The first formula kinds covered
+a total and a same-row sum. A journal can have many lines, each a different sum of lookups across
+several tabs with criteria that change line by line, and a summary may turn measures into rows and
+periods into columns. The owner asked that such workbooks render (2026-12-01). So 'terms'
+reads a port of terms, one row per term, 'across' matches a cell's column heading, 'refs' names a
+cell of another table (a rate, a total), and 'row_total' sums across a row. The rows give values
+only: which table, which column and which criteria; the shape of each formula (a signed sum of
+SUMIFS, some times a rate) is fixed by the library, so no formula text comes from data. Every kind
+keeps the check against the flow's figure. A line's text is flattened, -(t1)-(t2-(t3)) written
+-t1-t2+t3: the same value, and the readers check the value and the SUMIFS inside, not the brackets.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 
@@ -972,6 +1047,50 @@ time-only cell reads as that time on 1899-12-31. A test pins each case.
 **Lazy import.** fastexcel and xlsxwriter (for the examples) are imported inside the functions that use
 them, so importing the package does not load them (findings G-17 / B-21). A missing fastexcel is refused
 with the name of the package to install. A test imports the package in a fresh interpreter and checks.
+
+## package_files
+
+**It runs after the writers because they hand it their receipts.** A writer used to end a flow, so
+nothing could be wired after it, and a step copying the files could run before they existed. Each
+file writer now hands on `written`: one row per file, its path and `written` or `skipped` (owner's
+ruling, 2026-12-01). The receipt holds no size or checksum: those change with the library that wrote
+the file, and every worked example's output is compared exactly. package_files measures the files
+it copies instead.
+
+**Everything is checked before anything is copied, and the folder appears whole or not at all.**
+A file that is missing, damaged, or named without the text it must hold (a file left from another
+month) stops the run with nothing made. The folder is built under a hidden name beside its place and
+renamed there, one step on the same disk, so a failure part way leaves no half bundle. A temporary
+folder is made owner-only by the system, so the bundle is given the usual permissions back unless
+'owner_only' asks otherwise.
+
+**A bundle already there is never replaced.** It may have been sent. 'refuse' is the default and
+'new_version' makes the next free '_vN'. Moving the old bundle aside was left out: its new name would
+carry the time of the run, and the same run twice would then differ.
+
+**'must_contain' reads the name, not the content.** A stale file is nearly always named for its
+period, and reading inside a workbook or a PDF for text is a parser per kind of file.
+
+## write_pdf
+
+**The PDF only draws.** Every figure, rate and total comes from a port; the renderer scripts this
+replaces had calculations hidden in them, which a reader of the run could not see. The spec's 'grid'
+block, which turned lines and periods into a grid, is left out: that is cross_tab's job, and a
+reshape inside a writer has no step on the drawn page.
+
+**Numbers are written as stated.** A PDF shows text, so a figure becomes text somewhere. It is done
+with the expression language's format_number, so there is one way to write a number in the
+library, and a decimal column with no rule is refused rather than drawn as 1260.0. A minus goes
+before the prefix: -$40.00.
+
+**reportlab is a dependency, not an extra.** Every tool's worked example runs in the catalog check,
+wherever the package is installed; an optional extra would fail that check for anyone without it.
+It is still imported only when a PDF is drawn. Its `invariant` setting keeps the creation time and
+document id out of the file, so the same rows give the same bytes. The standard Helvetica fonts are
+used, so no font file has to ship.
+
+**Too wide is refused, not cut.** A table is drawn smaller, down to 6 points, and then refused,
+naming it; a column drawn off the page is a figure nobody sees.
 
 ## write_csv
 

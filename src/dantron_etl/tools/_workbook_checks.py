@@ -14,12 +14,10 @@ import polars as pl
 
 from ..authoring import ConfigError
 from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
-from ._workbook_rules import format_rules
+from ._workbook_style import validate_style
 
 #: The widest a spreadsheet column can be, in characters.
 _MAX_WIDTH: Final[float] = 255
-#: The largest font size a spreadsheet accepts, in points.
-_MAX_FONT_SIZE: Final[float] = 409
 
 #: The built-in table styles, listed here so openpyxl is not imported to check one.
 _TABLE_STYLES: Final[frozenset[str]] = frozenset(
@@ -61,7 +59,7 @@ def validate_format_rules(entry: Mapping[str, Any]) -> None:
     """
     sheet = entry["sheet"]
     seen: dict[tuple[str, str], str] = {}
-    for rule in format_rules(entry):
+    for rule in entry.get("formats") or ():
         stated = tuple(field for field in ("type", "column") if rule.get(field) is not None)
         if len(stated) == 2:
             raise ConfigError(
@@ -76,7 +74,7 @@ def validate_format_rules(entry: Mapping[str, Any]) -> None:
                 f"exactly one of them."
             )
         field = stated[0]
-        key = (field, rule[field])
+        key = (field, rule[field], rule.get("when"))
         if key in seen:
             raise ConfigError(
                 f"write_excel was told twice how to show {field} {rule[field]!r} on tab "
@@ -89,7 +87,7 @@ def validate_format_rules(entry: Mapping[str, Any]) -> None:
 
 def validate_formatted_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
     """Refuse a format rule naming a column the frame does not have, rather than skipping it silently."""
-    for rule in format_rules(entry):
+    for rule in entry.get("formats") or ():
         column = rule.get("column")
         if column is not None and column not in frame.columns:
             raise ConfigError(
@@ -119,16 +117,19 @@ def validate_layout(entry: Mapping[str, Any]) -> None:
 
     header = entry.get("header")
     if header is not None:
-        if header.get("bold") is None and header.get("size") is None:
+        validate_style(sheet, "a 'header'", header)
+
+    cap = entry.get("fit_max_width")
+    if cap is not None:
+        if not entry.get("fit_widths"):
             raise ConfigError(
-                f"write_excel was given a 'header' on tab {sheet!r} that states nothing; give "
-                f"'bold', 'size' or both, or leave 'header' out."
+                f"write_excel was given 'fit_max_width' on tab {sheet!r} without 'fit_widths: true'; it "
+                f"caps fitted columns, and nothing is fitted. Add 'fit_widths: true', or take it out."
             )
-        size = header.get("size")
-        if size is not None and not 1 <= size <= _MAX_FONT_SIZE:
+        if not 0 < cap <= _MAX_WIDTH:
             raise ConfigError(
-                f"write_excel was given a heading 'size' of {size!r} on tab {sheet!r}; a font "
-                f"size must be at least 1 and at most {_MAX_FONT_SIZE:g} points."
+                f"write_excel was given 'fit_max_width' {cap!r} on tab {sheet!r}; a width must be more "
+                f"than 0 and at most {_MAX_WIDTH:g} characters."
             )
 
     table = entry.get("table")
@@ -182,8 +183,10 @@ def _is_table_name(name: str) -> bool:
     )
 
 
-def table_name(entry: Mapping[str, Any]) -> str:
+def table_name(entry: Mapping[str, Any], sheet: str | None = None) -> str:
     """The table name for a sheet entry: the one given, or one made from the tab name.
+
+    `sheet` is the tab's name when it differs from the entry's, as with one tab per value.
 
     Characters a table name cannot hold become underscores. A name that would start with a digit or a
     full stop, or read as a cell address, gets an underscore in front.
@@ -191,7 +194,7 @@ def table_name(entry: Mapping[str, Any]) -> str:
     stated = entry["table"].get("name")
     if stated is not None:
         return stated
-    name = _NOT_IN_A_TABLE_NAME.sub("_", entry["sheet"])
+    name = _NOT_IN_A_TABLE_NAME.sub("_", sheet if sheet is not None else entry["sheet"])
     if not _is_table_name(name):
         name = f"_{name}"
     return name

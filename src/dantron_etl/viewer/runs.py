@@ -235,6 +235,9 @@ def writes(spec: Pipeline, root: Path) -> tuple[Write, ...]:
         if isinstance(config.get("path"), str):
             target = str(Path(root) / config["path"])
             found.append(Write(step_id, step.tool, "file", target, _detail(config, template, file=True), settings))
+        elif isinstance(config.get("folder"), str):
+            target = str(Path(root) / config["folder"])
+            found.append(Write(step_id, step.tool, "folder", target, _detail(config, template, file=True), settings))
         elif isinstance(config.get("table"), str):
             target = _table_name(config.get("schema"), config["table"])
             found.append(Write(step_id, step.tool, "table", target, _detail(config, template, file=False), settings))

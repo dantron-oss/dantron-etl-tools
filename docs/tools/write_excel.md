@@ -10,7 +10,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 
 - **Reads:** `figures`, `detail`
   (a step reads the ports its own settings name; these are the example's)
-- **Gives:** nothing
+- **Gives:** `written`
 
 ## Settings
 
@@ -20,28 +20,296 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets` | array | required |  | One entry per tab: the input port to read, the tab to write it to, and how the tab looks. |
 | `sheets[].port` | string | required |  | The input port whose rows go on this tab, such as 'summary'. |
 | `sheets[].sheet` | string | required |  | The tab name, such as 'Summary'. At most 31 characters, and none of '[' ']' ':' '*' '?' '/' '\'. |
+| `sheets[].kind` | string | optional | `table`, `notes` | 'table' (left out) writes the rows under their headings. 'notes' writes a cover tab: one paragraph per row, from columns 'text' and 'style'. |
+| `sheets[].title` | array | optional |  | Rows of text above the table, such as a title and a note. The headings start on the row after the last one. |
+| `sheets[].title[].text` | string | required |  | The text. Empty for a blank row. |
+| `sheets[].title[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn` | h1, h2, body, note or warn. Left out, body. |
+| `sheets[].first` | boolean | optional |  | Set true to put this tab first in the workbook, before any template tab. |
+| `sheets[].sheet_name_from` | string | optional |  | Write one tab per value of this column: each value takes the place of the '*' in 'sheet'. The column is not written. |
 | `sheets[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
 | `sheets[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
 | `sheets[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
 | `sheets[].formats[].column` | string | optional |  | Apply the format to this one column. It beats a rule about the column's type. |
 | `sheets[].formats[].format` | string | required |  | The spreadsheet's format code, such as '#,##0.00' for money or '0.0%' for a percentage. |
+| `sheets[].formats[].when` | string | optional |  | A true/false column: the format holds only on rows where it is true, and beats a rule without 'when' there. The column is not written. |
 | `sheets[].widths` | array | optional |  | Column widths, one rule per entry, each for a type or one column. Left out, no width is set. |
 | `sheets[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Set this width on every column of this type. |
 | `sheets[].widths[].column` | string | optional |  | Set this width on this one column; it beats any rule about the column's type. |
 | `sheets[].widths[].width` | number | required |  | The width, in characters: more than 0, at most 255. |
-| `sheets[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide. |
+| `sheets[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide, or 'fit_max_width'. |
+| `sheets[].fit_max_width` | number | optional |  | With 'fit_widths': the widest a fitted column gets, in characters. Left out, 60. |
 | `sheets[].wrap` | array | optional |  | Columns whose text wraps onto several lines, one rule per entry, each for a type or one column. |
 | `sheets[].wrap[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Wrap every column of this type. |
 | `sheets[].wrap[].column` | string | optional |  | Wrap this one column. |
 | `sheets[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
 | `sheets[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
 | `sheets[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
-| `sheets[].header` | object | optional |  | How the headings look: bold, a font size, or both. |
-| `sheets[].header.bold` | boolean | optional |  | Whether the headings are bold. |
-| `sheets[].header.size` | number | optional |  | The headings' font size in points: at least 1, at most 409. |
+| `sheets[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
+| `sheets[].header.bold` | boolean | optional |  | Bold text. |
+| `sheets[].header.italic` | boolean | optional |  | Italic text. |
+| `sheets[].header.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].header.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].header.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].header.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].header.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].header.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].font` | object | optional |  | The font of every written cell on the tab, headings included. |
+| `sheets[].font.name` | string | optional |  | The font's name, such as 'Arial'. |
+| `sheets[].font.size` | number | optional |  | The size in points: at least 1, at most 409. |
+| `sheets[].body` | object | optional |  | A style for every data cell on the tab, such as {border: thin} for a boxed grid. A row or cell style beats it. |
+| `sheets[].body.bold` | boolean | optional |  | Bold text. |
+| `sheets[].body.italic` | boolean | optional |  | Italic text. |
+| `sheets[].body.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].body.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].body.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].body.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].body.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].body.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].body.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].header_styles` | array | optional |  | Heading styles for one column, or every column of a type. Each beats 'header' for its headings. |
+| `sheets[].header_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style the heading of every column of this type. |
+| `sheets[].header_styles[].column` | string | optional |  | Style this one column's heading. |
+| `sheets[].header_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].header_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].header_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].header_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].header_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].header_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].header_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].header_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].header_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].header_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].freeze` | string | optional |  | Keep the rows above and the columns left of this cell in view while scrolling, such as 'A2' for the heading row or 'B2' for the heading row and the first column. |
+| `sheets[].autofilter` | boolean | optional |  | Put filter dropdowns on the headings without making a table. |
+| `sheets[].gridlines` | boolean | optional |  | Set false to hide the grey lines between cells on this tab. |
+| `sheets[].row_styles` | array | optional |  | Styles for whole rows, each applied where a true/false column is true. |
+| `sheets[].row_styles[].when` | string | required |  | A true/false column. The style goes on rows where it is true. The column itself is not written to the tab. |
+| `sheets[].row_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].row_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].row_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].row_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].row_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].row_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].row_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].row_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].row_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].row_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].row_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].cell_styles` | array | optional |  | Styles for one column, or every column of a type, optionally only where a true/false column is true. |
+| `sheets[].cell_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style every column of this type. |
+| `sheets[].cell_styles[].column` | string | optional |  | Style this one column. |
+| `sheets[].cell_styles[].when` | string | optional |  | A true/false column. Left out, every row's cell is styled. The column itself is not written to the tab. |
+| `sheets[].cell_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].cell_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].cell_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].cell_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].cell_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].cell_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].cell_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].cell_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
+| `sheets[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
+| `sheets[].formulas[].column` | string | optional |  | The column whose cells get the formula. |
+| `sheets[].formulas[].columns` | array | optional |  | Instead of 'column': several columns, each getting the formula in its own cells. |
+| `sheets[].formulas[].columns[]` | string | optional |  | One column. |
+| `sheets[].formulas[].column_type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Instead of 'column': every column of this type, such as Float64 for the columns a cross_tab made. |
+| `sheets[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
+| `sheets[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
+| `sheets[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
+| `sheets[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
+| `sheets[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
+| `sheets[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
+| `sheets[].formulas[].sum_from.match` | array | required |  | The columns to match, named the same on both tables. |
+| `sheets[].formulas[].sum_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
+| `sheets[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
+| `sheets[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
+| `sheets[].formulas[].refs[].same_column` | boolean | optional |  | The cell is in this table, in the column the formula is in, on the row 'where' picks: a figure from another row of the same column. |
+| `sheets[].formulas[].refs[].where` | object | required |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. |
+| `sheets[].formulas[].refs[].column` | string | optional |  | The column of that row. Left out with 'same_column'. |
+| `sheets[].formulas[].row_total` | object | optional |  | The sum of other columns on the same row, such as a total across quarters. |
+| `sheets[].formulas[].row_total.columns` | array | optional |  | The columns to add up. |
+| `sheets[].formulas[].row_total.columns[]` | string | optional |  | One column. |
+| `sheets[].formulas[].row_total.type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Add up every column of this type but the total itself, such as Float64 for the columns a cross_tab made. |
+| `sheets[].formulas[].terms` | object | optional |  | A sum of SUMIFS terms read from a port, one row per term, matched to this row by a column both carry: each term adds up a column of a table on a named tab over the rows its criteria pick, times a coefficient and, if named, a rate cell. |
+| `sheets[].formulas[].terms.port` | string | required |  | The port of the terms. |
+| `sheets[].formulas[].terms.match` | string | required |  | The column on both this table and the terms that ties a term to its row. |
+| `sheets[].formulas[].terms.tab` | string | required |  | The terms' column naming the tab of the table to add up. |
+| `sheets[].formulas[].terms.sum` | string | required |  | The terms' column naming the column to add up. |
+| `sheets[].formulas[].terms.coef` | string | optional |  | The terms' column of coefficients, such as 1 or -1. Left out, 1. |
+| `sheets[].formulas[].terms.criteria` | array | optional |  | The terms' columns that pick rows: each is named after a column of the table added up, and holds the value to match, or nothing when not used. |
+| `sheets[].formulas[].terms.criteria[]` | string | optional |  | One criteria column. |
+| `sheets[].formulas[].terms.rate` | string | optional |  | The terms' column naming a rate to multiply by, or nothing. |
+| `sheets[].formulas[].terms.rates` | object | optional |  | Where the rates are: a table written in the workbook, its name column and its value column. |
+| `sheets[].formulas[].terms.rates.port` | string | required |  | The rates table's port. |
+| `sheets[].formulas[].terms.rates.name` | string | required |  | Its column of rate names. |
+| `sheets[].formulas[].terms.rates.value` | string | required |  | Its column of rates. |
+| `sheets[].formulas[].terms.negate_when` | string | optional |  | A true/false column of this table: where it is true the whole sum is negated, =ROUND(-(...),2). It is not written. |
+| `sheets[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading. |
+| `sheets[].formulas[].across.port` | string | required |  | The other table's port. |
+| `sheets[].formulas[].across.heading_match` | string | required |  | Its column matched against each column heading. |
+| `sheets[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
+| `sheets[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
+| `sheets[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
+| `sheets[].formulas[].round` | integer | optional |  | With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places. |
+| `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
+| `sheets[].at` | string | optional |  | The cell the table's headings start at, such as 'A11'. Left out, A1, or the row under the title rows. |
+| `sheets[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
+| `sheets[].header_band.port` | string | required |  | The port naming each column's band. |
+| `sheets[].cells` | array | optional |  | Fixed text at a cell, such as a label over a block. |
+| `sheets[].cells[].at` | string | required |  | The cell, such as 'G3'. |
+| `sheets[].cells[].text` | string | required |  | The text. |
+| `sheets[].cells[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn` | h1, h2, body, note or warn. Left out, body. |
+| `sheets[].blocks` | array | optional |  | More tables on the tab, each from its own port, at a cell or below the table before it, with table settings of its own. |
+| `sheets[].blocks[].port` | string | required |  | The input port whose rows make this table. |
+| `sheets[].blocks[].at` | string | optional |  | The cell its headings start at, such as 'G4'. |
+| `sheets[].blocks[].gap_after_previous` | integer | optional |  | How many blank rows to leave under the table before it; it starts in that table's column. |
+| `sheets[].blocks[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
+| `sheets[].blocks[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
+| `sheets[].blocks[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
+| `sheets[].blocks[].formats[].column` | string | optional |  | Apply the format to this one column. It beats a rule about the column's type. |
+| `sheets[].blocks[].formats[].format` | string | required |  | The spreadsheet's format code, such as '#,##0.00' for money or '0.0%' for a percentage. |
+| `sheets[].blocks[].formats[].when` | string | optional |  | A true/false column: the format holds only on rows where it is true, and beats a rule without 'when' there. The column is not written. |
+| `sheets[].blocks[].widths` | array | optional |  | Column widths, one rule per entry, each for a type or one column. Left out, no width is set. |
+| `sheets[].blocks[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Set this width on every column of this type. |
+| `sheets[].blocks[].widths[].column` | string | optional |  | Set this width on this one column; it beats any rule about the column's type. |
+| `sheets[].blocks[].widths[].width` | number | required |  | The width, in characters: more than 0, at most 255. |
+| `sheets[].blocks[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide, or 'fit_max_width'. |
+| `sheets[].blocks[].fit_max_width` | number | optional |  | With 'fit_widths': the widest a fitted column gets, in characters. Left out, 60. |
+| `sheets[].blocks[].wrap` | array | optional |  | Columns whose text wraps onto several lines, one rule per entry, each for a type or one column. |
+| `sheets[].blocks[].wrap[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Wrap every column of this type. |
+| `sheets[].blocks[].wrap[].column` | string | optional |  | Wrap this one column. |
+| `sheets[].blocks[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
+| `sheets[].blocks[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
+| `sheets[].blocks[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
+| `sheets[].blocks[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
+| `sheets[].blocks[].header.bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].header.italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].header.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].header.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].header.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].header.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].header.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].header.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].header_styles` | array | optional |  | Heading styles for one column, or every column of a type. Each beats 'header' for its headings. |
+| `sheets[].blocks[].header_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style the heading of every column of this type. |
+| `sheets[].blocks[].header_styles[].column` | string | optional |  | Style this one column's heading. |
+| `sheets[].blocks[].header_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].header_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].header_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].header_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].header_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].header_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].header_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].header_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].header_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].header_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].header_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].body` | object | optional |  | A style for every data cell on the tab, such as {border: thin} for a boxed grid. A row or cell style beats it. |
+| `sheets[].blocks[].body.bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].body.italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].body.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].body.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].body.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].body.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].body.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].body.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].body.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].row_styles` | array | optional |  | Styles for whole rows, each applied where a true/false column is true. |
+| `sheets[].blocks[].row_styles[].when` | string | required |  | A true/false column. The style goes on rows where it is true. The column itself is not written to the tab. |
+| `sheets[].blocks[].row_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].row_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].row_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].row_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].row_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].row_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].row_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].row_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].row_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].row_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].row_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].cell_styles` | array | optional |  | Styles for one column, or every column of a type, optionally only where a true/false column is true. |
+| `sheets[].blocks[].cell_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style every column of this type. |
+| `sheets[].blocks[].cell_styles[].column` | string | optional |  | Style this one column. |
+| `sheets[].blocks[].cell_styles[].when` | string | optional |  | A true/false column. Left out, every row's cell is styled. The column itself is not written to the tab. |
+| `sheets[].blocks[].cell_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].cell_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].cell_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].cell_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].cell_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].cell_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].cell_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].cell_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
+| `sheets[].blocks[].formulas[].column` | string | optional |  | The column whose cells get the formula. |
+| `sheets[].blocks[].formulas[].columns` | array | optional |  | Instead of 'column': several columns, each getting the formula in its own cells. |
+| `sheets[].blocks[].formulas[].columns[]` | string | optional |  | One column. |
+| `sheets[].blocks[].formulas[].column_type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Instead of 'column': every column of this type, such as Float64 for the columns a cross_tab made. |
+| `sheets[].blocks[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
+| `sheets[].blocks[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
+| `sheets[].blocks[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
+| `sheets[].blocks[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
+| `sheets[].blocks[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].blocks[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
+| `sheets[].blocks[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
+| `sheets[].blocks[].formulas[].sum_from.match` | array | required |  | The columns to match, named the same on both tables. |
+| `sheets[].blocks[].formulas[].sum_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].blocks[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
+| `sheets[].blocks[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
+| `sheets[].blocks[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
+| `sheets[].blocks[].formulas[].refs[].same_column` | boolean | optional |  | The cell is in this table, in the column the formula is in, on the row 'where' picks: a figure from another row of the same column. |
+| `sheets[].blocks[].formulas[].refs[].where` | object | required |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. |
+| `sheets[].blocks[].formulas[].refs[].column` | string | optional |  | The column of that row. Left out with 'same_column'. |
+| `sheets[].blocks[].formulas[].row_total` | object | optional |  | The sum of other columns on the same row, such as a total across quarters. |
+| `sheets[].blocks[].formulas[].row_total.columns` | array | optional |  | The columns to add up. |
+| `sheets[].blocks[].formulas[].row_total.columns[]` | string | optional |  | One column. |
+| `sheets[].blocks[].formulas[].row_total.type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Add up every column of this type but the total itself, such as Float64 for the columns a cross_tab made. |
+| `sheets[].blocks[].formulas[].terms` | object | optional |  | A sum of SUMIFS terms read from a port, one row per term, matched to this row by a column both carry: each term adds up a column of a table on a named tab over the rows its criteria pick, times a coefficient and, if named, a rate cell. |
+| `sheets[].blocks[].formulas[].terms.port` | string | required |  | The port of the terms. |
+| `sheets[].blocks[].formulas[].terms.match` | string | required |  | The column on both this table and the terms that ties a term to its row. |
+| `sheets[].blocks[].formulas[].terms.tab` | string | required |  | The terms' column naming the tab of the table to add up. |
+| `sheets[].blocks[].formulas[].terms.sum` | string | required |  | The terms' column naming the column to add up. |
+| `sheets[].blocks[].formulas[].terms.coef` | string | optional |  | The terms' column of coefficients, such as 1 or -1. Left out, 1. |
+| `sheets[].blocks[].formulas[].terms.criteria` | array | optional |  | The terms' columns that pick rows: each is named after a column of the table added up, and holds the value to match, or nothing when not used. |
+| `sheets[].blocks[].formulas[].terms.criteria[]` | string | optional |  | One criteria column. |
+| `sheets[].blocks[].formulas[].terms.rate` | string | optional |  | The terms' column naming a rate to multiply by, or nothing. |
+| `sheets[].blocks[].formulas[].terms.rates` | object | optional |  | Where the rates are: a table written in the workbook, its name column and its value column. |
+| `sheets[].blocks[].formulas[].terms.rates.port` | string | required |  | The rates table's port. |
+| `sheets[].blocks[].formulas[].terms.rates.name` | string | required |  | Its column of rate names. |
+| `sheets[].blocks[].formulas[].terms.rates.value` | string | required |  | Its column of rates. |
+| `sheets[].blocks[].formulas[].terms.negate_when` | string | optional |  | A true/false column of this table: where it is true the whole sum is negated, =ROUND(-(...),2). It is not written. |
+| `sheets[].blocks[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading. |
+| `sheets[].blocks[].formulas[].across.port` | string | required |  | The other table's port. |
+| `sheets[].blocks[].formulas[].across.heading_match` | string | required |  | Its column matched against each column heading. |
+| `sheets[].blocks[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
+| `sheets[].blocks[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
+| `sheets[].blocks[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
+| `sheets[].blocks[].formulas[].round` | integer | optional |  | With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places. |
+| `sheets[].blocks[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
+| `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
+| `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
-| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Needs exactly one sheet entry. Left out, one workbook. |
+| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
+| `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
 More on some settings:
@@ -90,8 +358,51 @@ More on some settings:
 - A table has no colour style unless a built-in style is named.
 - A table on a port with no rows covers the headings and one empty row, the smallest table a spreadsheet accepts.
 - Two tables with the same name, ignoring case, are refused. So is a table name the template already uses on a tab this step does not replace. A replaced tab loses its old table.
-- 'header' makes the headings bold, a given size, or both. Anything it does not set keeps the cell's own font.
-- file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet entry names, laid out the same way. The column names the file and is not written.
+- 'header' styles the heading row: bold, italic, size, font_colour, fill, border, top_border, bottom_border, align and wrap. Anything it does not set stays as it was. Colours are written '#RRGGBB', such as '#DDEBF7'.
+- 'font' sets the font name and size of every written cell, headings included. A size in 'header' beats it for the headings.
+- 'row_styles' styles whole rows where a true/false column is true, such as a total row: {when: is_total, bold: true, top_border: thin}. Make the column in the flow, such as with formula. Nothing is decided from a value or a column's name.
+- 'cell_styles' styles one column, or every column of a type, on every row or only where a true/false 'when' column is true.
+- A column named in 'when' only picks rows. It is not written to the tab.
+- 'body' styles every data cell on the tab, such as {border: thin} to box a grid. A row or cell style beats it for a property both set.
+- 'header_styles' styles the heading of one column, or of every column of a type, such as a yellow heading over added columns. It beats 'header' for those headings.
+- A null in a 'when' column is not true, so that row is not styled, as with filter.
+- A cell style beats a row style for a property both set, a column rule beats a type rule, and a rule with 'when' beats one without: black by default, red where negative.
+- Two rules on the same cells may set one property two ways when different columns pick them, such as a verdict green where 'is_pass' and red where 'is_fail'. A row where both are true stops the run, naming the rows, since it could take either. Two such rules picked by the same column are refused outright.
+- 'freeze' keeps the rows above and the columns left of a cell in view: 'A2' keeps the heading row, 'B2' the heading row and the first column.
+- 'autofilter' puts filter dropdowns on the headings without making a table. It cannot be used with 'table', which has its own.
+- 'gridlines: false' hides the grey lines between cells on the tab.
+- 'fit_max_width' changes the widest a fitted column gets, 60 when left out.
+- No style changes a value or a number format.
+- 'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, and removes a template tab of that name so last run's figures do not linger. Left out, an empty port stops the run, or writes headings only with 'allow_empty'.
+- A workbook needs a tab, so 'omit_when_empty' is refused on the only tab of a workbook with no template, and a run where every tab would be left out is stopped.
+- The same rows and settings always give the same file, byte for byte: the moment of saving is not recorded in it. A changed file always means changed content.
+- To add this month to last month's workbook, read last month's tab with read_excel, add this month's rows in the flow with union, and write the whole tab again. Never use last month's output as the template: whatever this run does not write would linger in it.
+- 'title' puts rows of text above the table, each in a style: h1, h2, body, note or warn. The headings start on the row after the last one, and tables, filters and row styles move down with them. An empty text is a blank row.
+- 'kind: notes' makes a cover tab, such as READ ME: one paragraph per row of the port's 'text' column, in the style named in its 'style' column (h1, h2, body, note or warn; empty is body). It takes no table setting.
+- 'first: true' puts a tab before every other, template tabs included.
+- 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
+- A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
+- 'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a reader sees where a figure comes from. The flow still works out every figure.
+- A formula rule is one of three kinds. 'value' is a formula over the same row in the expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of another table in the workbook over its rows whose 'match' columns equal this row's: =SUMIFS(...).
+- Each formula is worked out on the rows written, as a spreadsheet would, and the step is refused, naming the row, when it gives another figure than the flow's, by more than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's figure even after a spreadsheet recalculates it.
+- The flow's figure is also saved in each formula cell, so a program that reads the file before a spreadsheet opens it, read_excel included, sees the figure.
+- A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least and greatest: what a spreadsheet works out the same way. A formula reading an empty cell is refused, since a spreadsheet counts it as 0 and the flow as missing.
+- 'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? ~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key with no match gives 0.
+- Formulas come only from the pipeline file. Text in the rows starting with '=' stays text.
+- A rule fills one 'column', several 'columns', or every column of a 'column_type', such as the quarter columns a cross_tab made.
+- 'refs' lets a 'value' name one cell of any table in the workbook: {name: rate, port: parameters, where: {name: fee_rate}, column: value} makes [rate] read ='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, such as {is_total: true}. With 'same_column: true' the cell is in this table, in the formula's own column, on the row 'where' picks.
+- 'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by side, each listed otherwise.
+- 'terms' builds a journal line from a port of terms, one row per term, tied to the line by 'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). 'negate_when' negates the whole sum on rows where it is true. The terms port is not split by file_name_from.
+- 'across' fills a table whose columns are periods: each cell adds up a column of another table over its rows whose 'heading_match' equals the cell's column heading, ignoring capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; 'sum_from' names, row by row, a column of this table holding it, and a row where that is empty keeps its plain value.
+- A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule without one: whole numbers on a count row, percentages on a rate row.
+- A column that only steers a formula ('negate_when', 'sum_from') is not written.
+- 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
+- 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.
+- 'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, h2, body, note or warn.
+- 'header_band' names a port whose 'column' and 'band' columns put a band over some headings, such as a year over its months: each band is written once, merged over its run of neighbouring columns, in a row above the headings, which move down one. The band port is not split by file_name_from.
+- Two things that would take the same cell (title rows, fixed cells, tables and their bands) are refused before anything is written, naming both. Where two tables share a column, the column takes the wider width.
+- file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every sheet entry's port must carry the column, and each workbook gets every tab with that value's rows. The column names the file and is not written.
+- A port with no rows for a value gives that workbook's tab no rows, which needs allow_empty, or omit_when_empty to leave the tab out of that workbook.
 - Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
 - A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
@@ -133,6 +444,12 @@ Rows in:
 
 Rows out:
 
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/pack.xlsx | written |
+
 This step reads the two ports named in 'sheets', 'figures' and 'detail', and writes each to its own tab in that order. The Figures tab has one format rule, so every decimal column shows as money: 'amount' reads 10.25, and the cell keeps every digit. The Detail tab has no rules, so the workbook's own formatting applies.
 
 ## Example 2
@@ -159,6 +476,12 @@ Rows in:
 | r2 | -5.5 |
 
 Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/quarter.xlsx | written |
 
 The template already has a Notes tab. The Figures tab is written into a copy of the template, saved to 'path', so Notes comes through unchanged and the template itself is untouched for the next run.
 
@@ -211,9 +534,249 @@ Rows in:
 
 Rows out:
 
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/laid_out.xlsx | written |
+
 The Figures tab becomes a table called 'Figures', with filter dropdowns on bold headings, and each column fits its heading or its longest figure as shown. The Notes tab has one column 100 characters wide, a bold 14-point heading as its title, and wrapped paragraphs. The values and number formats are the same as without these settings.
 
 ## Example 4
+
+a payments tab styled as a finished deliverable, with its total row in bold
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/payments.xlsx'
+  sheets:
+  - port: payments
+    sheet: Payments
+    formats:
+    - column: amount
+      format: '#,##0.00'
+    font:
+      name: Arial
+      size: 10
+    header:
+      bold: true
+      fill: '#DDEBF7'
+      border: thin
+      align: center
+    header_styles:
+    - column: period
+      fill: '#FFFF00'
+    body:
+      border: thin
+    freeze: A2
+    autofilter: true
+    gridlines: false
+    fit_widths: true
+    fit_max_width: 40
+    row_styles:
+    - when: is_total
+      bold: true
+      top_border: thin
+    cell_styles:
+    - column: amount
+      when: is_negative
+      font_colour: '#9C0006'
+```
+
+Rows in:
+
+`payments`
+
+| partner | period | amount | is_total | is_negative |
+|---|---|---|---|---|
+| Partner A | 2026-11 | 1250.0 | false | false |
+| Partner B | 2026-11 | -40.0 | false | true |
+| Total | null | 1210.0 | true | false |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/payments.xlsx | written |
+
+The headings are bold on a pale blue fill with a thin border, the period heading yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is boxed with a thin border. The Total row is bold with a line above it, and the negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they are not written: the tab has three columns. The values and formats are as without the styles.
+
+## Example 5
+
+a statement pack: a cover tab of notes first, a titled statement, one tab per partner
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/statement_pack.xlsx'
+  sheets:
+  - port: statement
+    sheet: Statement
+    title:
+    - text: Statement for November 2026
+      style: h1
+    - text: Figures from the pipeline.
+      style: note
+    header:
+      bold: true
+  - port: unmatched
+    sheet: Unmatched *
+    sheet_name_from: partner
+  - port: readme
+    sheet: READ ME
+    kind: notes
+    first: true
+```
+
+Rows in:
+
+`statement`
+
+| line | amount |
+|---|---|
+| Revenue | 4200.0 |
+| Share | 1260.0 |
+
+`unmatched`
+
+| partner | amount |
+|---|---|
+| Partner A | 10.0 |
+| Partner B | 20.0 |
+| Partner A | 30.0 |
+
+`readme`
+
+| text | style |
+|---|---|
+| About this pack | h1 |
+| Each tab is described below. | null |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/statement_pack.xlsx | written |
+
+READ ME comes first: a heading and a paragraph, one per row of 'readme'. The Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows without the 'partner' column.
+
+## Example 6
+
+a journal tab: a label and a rates table at the top right, the lines below, a total under them
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/journal.xlsx'
+  sheets:
+  - port: lines
+    sheet: Journal
+    title:
+    - text: Monthly journal
+      style: h1
+    at: A6
+    header_band:
+      port: bands
+    cells:
+    - at: E2
+      text: Fee rates
+      style: h2
+    blocks:
+    - port: rates
+      at: E3
+      formats:
+      - column: rate
+        format: 0.0%
+    - port: totals
+      gap_after_previous: 1
+      header:
+        bold: true
+```
+
+Rows in:
+
+`lines`
+
+| account | debit | amount |
+|---|---|---|
+| 4000 | D | 100.0 |
+| 4100 | D | 50.25 |
+
+`bands`
+
+| column | band |
+|---|---|
+| debit | Debit side |
+| amount | Debit side |
+
+`rates`
+
+| fee | rate |
+|---|---|
+| Card | 0.029 |
+
+`totals`
+
+| account | amount |
+|---|---|
+| All | 150.25 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/journal.xlsx | written |
+
+The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit and amount headings, which are on row 7. The totals table follows one blank row under the lines, in their column, with bold headings.
+
+## Example 7
+
+show how each fee and the total are reached, with formulas a reader can click on
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/fees.xlsx'
+  sheets:
+  - port: fees
+    sheet: Fees
+    formulas:
+    - column: fee
+      when: is_line
+      value: round([gross] * [rate], 2)
+    - column: fee
+      when: is_total
+      total: sum
+```
+
+Rows in:
+
+`fees`
+
+| partner | gross | rate | fee | is_line | is_total |
+|---|---|---|---|---|---|
+| Partner A | 4200.0 | 0.3 | 1260.0 | true | false |
+| Partner B | 1000.0 | 0.25 | 250.0 | true | false |
+| Total | null | null | 1510.0 | false | true |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/fees.xlsx | written |
+
+Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of plain numbers. The flow still works out every fee; the step checks each formula gives the same figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are not written.
+
+## Example 8
 
 write one workbook per region, each with the same tab
 
@@ -241,6 +804,13 @@ Rows in:
 | North | 15.5 |
 
 Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/sales_North.xlsx | written |
+| {scratch}/sales_South.xlsx | written |
 
 Two regions give two workbooks, sales_North.xlsx and sales_South.xlsx, each with one tab named Sales holding that region's rows in the order they came. The 'region' column names the file and is not written into it.
 

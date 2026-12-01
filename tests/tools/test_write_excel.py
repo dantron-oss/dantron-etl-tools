@@ -18,9 +18,10 @@ as well answers the question two ways, and the library refuses it. ``sheets`` is
 carries no default, because derivation reads the configuration as an author wrote it, before any
 blank is filled in -- a port list behind a default would be invisible to the loader.
 
-**It is terminal.** A workbook writer has nothing honest to hand on: handing back some or all of
-eleven inputs would be a fan-out this tool invented, and handing back a receipt would be shape
-without information. So it produces no ports at all.
+**It hands on a receipt, not the rows.** Handing back some or all of eleven inputs would be a fan-out
+this tool invented. It once produced no ports at all; since 0.14 its one port, `written`, names each
+workbook and whether it was written or skipped, so a step that bundles the files can be wired after it
+(owner's ruling, 2026-12-01).
 
 **Writing into a template leaves every other tab alone.** This is the point of the tool. A
 delivered pack is a curated workbook -- pivots, charts, formats, notes somebody wrote -- with a few
@@ -93,13 +94,14 @@ def _rows(marker: str) -> pl.DataFrame:
 
 
 def _write(frames: Mapping[str, pl.DataFrame], config: Mapping[str, Any]) -> None:
-    """Put ``frames`` through the boundary, and check the tool really is terminal.
+    """Put ``frames`` through the boundary, and check the tool hands on only its receipt.
 
     The assertion belongs in the helper rather than in one test, because every call here would
-    otherwise quietly accept a tool that grew an output port later.
+    otherwise quietly accept a tool that grew another output port later.
     """
     result = run_tool(WriteExcel(), Ports(dict(frames)), dict(config))
-    assert result.names == (), "a terminal sink produces no ports at all"
+    assert result.names == ("written",), "a workbook writer hands on its receipt and nothing else"
+    assert set(result["written"]["status"].to_list()) <= {"written", "skipped"}
 
 
 def _read_back(path: Path, sheet: str) -> pl.DataFrame:
@@ -1363,6 +1365,16 @@ class TestRefusalsAboutTheFrames:
 # ---------------------------------------------------------------------------
 
 
+# The workbook is saved once, into memory, and those bytes are written to 'path' with the save
+# time taken out, so a rerun gives the same file. The tab contents read back below prove the bytes
+# written to 'path' are that one saved book.
+_IN_MEMORY = "memory"
+
+
+def _saved_to(filename: Any) -> str:
+    return str(filename) if isinstance(filename, (str, Path)) else _IN_MEMORY
+
+
 class TestOneLoadAndOneSave:
     """The reason this is one tool rather than one step per tab, pinned rather than asserted in prose."""
 
@@ -1385,7 +1397,7 @@ class TestOneLoadAndOneSave:
         original = openpyxl.workbook.workbook.Workbook.save
 
         def counting_save(self: Any, filename: Any) -> Any:
-            saves.append(str(filename))
+            saves.append(_saved_to(filename))
             return original(self, filename)
 
         monkeypatch.setattr(openpyxl.workbook.workbook.Workbook, "save", counting_save)
@@ -1399,7 +1411,7 @@ class TestOneLoadAndOneSave:
             },
         )
 
-        assert saves == [str(target)], f"the pack was saved {len(saves)} time(s), and never to anywhere else"
+        assert saves == [_IN_MEMORY], f"the pack was saved {len(saves)} time(s), and never to anywhere else"
         assert _tab_names(target) == ["Notes", "Summary", *tabs]
 
     def test_a_pack_is_loaded_once_as_well_as_saved_once_and_the_delivered_tabs_are_the_ones_written(
@@ -1439,7 +1451,7 @@ class TestOneLoadAndOneSave:
             return original_load(filename, *args, **kwargs)
 
         def counting_save(self: Any, filename: Any) -> Any:
-            saves.append(str(filename))
+            saves.append(_saved_to(filename))
             return original_save(self, filename)
 
         monkeypatch.setattr(openpyxl, "load_workbook", counting_load)
@@ -1469,15 +1481,15 @@ class TestOneLoadAndOneSave:
 
         monkeypatch.undo()
 
-        assert from_a_template == ([str(template)], [str(target)]), (
+        assert from_a_template == ([str(template)], [_IN_MEMORY]), (
             f"a run from a template opened {len(from_a_template[0])} workbook(s) and saved "
             f"{len(from_a_template[1])}; it opens the template once and saves the pack once"
         )
-        assert from_nothing == ([], [str(plain)]), (
+        assert from_nothing == ([], [_IN_MEMORY]), (
             f"a run with no template and no pack yet opened {len(from_nothing[0])} workbook(s); "
             f"there is nothing to open"
         )
-        assert over_a_pack == ([], [str(plain)]), "with no template, the file already at 'path' is never opened"
+        assert over_a_pack == ([], [_IN_MEMORY]), "with no template, the file already at 'path' is never opened"
         assert _tab_names(target) == ["Notes", "Summary", *tabs]
         assert _read_back(target, "Third")["code"].to_list() == ["c", "c", "c"], (
             "the delivered pack is not the workbook the tabs were written into"
@@ -1504,7 +1516,7 @@ class TestWriteExcelInTheCatalog:
         """
         template = WriteExcel().config_template()
 
-        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files"}
+        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty"}
         assert template["path"].type == "string"
         assert template["path"].required is True
         assert template["path"].non_empty is True, "an empty path is a value, and not one to act on"
@@ -1518,7 +1530,11 @@ class TestWriteExcelInTheCatalog:
         assert entry is not None and entry.type == "object", "a sheet entry has a declared shape"
         assert entry.fields is not None
         # 'formats' is the third member, and its own shape is pinned where it is argued, below.
-        assert set(entry.fields) == {"port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "wrap", "table", "header"}
+        assert set(entry.fields) == {
+            "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
+            "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance",
+        }
         assert entry.fields["port"].required is True and entry.fields["port"].non_empty is True
         assert entry.fields["sheet"].required is True and entry.fields["sheet"].non_empty is True
         assert entry.fields["allow_empty"].type == "boolean" and entry.fields["allow_empty"].required is False
@@ -1548,7 +1564,7 @@ class TestWriteExcelInTheCatalog:
         assert tool.name == "write_excel"
         assert tool.category == "output"
         assert tool.category in CATEGORIES
-        assert tuple(tool.output_ports) == (), "a workbook writer has nothing honest to hand on"
+        assert tuple(tool.output_ports) == ("written",), "a workbook writer hands on its receipt"
 
         help_ = tool.help()
         assert len(help_.examples) >= 2, "one plain pack, and one written into a template"
@@ -1556,7 +1572,7 @@ class TestWriteExcelInTheCatalog:
             assert str(example.configuration["path"]).startswith("{scratch}/"), (
                 f"a reader has to be able to copy this straight off the page: {example.configuration['path']}"
             )
-            assert example.outputs.names == (), "a terminal tool's example documents no output"
+            assert example.outputs.names == ("written",), "an example documents the receipt"
         assert any("template" in example.configuration for example in help_.examples), (
             "the case the tool exists for has to be the case it demonstrates"
         )
@@ -2480,7 +2496,11 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         entry = template["sheets"].items
 
         assert entry is not None and entry.fields is not None
-        assert set(entry.fields) == {"port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "wrap", "table", "header"}
+        assert set(entry.fields) == {
+            "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
+            "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance",
+        }
 
         formats = entry.fields["formats"]
         assert formats.type == "array"
@@ -2490,7 +2510,7 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         rule = formats.items
         assert rule is not None and rule.type == "object", "a rule has a declared shape"
         assert rule.fields is not None
-        assert set(rule.fields) == {"type", "column", "format"}
+        assert set(rule.fields) == {"type", "column", "format", "when"}
         assert rule.fields["type"].required is False, "exactly one of type and column is a cross-field rule"
         assert rule.fields["column"].required is False
         assert rule.fields["format"].required is True and rule.fields["format"].non_empty is True

@@ -57,6 +57,7 @@ from dantron_etl.column_types import DECLARED_TYPES
 from dantron_etl.authoring import ConfigError, DataError, Ports, check_tool, run_tool
 from dantron_etl.config import expression_fields
 from dantron_etl.tools.write_excel import WriteExcel
+from dantron_etl.tools._workbook_style import STYLE_PROPERTIES
 
 # ---------------------------------------------------------------------------
 # Test data and helpers
@@ -120,7 +121,7 @@ replacing a cell's whole style would take its number format with it."""
 def _write(frames: Mapping[str, pl.DataFrame], config: Mapping[str, Any]) -> None:
     """Put ``frames`` through the boundary, the way a flow does."""
     result = run_tool(WriteExcel(), Ports(dict(frames)), dict(config))
-    assert result.names == (), "a terminal sink produces no ports at all"
+    assert result.names == ("written",), "a workbook writer hands on its receipt and nothing else"
 
 
 def _one_tab(target: Path, frame: pl.DataFrame, **options: Any) -> None:
@@ -947,7 +948,11 @@ class TestLayoutIsDeclaredAndDocumented:
         assert entry is not None and entry.fields is not None
         fields = entry.fields
 
-        assert set(fields) == {"port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "wrap", "table", "header"}
+        assert set(fields) == {
+            "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
+            "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance",
+        }
         for name in ("widths", "fit_widths", "wrap", "table", "header"):
             assert fields[name].required is False, f"{name} is optional: a tab that states nothing is written as before"
 
@@ -972,11 +977,22 @@ class TestLayoutIsDeclaredAndDocumented:
 
         header = fields["header"]
         assert header.type == "object" and header.fields is not None
-        assert set(header.fields) == {"bold", "size"}
+        # A heading takes the same style properties as a row or a cell rule.
+        assert set(header.fields) == set(STYLE_PROPERTIES)
         assert header.fields["bold"].type == "boolean"
         assert header.fields["size"].type == "number"
+        for name in ("row_styles", "cell_styles"):
+            rule = fields[name].items
+            assert rule is not None and rule.fields is not None
+            assert set(STYLE_PROPERTIES) <= set(rule.fields), name
+        assert fields["row_styles"].items.fields["when"].required is True
+        assert set(fields["cell_styles"].items.fields) - set(STYLE_PROPERTIES) == {"type", "column", "when"}
 
-        every_name = {"widths", "fit_widths", "wrap", "table", "header", "width", "name", "style", "bold", "size"}
+        every_name = {
+            "widths", "fit_widths", "wrap", "table", "header", "width", "name", "style", *STYLE_PROPERTIES,
+            "fit_max_width", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles",
+            "omit_when_empty", "when", "thin", "medium", "thick", "left", "center", "right", "top", "bottom", "body", "header_styles",
+        }
         assert not every_name & YAML_REWRITES, "a field a definition file rewrites is not a field"
         assert expression_fields(WriteExcel().config_template()) == (), "no layout option is a column reference"
 
@@ -986,7 +1002,10 @@ class TestLayoutIsDeclaredAndDocumented:
         help_ = tool.help()
 
         used = {key for example in help_.examples for entry in example.configuration["sheets"] for key in entry}
-        missing = {"widths", "fit_widths", "wrap", "table", "header"} - used
+        missing = {
+            "widths", "fit_widths", "wrap", "table", "header", "font", "freeze", "autofilter", "gridlines",
+            "row_styles", "cell_styles", "fit_max_width", "body", "header_styles",
+        } - used
         assert not missing, f"no worked example shows: {sorted(missing)}"
 
         documented = " ".join((help_.detailed_description, *help_.notes, *help_.field_help.values())).lower()

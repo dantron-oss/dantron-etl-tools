@@ -19,8 +19,13 @@ _DECLARED_NAME: Final[Mapping[Any, str]] = {dtype.base_type(): name for name, dt
 
 
 def format_rules(entry: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
-    """The format rules of one sheet entry, in the order written; none if the entry states none."""
-    return tuple(entry.get("formats") or ())
+    """The format rules of one sheet entry that hold on every row, in the order written."""
+    return tuple(rule for rule in entry.get("formats") or () if rule.get("when") is None)
+
+
+def row_format_rules(entry: Mapping[str, Any]) -> tuple[Mapping[str, Any], ...]:
+    """The format rules that hold only on the rows a true/false 'when' column picks."""
+    return tuple(rule for rule in entry.get("formats") or () if rule.get("when") is not None)
 
 
 def resolve_rules(

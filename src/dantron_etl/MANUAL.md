@@ -233,7 +233,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-34 tools, by category:
+36 tools, by category:
 
 | category | tools |
 |---|---|
@@ -243,7 +243,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
-| `output` | `publish_tables`, `write_csv`, `write_excel`, `write_table` |
+| `output` | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 "Preparation" selects among what is already there. "Transform" produces something that was not.
 
@@ -281,6 +281,10 @@ Capabilities that each replace a shape you would otherwise build badly:
   is written, and a matching file this run does not write stops the run unless
   `clear_matching_files: true`. Not one write step per region, which goes stale the week a region
   is added.
+- **A deliverable folder, checked, never replacing one sent** — `package_files`, fed the
+  `written` receipts of the steps that wrote the files (joined with `union`), so it runs after
+  them. It checks every file before copying any, writes a README and a zip, and makes
+  `<folder>_v2` rather than replacing a bundle already there. Not a project script that copies files.
 - **A header under a title block whose height changes** — `read_excel` with
   `header_row_containing: [Store Name, Sales Total]`: the header is the first row holding
   every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.

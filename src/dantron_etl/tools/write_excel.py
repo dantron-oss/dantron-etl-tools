@@ -9,7 +9,7 @@ wrapping, tables) and `_workbook_examples`. What a cell can hold is in `_spreads
 Why: docs/design/tools.md#write_excel
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -35,10 +35,10 @@ from ._spreadsheet import (
     unsupported_dtype_reason,
 )
 from ._files import refuse_to_overwrite, require_output_folder
-from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits, split
-from ._workbook_cells import write_tab
+from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits
 from ._workbook_checks import (
     names_the_same_file,
+    table_name,
     validate_format_rules,
     validate_formatted_columns,
     validate_layout,
@@ -49,12 +49,31 @@ from ._workbook_checks import (
 from ._workbook_examples import (
     laid_out_example,
     one_workbook_per_value_example,
+    formulas_example,
+    pack_with_cover_example,
+    placed_tables_example,
     plain_write_example,
+    styled_tab_example,
     template_example,
 )
-from ._workbook_file import empty_tab, opened_once, refuse_names_in_use
-from ._workbook_layout import lay_out_tab
-from ._workbook_rules import format_rules
+from ._workbook_file import empty_tab, opened_once, refuse_names_in_use, save_stable
+from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
+from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
+from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
+from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
+from ._workbook_tabs import (
+    TEXT_STYLES,
+    validate_notes_columns,
+    validate_notes_entry,
+    write_planned_tab,
+)
+from ._workbook_style import (
+    style_fields,
+    tab_look_fields,
+    validate_tab_look,
+    validate_tab_look_columns,
+    written_columns,
+)
 
 
 class WriteExcel:
@@ -65,10 +84,10 @@ class WriteExcel:
     category = "output"
     # Empty: the ports come from 'sheets', through input_ports_for.
     input_ports = ()
-    output_ports = ()
+    output_ports = (WRITTEN_PORT,)
 
     def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
-        """One input port per sheet entry, in the order written.
+        """Every port the sheet entries name, in the order written: each entry's, its band's, and its blocks' and their bands'.
 
         This sees the configuration before it is checked, so it skips anything malformed. The config check
         that follows refuses it by name.
@@ -76,11 +95,7 @@ class WriteExcel:
         entries = config.get("sheets")
         if not isinstance(entries, list):
             return ()
-        return tuple(
-            entry["port"]
-            for entry in entries
-            if isinstance(entry, dict) and isinstance(entry.get("port"), str) and entry["port"]
-        )
+        return tuple(port for entry in entries if isinstance(entry, dict) for port in _ports_named(entry))
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
@@ -100,7 +115,7 @@ class WriteExcel:
                 items=ConfigField(
                     type="object",
                     description="One tab: the port its rows come from, the tab name, and its layout.",
-                    fields={
+                    fields=with_placement({
                         "port": ConfigField(
                             type="string",
                             description="The input port whose rows go on this tab, such as 'summary'.",
@@ -112,6 +127,39 @@ class WriteExcel:
                             description="The tab name, such as 'Summary'. At most 31 characters, "
                             "and none of '[' ']' ':' '*' '?' '/' '\\'.",
                             required=True,
+                            non_empty=True,
+                        ),
+                        "kind": ConfigField(
+                            type="string",
+                            description="'table' (left out) writes the rows under their headings. 'notes' "
+                            "writes a cover tab: one paragraph per row, from columns 'text' and 'style'.",
+                            enum=("table", "notes"),
+                        ),
+                        "title": ConfigField(
+                            type="array",
+                            description="Rows of text above the table, such as a title and a note. The "
+                            "headings start on the row after the last one.",
+                            items=ConfigField(
+                                type="object",
+                                description="One title row: its text and its style.",
+                                fields={
+                                    "text": ConfigField(type="string", description="The text. Empty for a blank row.", required=True),
+                                    "style": ConfigField(
+                                        type="string",
+                                        description="h1, h2, body, note or warn. Left out, body.",
+                                        enum=tuple(TEXT_STYLES),
+                                    ),
+                                },
+                            ),
+                        ),
+                        "first": ConfigField(
+                            type="boolean",
+                            description="Set true to put this tab first in the workbook, before any template tab.",
+                        ),
+                        SHEET_NAME_FROM: ConfigField(
+                            type="string",
+                            description="Write one tab per value of this column: each value takes the place "
+                            "of the '*' in 'sheet'. The column is not written.",
                             non_empty=True,
                         ),
                         "allow_empty": ConfigField(
@@ -145,6 +193,12 @@ class WriteExcel:
                                         description="The spreadsheet's format code, such as '#,##0.00' "
                                         "for money or '0.0%' for a percentage.",
                                         required=True,
+                                        non_empty=True,
+                                    ),
+                                    "when": ConfigField(
+                                        type="string",
+                                        description="A true/false column: the format holds only on rows where it "
+                                        "is true, and beats a rule without 'when' there. The column is not written.",
                                         non_empty=True,
                                     ),
                                 },
@@ -181,8 +235,13 @@ class WriteExcel:
                         "fit_widths": ConfigField(
                             type="boolean",
                             description="Set true to size each column to fit its heading and values, "
-                            "up to 60 characters wide.",
+                            "up to 60 characters wide, or 'fit_max_width'.",
                             required=False,
+                        ),
+                        "fit_max_width": ConfigField(
+                            type="number",
+                            description="With 'fit_widths': the widest a fitted column gets, in "
+                            "characters. Left out, 60.",
                         ),
                         "wrap": ConfigField(
                             type="array",
@@ -227,20 +286,14 @@ class WriteExcel:
                         ),
                         "header": ConfigField(
                             type="object",
-                            description="How the headings look: bold, a font size, or both.",
+                            description="How the headings look: bold, a size, a colour, a fill, a "
+                            "border, the alignment, wrapping.",
                             required=False,
-                            fields={
-                                "bold": ConfigField(
-                                    type="boolean",
-                                    description="Whether the headings are bold.",
-                                ),
-                                "size": ConfigField(
-                                    type="number",
-                                    description="The headings' font size in points: at least 1, at most 409.",
-                                ),
-                            },
+                            fields=style_fields(),
                         ),
-                    },
+                        **tab_look_fields(),
+                        **formula_fields(),
+                    }, tuple(TEXT_STYLES)),
                 ),
             ),
             "template": ConfigField(
@@ -258,9 +311,15 @@ class WriteExcel:
             FILE_NAME_FROM: ConfigField(
                 type="string",
                 description="Write one workbook per value of this column: each value takes the place of "
-                "the '*' in 'path'. Needs exactly one sheet entry. Left out, one workbook.",
+                "the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook.",
                 required=False,
                 default=None,
+            ),
+            "skip_file_when_empty": ConfigField(
+                type="string",
+                description="A port of this step: when it has no rows for a workbook, that workbook is not "
+                "written, and the receipt says it was skipped. Left out, every workbook is written.",
+                non_empty=True,
             ),
             CLEAR_MATCHING_FILES: ConfigField(
                 type="boolean",
@@ -279,7 +338,16 @@ class WriteExcel:
                 "charts, notes and formatting; the other tabs come through as they were. The "
                 "workbook is saved to 'path'. This step has no output ports: a flow ends here."
             ),
-            examples=(plain_write_example(), template_example(), laid_out_example(), one_workbook_per_value_example()),
+            examples=(
+                plain_write_example(),
+                template_example(),
+                laid_out_example(),
+                styled_tab_example(),
+                pack_with_cover_example(),
+                placed_tables_example(),
+                formulas_example(),
+                one_workbook_per_value_example(),
+            ),
             notes=(
                 "The template is only read. A 'path' naming the same file as the template is refused.",
                 "The file already at 'path' is never read. Each run builds the workbook again from "
@@ -347,12 +415,126 @@ class WriteExcel:
                 "Two tables with the same name, ignoring case, are refused. So is a table name the "
                 "template already uses on a tab this step does not replace. A replaced tab loses its "
                 "old table.",
-                "'header' makes the headings bold, a given size, or both. Anything it does not set "
-                "keeps the cell's own font.",
+                "'header' styles the heading row: bold, italic, size, font_colour, fill, border, "
+                "top_border, bottom_border, align and wrap. Anything it does not set stays as it was. "
+                "Colours are written '#RRGGBB', such as '#DDEBF7'.",
+                "'font' sets the font name and size of every written cell, headings included. A size "
+                "in 'header' beats it for the headings.",
+                "'row_styles' styles whole rows where a true/false column is true, such as a total "
+                "row: {when: is_total, bold: true, top_border: thin}. Make the column in the flow, "
+                "such as with formula. Nothing is decided from a value or a column's name.",
+                "'cell_styles' styles one column, or every column of a type, on every row or only "
+                "where a true/false 'when' column is true.",
+                "A column named in 'when' only picks rows. It is not written to the tab.",
+                "'body' styles every data cell on the tab, such as {border: thin} to box a grid. A row "
+                "or cell style beats it for a property both set.",
+                "'header_styles' styles the heading of one column, or of every column of a type, such "
+                "as a yellow heading over added columns. It beats 'header' for those headings.",
+                "A null in a 'when' column is not true, so that row is not styled, as with filter.",
+                "A cell style beats a row style for a property both set, a column rule beats a type "
+                "rule, and a rule with 'when' beats one without: black by default, red where negative.",
+                "Two rules on the same cells may set one property two ways when different columns "
+                "pick them, such as a verdict green where 'is_pass' and red where 'is_fail'. A row "
+                "where both are true stops the run, naming the rows, since it could take either. Two "
+                "such rules picked by the same column are refused outright.",
+                "'freeze' keeps the rows above and the columns left of a cell in view: 'A2' keeps the "
+                "heading row, 'B2' the heading row and the first column.",
+                "'autofilter' puts filter dropdowns on the headings without making a table. It cannot "
+                "be used with 'table', which has its own.",
+                "'gridlines: false' hides the grey lines between cells on the tab.",
+                "'fit_max_width' changes the widest a fitted column gets, 60 when left out.",
+                "No style changes a value or a number format.",
+                "'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, "
+                "and removes a template tab of that name so last run's figures do not linger. Left "
+                "out, an empty port stops the run, or writes headings only with 'allow_empty'.",
+                "A workbook needs a tab, so 'omit_when_empty' is refused on the only tab of a workbook "
+                "with no template, and a run where every tab would be left out is stopped.",
+                "The same rows and settings always give the same file, byte for byte: the moment of "
+                "saving is not recorded in it. A changed file always means changed content.",
+                "To add this month to last month's workbook, read last month's tab with read_excel, "
+                "add this month's rows in the flow with union, and write the whole tab again. Never "
+                "use last month's output as the template: whatever this run does not write would "
+                "linger in it.",
+                "'title' puts rows of text above the table, each in a style: h1, h2, body, note or "
+                "warn. The headings start on the row after the last one, and tables, filters and row "
+                "styles move down with them. An empty text is a blank row.",
+                "'kind: notes' makes a cover tab, such as READ ME: one paragraph per row of the port's "
+                "'text' column, in the style named in its 'style' column (h1, h2, body, note or warn; "
+                "empty is body). It takes no table setting.",
+                "'first: true' puts a tab before every other, template tabs included.",
+                "'sheet_name_from' writes one tab per value of a text column, the value taking the "
+                "place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner "
+                "A'. Tabs come in the order the values first appear. The column is not written.",
+                "A value that cannot name a tab is refused before anything is written: a blank, a "
+                "character a tab name cannot hold, a name over 31 characters, or two names that "
+                "differ only in capitals, which a workbook takes as one.",
+                "'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a "
+                "reader sees where a figure comes from. The flow still works out every figure.",
+                "A formula rule is one of three kinds. 'value' is a formula over the same row in the "
+                "expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' "
+                "sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to "
+                "the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of "
+                "another table in the workbook over its rows whose 'match' columns equal this row's: "
+                "=SUMIFS(...).",
+                "Each formula is worked out on the rows written, as a spreadsheet would, and the step "
+                "is refused, naming the row, when it gives another figure than the flow's, by more "
+                "than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's "
+                "figure even after a spreadsheet recalculates it.",
+                "The flow's figure is also saved in each formula cell, so a program that reads the "
+                "file before a spreadsheet opens it, read_excel included, sees the figure.",
+                "A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least "
+                "and greatest: what a spreadsheet works out the same way. A formula reading an empty "
+                "cell is refused, since a spreadsheet counts it as 0 and the flow as missing.",
+                "'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? "
+                "~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key "
+                "with no match gives 0.",
+                "Formulas come only from the pipeline file. Text in the rows starting with '=' stays "
+                "text.",
+                "A rule fills one 'column', several 'columns', or every column of a 'column_type', such as "
+                "the quarter columns a cross_tab made.",
+                "'refs' lets a 'value' name one cell of any table in the workbook: {name: rate, port: "
+                "parameters, where: {name: fee_rate}, column: value} makes [rate] read "
+                "='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, "
+                "such as {is_total: true}. With 'same_column: true' the cell is in this table, in the "
+                "formula's own column, on the row 'where' picks.",
+                "'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by "
+                "side, each listed otherwise.",
+                "'terms' builds a journal line from a port of terms, one row per term, tied to the line by "
+                "'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the "
+                "rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' "
+                "names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). "
+                "'negate_when' negates the whole sum on rows where it is true. The terms port is not "
+                "split by file_name_from.",
+                "'across' fills a table whose columns are periods: each cell adds up a column of another "
+                "table over its rows whose 'heading_match' equals the cell's column heading, ignoring "
+                "capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; "
+                "'sum_from' names, row by row, a column of this table holding it, and a row where that "
+                "is empty keeps its plain value.",
+                "A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule "
+                "without one: whole numbers on a count row, percentages on a rate row.",
+                "A column that only steers a formula ('negate_when', 'sum_from') is not written.",
+                "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
+                "under the title rows.",
+                "'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or "
+                "'gap_after_previous' blank rows under the table before it, in that table's column. "
+                "Each block takes its own table settings (formats, header, styles, table and so on); "
+                "the tab's 'font' reaches every table.",
+                "'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, "
+                "h2, body, note or warn.",
+                "'header_band' names a port whose 'column' and 'band' columns put a band over some "
+                "headings, such as a year over its months: each band is written once, merged over "
+                "its run of neighbouring columns, in a row above the headings, which move down one. "
+                "The band port is not split by file_name_from.",
+                "Two things that would take the same cell (title rows, fixed cells, tables and their "
+                "bands) are refused before anything is written, naming both. Where two tables share "
+                "a column, the column takes the wider width.",
                 "file_name_from writes one workbook per value of a text column, such as one per "
                 "region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
-                "'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet "
-                "entry names, laid out the same way. The column names the file and is not written.",
+                "'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every sheet entry's port must carry the "
+                "column, and each workbook gets every tab with that value's rows. The column names "
+                "the file and is not written.",
+                "A port with no rows for a value gives that workbook's tab no rows, which needs "
+                "allow_empty, or omit_when_empty to leave the tab out of that workbook.",
                 "Every workbook is checked before any is written: each value as a file name, each "
                 "workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.",
                 "A value that cannot name a file safely is refused: a blank, '/', '\\', '..', a "
@@ -389,13 +571,23 @@ class WriteExcel:
 
         tabs: dict[str, str] = {}
         ports: set[str] = set()
-        for port, sheet in _entries(config):
-            validate_tab_name(sheet)
-            if sheet in tabs:
+        for entry in config["sheets"]:
+            port, sheet = entry["port"], entry["sheet"]
+            if entry.get(SHEET_NAME_FROM) is not None:
+                if sheet.count("*") != 1:
+                    raise ConfigError(
+                        f"write_excel was given '{SHEET_NAME_FROM}' on tab {sheet!r}; its 'sheet' must hold one '*', "
+                        f"which each value of column {entry[SHEET_NAME_FROM]!r} takes the place of, such as 'Partner *'"
+                    )
+                validate_tab_name(sheet.replace("*", ""))
+            else:
+                validate_tab_name(sheet)
+            if sheet.casefold() in tabs:
                 raise ConfigError(
                     f"write_excel was told to write the tab {sheet!r} twice, from ports "
-                    f"{tabs[sheet]!r} and {port!r}; one of the two frames would be delivered and "
-                    f"the other lost. Give each port its own tab, or join the two frames upstream."
+                    f"{tabs[sheet.casefold()]!r} and {port!r}; a workbook compares tab names ignoring capitals, so "
+                    f"one of the two frames would be delivered and the other lost. Give each port its own tab, or "
+                    f"join the two frames upstream."
                 )
             if port in ports:
                 raise ConfigError(
@@ -403,24 +595,56 @@ class WriteExcel:
                     f"frame, so the same rows would be written to both tabs. Name a different port "
                     f"for one of the two tabs."
                 )
-            tabs[sheet] = port
-            ports.add(port)
+            tabs[sheet.casefold()] = port
+            for named in _ports_named(entry):
+                if named in ports:
+                    raise ConfigError(
+                        f"write_excel was told to read the port {named!r} twice; a port carries one frame, so the "
+                        f"same rows would be written twice. Name a different port for one of them."
+                    )
+                ports.add(named)
 
+        first = [entry["sheet"] for entry in config["sheets"] if entry.get("first")]
+        if len(first) > 1:
+            raise ConfigError(
+                f"write_excel was told to put {len(first)} tabs first ({', '.join(map(repr, first))}); only one can "
+                f"be first. Order the others with the order of 'sheets'."
+            )
+        only_tab = len(config["sheets"]) == 1 and config["template"] is None
         for entry in config["sheets"]:
-            validate_format_rules(entry)
-            validate_layout(entry)
-        validate_table_names(config["sheets"])
+            if entry.get("kind") == "notes":
+                validate_notes_entry(entry)
+            else:
+                validate_format_rules(entry)
+                validate_layout(entry)
+            validate_tab_look(entry, only_tab=only_tab)
+            validate_placement(entry)
+            validate_formula_rules(entry, _table_ports(config))
+            for block in entry.get("blocks") or ():
+                spec = block_spec(entry, block)
+                validate_format_rules(spec)
+                validate_layout(spec)
+                validate_tab_look(spec, only_tab=False)
+                validate_formula_rules(spec, _table_ports(config))
+            if entry.get(SHEET_NAME_FROM) is not None and (entry.get("table") or {}).get("name") is not None:
+                raise ConfigError(
+                    f"write_excel was given a table 'name' on tab {entry['sheet']!r}, which is one tab per value of "
+                    f"{entry[SHEET_NAME_FROM]!r}; each tab needs a table of its own name. Leave 'name' out, and each "
+                    f"table is named after its tab."
+                )
+        validate_table_names([entry for entry in config["sheets"] if entry.get(SHEET_NAME_FROM) is None])
+        skip = config.get("skip_file_when_empty")
+        if skip is not None and skip not in _table_ports(config):
+            raise ConfigError(
+                f"write_excel was given 'skip_file_when_empty' {skip!r}, which is not a port whose rows make a table "
+                f"in this step; the ports are: {', '.join(_table_ports(config))}"
+            )
 
         column = config.get(FILE_NAME_FROM)
         check_path("write_excel", path, column)
         require_output_folder("write_excel", path)
         template = config["template"]
         if column is not None:
-            if len(config["sheets"]) != 1:
-                raise ConfigError(
-                    f"with '{FILE_NAME_FROM}', write_excel writes one tab per workbook, so 'sheets' needs exactly "
-                    f"one entry; it has {len(config['sheets'])}. Write the other tabs with their own step"
-                )
             if template is not None and fits(path, template):
                 raise ConfigError(
                     f"write_excel refuses a template that fits its own path: '{template}' matches '{path}', so "
@@ -451,169 +675,379 @@ class WriteExcel:
         refuse_to_overwrite("write_excel", path, "overwrite", config["overwrite"])
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        """Refuse any frame a tab cannot hold, before the workbook opens.
+        """Refuse any frame a tab cannot hold, and any workbook or tab that cannot be named, before one opens.
 
         Every frame is checked first, so a refusal about the last tab leaves no file and an untouched
         template. A rule naming a missing column is refused here, the first point the columns are known.
         """
-        frames = {entry["port"]: inputs[entry["port"]] for entry in config["sheets"]}
-        column = config.get(FILE_NAME_FROM)
-        files: list[tuple[str, Path, pl.DataFrame]] | None = None
-        if column is not None:
-            (entry,) = config["sheets"]
-            files = split("write_excel", frames[entry["port"]], column, config["path"], entry["port"])
-            # The column names the file and is not written, so the rules are checked without it.
-            frames[entry["port"]] = frames[entry["port"]].drop(column)
-
-        for entry in config["sheets"]:
-            validate_formatted_columns(entry, frames[entry["port"]])
-            validate_layout_columns(entry, frames[entry["port"]])
-
-        for entry in config["sheets"]:
-            frame = frames[entry["port"]]
-            if frame.height == 0 and not entry.get("allow_empty", False):
-                raise DataError(
-                    f"write_excel refuses port {entry['port']!r}, bound for tab {entry['sheet']!r}: it has "
-                    f"no rows, and an empty tab looks like a quiet month even when something upstream "
-                    f"failed; set allow_empty: true on that sheet entry if the tab may be empty",
-                    offending=frame,
-                    total=0,
-                )
-
-        for port, sheet in _entries(config):
-            frame = frames[port]
-
-            for _, file, rows in files or ():
-                if rows.height > MAX_DATA_ROWS:
-                    raise DataError(
-                        f"write_excel refuses the {rows.height:,} row(s) bound for '{file.name}', tab {sheet!r}; "
-                        f"a tab's header takes one row, leaving {MAX_DATA_ROWS:,} row(s) for data (a worksheet "
-                        f"holds at most {MAX_SHEET_ROWS:,} rows in total). No workbook was written",
-                        offending=rows.head(0),
-                        total=rows.height,
-                    )
-            if files is None and frame.height > MAX_DATA_ROWS:
-                raise DataError(
-                    f"write_excel refuses the {frame.height:,} row(s) on port {port!r}, bound "
-                    f"for tab {sheet!r}; a tab's header takes one row, leaving {MAX_DATA_ROWS:,} "
-                    f"row(s) for data (a worksheet holds at most {MAX_SHEET_ROWS:,} rows in total)",
-                    offending=frame.head(0),
-                    total=frame.height,
-                )
-
-            for name, dtype in frame.schema.items():
-                reason = unsupported_dtype_reason(dtype)
-                if reason is not None:
-                    raise ConfigError(
-                        f"write_excel cannot write column {name!r} of dtype {dtype} on port "
-                        f"{port!r}: {reason}; format it into something a cell can hold, one step "
-                        f"upstream"
-                    )
-
-            for name, dtype in frame.schema.items():
-                if dtype != pl.String:
-                    continue
-                too_long = frame.filter(pl.col(name).str.len_chars() > MAX_CELL_TEXT)
-                if too_long.height:
-                    raise DataError(
-                        f"write_excel refuses column {name!r} on port {port!r}, bound for tab "
-                        f"{sheet!r}: a cell holds at most {MAX_CELL_TEXT:,} characters, and a longer "
-                        f"text would be cut short without a word. Shorten or split the text upstream "
-                        f"(each text below shows its first 40 characters and its length)",
-                        offending=too_long.with_columns(
-                            pl.col(name).str.slice(0, 40),
-                            pl.col(name).str.len_chars().alias(f"{name} length"),
-                        ),
-                        total=frame.height,
-                    )
-
-            for name, dtype in frame.schema.items():
-                if not dtype.is_float():
-                    continue
-                not_a_figure = frame.filter(pl.col(name).is_not_null() & ~pl.col(name).is_finite())
-                if not_a_figure.height:
-                    raise DataError(
-                        f"write_excel refuses column {name!r} on port {port!r}, bound for tab "
-                        f"{sheet!r}: it holds not-a-number or infinity, which a cell would show as a "
-                        f"blank, as if no figure were there. A figure went wrong upstream; fix it "
-                        f"there, or turn those rows into null with case_when if a blank is what the "
-                        f"tab should show",
-                        offending=not_a_figure,
-                        total=frame.height,
-                    )
-
-            for name, dtype in frame.schema.items():
-                if not isinstance(dtype, pl.Decimal):
-                    continue
-                too_long = frame.filter(past_cell_digits(frame[name]))
-                if too_long.height:
-                    shown = ", ".join(str(value) for value in too_long[name].head(3).to_list())
-                    raise DataError(
-                        f"write_excel refuses column {name!r} on port {port!r}, bound for tab {sheet!r}: "
-                        f"a cell holds a double, which keeps {MAX_CELL_DIGITS} significant digits, and "
-                        f"values such as {shown} have more, so the tab would show a different figure. "
-                        f"Round the column upstream, or cast it to String to show every digit as text",
-                        offending=too_long,
-                        total=frame.height,
-                    )
-
-            for name, dtype in frame.schema.items():
-                if not dtype.is_integer():
-                    continue
-                offending = frame.filter(pl.col(name).abs() > MAX_EXACT_INTEGER)
-                if offending.height:
-                    raise DataError(
-                        f"write_excel refuses column {name!r} on port {port!r}: a spreadsheet "
-                        f"cell holds a double, and cannot keep a whole number larger than "
-                        f"{MAX_EXACT_INTEGER} in magnitude exactly",
-                        offending=offending,
-                        total=frame.height,
-                    )
-
-        if files is not None:
-            check_folder(
-                "write_excel", config["path"], [file for _, file, _ in files], config["overwrite"], config[CLEAR_MATCHING_FILES]
+        books = _checked_plan(config, inputs)
+        not_allowed = [entry for entry in config["sheets"] if not (entry.get("allow_empty") or entry.get("omit_when_empty"))]
+        if config.get(FILE_NAME_FROM) is not None and not books and not_allowed:
+            raise DataError(
+                f"write_excel refuses port {not_allowed[0]['port']!r}: no port bound for '{config['path']}' has a row, so "
+                f"there is no value of {config[FILE_NAME_FROM]!r} to name a workbook after, and no workbook at all looks "
+                f"like a quiet month even when something upstream failed; set allow_empty: true on the sheet entries "
+                f"if that is normal",
+                offending=None,
+                total=0,
             )
+        for spec in _table_specs(config):
+            frame = _as_written(config, spec, inputs[spec["port"]])
+            _refuse_what_no_cell_holds(spec, frame)
+
+        for book in books:
+            if _skipped(config, book):
+                continue
+            _refuse_empty_tabs(config, book)
+            for tab in book.tabs:
+                tables = _placed(tab)
+                refuse_overlaps(book.path, tab.sheet, tab.entry, tables, _width)
+                for table in tables:
+                    # The headings take a data row's place, and so does each row above them.
+                    limit = MAX_DATA_ROWS - (table.top - 1)
+                    if table.frame.height > limit:
+                        raise DataError(
+                            f"write_excel refuses the {table.frame.height:,} row(s) from port {table.spec['port']!r}, "
+                            f"bound for tab {tab.sheet!r} of '{Path(book.path).name}'; under its headings at row "
+                            f"{table.top} a tab holds {limit:,} row(s) (a worksheet holds at most "
+                            f"{MAX_SHEET_ROWS:,} rows in total). No workbook was written",
+                            offending=table.frame.head(0),
+                            total=table.frame.height,
+                        )
+            _refuse_tables_of_one_name(book)
+            _formulas_of(book, inputs)
+
+        if config.get(FILE_NAME_FROM) is not None:
+            written = [Path(book.path) for book in books if not _skipped(config, book)]
+            check_folder("write_excel", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        """Open the workbook once, write every tab, and save it once; with file_name_from, once per value.
+        """Open each workbook once, write every tab, and save it once.
 
         One refusal happens here: a template tab named by a sheet entry without `overwrite`. Only the open
         workbook can answer it, and it comes before the save, so a refused run leaves nothing behind.
         With file_name_from it is asked of the template before any file is removed or written.
         """
-        column = config.get(FILE_NAME_FROM)
-        if column is None:
-            _write_workbook(config["path"], config, {entry["port"]: inputs[entry["port"]] for entry in config["sheets"]})
-            return Ports()
-        (entry,) = config["sheets"]
-        files = split("write_excel", inputs[entry["port"]], column, config["path"], entry["port"])
-        with opened_once(config["path"], config["template"]) as book:
-            refuse_names_in_use(book, config["sheets"])
-            empty_tab(book, entry["sheet"], replace=config["overwrite"])
-        if config[CLEAR_MATCHING_FILES]:
-            clear(config["path"])
-        for _, file, rows in files:
-            _write_workbook(str(file), config, {entry["port"]: rows})
-        return Ports()
+        books = plan(config, {port: inputs[port] for port in _ports(config)})
+        if config.get(FILE_NAME_FROM) is not None:
+            with opened_once(config["path"], config["template"]) as book:
+                every_tab = [tab for planned in books for tab in planned.tabs]
+                refuse_names_in_use(book, _named_tabs(every_tab))
+                for sheet in dict.fromkeys(tab.sheet for tab in every_tab):
+                    empty_tab(book, sheet, replace=config["overwrite"])
+            if config[CLEAR_MATCHING_FILES]:
+                clear(config["path"])
+        files: list[tuple[str, str]] = []
+        for planned in books:
+            if _skipped(config, planned):
+                # Not written this run, so last run's file must not stand in for it.
+                if config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
+                    Path(planned.path).unlink()
+                files.append((planned.path, SKIPPED))
+                continue
+            _write_workbook(config, planned, inputs)
+            files.append((planned.path, WRITTEN))
+        return Ports({WRITTEN_PORT: receipt(files)})
 
 
-def _write_workbook(path: str, config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> None:
-    """Build one workbook from the template, or from nothing, write every tab, and save it to ``path``."""
-    with opened_once(path, config["template"]) as book:
-        refuse_names_in_use(book, config["sheets"])
-        for entry in config["sheets"]:
-            worksheet = empty_tab(book, entry["sheet"], replace=config["overwrite"])
-            frame = frames[entry["port"]]
-            # Values and number formats first; then layout, which must never change either.
-            write_tab(worksheet, frame, format_rules(entry))
-            lay_out_tab(worksheet, frame, entry)
-        book.save(path)
+def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
+    """Check each table's columns against its settings, and each band against its table, then plan the workbooks."""
+    for spec in _table_specs(config):
+        frame = _as_written(config, spec, inputs[spec["port"]], keep_when=True)
+        if spec.get("kind") == "notes":
+            validate_notes_columns(spec, frame)
+            continue
+        validate_tab_look_columns(spec, frame)
+        written = written_columns(spec, frame)
+        validate_formatted_columns(spec, written)
+        validate_layout_columns(spec, written)
+        validate_formula_columns(spec, written)
+        if spec.get("header_band") is not None:
+            validate_band(spec, written, inputs[spec["header_band"]["port"]])
+    return plan(config, {port: inputs[port] for port in _ports(config)})
 
 
-def _entries(config: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
-    """The `(port, tab)` pairs of a checked configuration, in the order written."""
-    return tuple((entry["port"], entry["sheet"]) for entry in config["sheets"])
+def _ports_named(entry: Mapping[str, Any]) -> list[str]:
+    """The ports one sheet entry reads: its own, its band's, and each block's and its band's. Malformed ones skipped."""
+    named = []
+    for part in (entry, *(block for block in entry.get("blocks") or () if isinstance(block, dict))):
+        band = (part.get("header_band") or {}).get("port") if isinstance(part.get("header_band"), dict) else None
+        terms = [
+            rule["terms"].get("port")
+            for rule in part.get("formulas") or ()
+            if isinstance(rule, dict) and isinstance(rule.get("terms"), dict)
+        ]
+        for port in (part.get("port"), band):
+            if isinstance(port, str) and port:
+                named.append(port)
+        # Two rules may read one terms port; a table port read twice is refused by the config check.
+        named.extend(port for port in terms if isinstance(port, str) and port and port not in named)
+    return named
+
+
+def _ports(config: Mapping[str, Any]) -> list[str]:
+    """Every port the step reads."""
+    return [port for entry in config["sheets"] for port in _ports_named(entry)]
+
+
+def _table_specs(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The settings of every table the step writes: each sheet entry, then each of its blocks."""
+    return [spec for entry in config["sheets"] for spec in (entry, *(block_spec(entry, block) for block in entry.get("blocks") or ()))]
+
+
+def _table_ports(config: Mapping[str, Any]) -> list[str]:
+    """The ports whose rows make a table, which a formula's 'sum_from' may name."""
+    return [spec["port"] for spec in _table_specs(config) if spec.get("kind") != "notes"]
+
+
+def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, list[Formula]]:
+    """Every formula cell in a workbook, by tab, each checked against the flow's figure.
+
+    A table is found for 'sum_from' by its port; a port written to several tabs, one per value, names
+    no one table, and is refused there.
+    """
+    placements: list[tuple[Mapping[str, Any], Placement]] = []
+    for tab in book.tabs:
+        if _left_out(tab) or tab.entry.get("kind") == "notes":
+            continue
+        for table in _placed(tab):
+            written = written_columns(table.spec, table.frame)
+            placements.append((table.spec, Placement(tab.sheet, table.top, table.left, written, table.frame)))
+    counts: dict[str, int] = {}
+    for spec, _ in placements:
+        counts[spec["port"]] = counts.get(spec["port"], 0) + 1
+    tables = {spec["port"]: placement for spec, placement in placements if counts[spec["port"]] == 1}
+    cells: dict[str, list[Formula]] = {}
+    for spec, placement in placements:
+        for rule in spec.get("formulas") or ():
+            source = (rule.get("sum_from") or {}).get("port")
+            if source is not None and counts.get(source, 0) > 1:
+                raise ConfigError(
+                    f"write_excel was given 'sum_from' port {source!r} on tab {placement.sheet!r}, which is written to "
+                    f"{counts[source]} tabs of '{Path(book.path).name}', one per value; name a table written once."
+                )
+        cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables, frames))
+    return cells
+
+
+def _width(spec: Mapping[str, Any], frame: pl.DataFrame) -> int:
+    """How many columns a table writes: its port's, less the ones that only pick styled rows."""
+    return written_columns(spec, frame).width
+
+
+def _placed(tab: Tab) -> list[Any]:
+    """Every table on a tab, with the cell its headings start at."""
+    return place_tables(tab.entry, tab.frame, tab.blocks, _width)
+
+
+def _as_written(config: Mapping[str, Any], entry: Mapping[str, Any], frame: pl.DataFrame, keep_when: bool = False) -> pl.DataFrame:
+    """A port's rows less the columns that name a file or a tab, and, unless kept, the ones that pick styled rows."""
+    naming = [name for name in (config.get(FILE_NAME_FROM), entry.get(SHEET_NAME_FROM)) if name is not None]
+    frame = frame.drop([name for name in naming if name in frame.columns])
+    return frame if keep_when else written_columns(entry, frame)
+
+
+def _refuse_empty_tabs(config: Mapping[str, Any], book: Book) -> None:
+    """Refuse an empty tab not allowed to be empty, and a workbook that would end up with no tab."""
+    name = Path(book.path).name
+    for entry in config["sheets"]:
+        tabs = [tab for tab in book.tabs if tab.entry is entry]
+        allowed = entry.get("allow_empty") or entry.get("omit_when_empty")
+        if allowed:
+            continue
+        if not tabs:
+            raise DataError(
+                f"write_excel refuses port {entry['port']!r}, bound for '{name}': it has no rows, so there is no "
+                f"value of {entry[SHEET_NAME_FROM]!r} to name a tab after, and an empty workbook looks like a quiet "
+                f"month even when something upstream failed; set allow_empty: true on that sheet entry if it may be",
+                offending=None,
+                total=0,
+            )
+        for tab in tabs:
+            if tab.frame.height == 0:
+                raise DataError(
+                    f"write_excel refuses port {entry['port']!r}, bound for tab {tab.sheet!r} of '{name}': it has "
+                    f"no rows, and an empty tab looks like a quiet month even when something upstream failed; set "
+                    f"allow_empty: true on that sheet entry if the tab may be empty",
+                    offending=tab.frame,
+                    total=0,
+                )
+    for tab in book.tabs:
+        if _left_out(tab):
+            continue
+        for block, frame in zip(tab.entry.get("blocks") or (), tab.blocks, strict=True):
+            if frame.height == 0 and not block.get("allow_empty"):
+                raise DataError(
+                    f"write_excel refuses port {block['port']!r}, a block on tab {tab.sheet!r} of '{name}': it has no "
+                    f"rows, and an empty table looks like a quiet month even when something upstream failed; set "
+                    f"allow_empty: true on that block if it may be empty",
+                    offending=frame,
+                    total=0,
+                )
+    if config["template"] is None and all(_left_out(tab) for tab in book.tabs):
+        raise DataError(
+            f"write_excel would write '{name}' with no tabs, because every port bound for it is empty and its tabs "
+            f"are left out; a workbook needs at least one tab. Check why the ports are empty, or write one tab "
+            f"with 'allow_empty' instead",
+            offending=None,
+            total=0,
+        )
+
+
+def _refuse_tables_of_one_name(book: Book) -> None:
+    """Refuse two tables of one name in one workbook. A spreadsheet compares them ignoring case."""
+    seen: dict[str, str] = {}
+    for sheet, name in _named_tabs(book.tabs):
+        if name is None:
+            continue
+        if name.lower() in seen:
+            raise DataError(
+                f"write_excel would make two tables named {name!r} in '{Path(book.path).name}', on tabs "
+                f"{seen[name.lower()]!r} and {sheet!r}; a spreadsheet compares table names ignoring case. Give "
+                f"one of them its own table 'name'",
+                offending=None,
+                total=len(book.tabs),
+            )
+        seen[name.lower()] = sheet
+
+
+def _named_tabs(tabs: Sequence[Tab]) -> list[tuple[str, str | None]]:
+    """Each tab's name with the name of each of its tables; a tab with no table appears once, with None."""
+    named: list[tuple[str, str | None]] = []
+    for tab in tabs:
+        names = [name for name in _table_names(tab).values() if name is not None]
+        named.extend((tab.sheet, name) for name in names) if names else named.append((tab.sheet, None))
+    return named
+
+
+def _table_names(tab: Tab) -> dict[str, str | None]:
+    """Each table's name on a tab, by its port, or None where the table is not a spreadsheet table.
+
+    The first table is named after the tab; a block after the tab and its port, unless a name is given.
+    """
+    names = {tab.entry["port"]: table_name(tab.entry, tab.sheet) if tab.entry.get("table") is not None else None}
+    for block in tab.entry.get("blocks") or ():
+        spec = block_spec(tab.entry, block)
+        names[block["port"]] = table_name(spec, f"{tab.sheet} {block['port']}") if block.get("table") is not None else None
+    return names
+
+
+def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
+    """Refuse a column of a type no cell holds, and a value no cell holds exactly, naming the rows."""
+    port, sheet = entry["port"], entry["sheet"]
+    for name, dtype in frame.schema.items():
+        reason = unsupported_dtype_reason(dtype)
+        if reason is not None:
+            raise ConfigError(
+                f"write_excel cannot write column {name!r} of dtype {dtype} on port "
+                f"{port!r}: {reason}; format it into something a cell can hold, one step "
+                f"upstream"
+            )
+
+    for name, dtype in frame.schema.items():
+        if dtype != pl.String:
+            continue
+        too_long = frame.filter(pl.col(name).str.len_chars() > MAX_CELL_TEXT)
+        if too_long.height:
+            raise DataError(
+                f"write_excel refuses column {name!r} on port {port!r}, bound for tab "
+                f"{sheet!r}: a cell holds at most {MAX_CELL_TEXT:,} characters, and a longer "
+                f"text would be cut short without a word. Shorten or split the text upstream "
+                f"(each text below shows its first 40 characters and its length)",
+                offending=too_long.with_columns(
+                    pl.col(name).str.slice(0, 40),
+                    pl.col(name).str.len_chars().alias(f"{name} length"),
+                ),
+                total=frame.height,
+            )
+
+    for name, dtype in frame.schema.items():
+        if not dtype.is_float():
+            continue
+        not_a_figure = frame.filter(pl.col(name).is_not_null() & ~pl.col(name).is_finite())
+        if not_a_figure.height:
+            raise DataError(
+                f"write_excel refuses column {name!r} on port {port!r}, bound for tab "
+                f"{sheet!r}: it holds not-a-number or infinity, which a cell would show as a "
+                f"blank, as if no figure were there. A figure went wrong upstream; fix it "
+                f"there, or turn those rows into null with case_when if a blank is what the "
+                f"tab should show",
+                offending=not_a_figure,
+                total=frame.height,
+            )
+
+    for name, dtype in frame.schema.items():
+        if not isinstance(dtype, pl.Decimal):
+            continue
+        too_long = frame.filter(past_cell_digits(frame[name]))
+        if too_long.height:
+            shown = ", ".join(str(value) for value in too_long[name].head(3).to_list())
+            raise DataError(
+                f"write_excel refuses column {name!r} on port {port!r}, bound for tab {sheet!r}: "
+                f"a cell holds a double, which keeps {MAX_CELL_DIGITS} significant digits, and "
+                f"values such as {shown} have more, so the tab would show a different figure. "
+                f"Round the column upstream, or cast it to String to show every digit as text",
+                offending=too_long,
+                total=frame.height,
+            )
+
+    for name, dtype in frame.schema.items():
+        if not dtype.is_integer():
+            continue
+        offending = frame.filter(pl.col(name).abs() > MAX_EXACT_INTEGER)
+        if offending.height:
+            raise DataError(
+                f"write_excel refuses column {name!r} on port {port!r}: a spreadsheet "
+                f"cell holds a double, and cannot keep a whole number larger than "
+                f"{MAX_EXACT_INTEGER} in magnitude exactly",
+                offending=offending,
+                total=frame.height,
+            )
+
+
+def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> None:
+    """Build one workbook from the template, or from nothing, write every tab, and save it to its path."""
+    formulas = _formulas_of(book, inputs)
+    saved_values: dict[str, dict[str, float]] = {}
+    with opened_once(book.path, config["template"]) as workbook:
+        refuse_names_in_use(workbook, _named_tabs(book.tabs))
+        firsts = []
+        for tab in book.tabs:
+            worksheet = empty_tab(workbook, tab.sheet, replace=config["overwrite"])
+            if _left_out(tab):
+                # Left out entirely, so a template tab of that name does not linger with old figures.
+                workbook.remove(worksheet)
+                continue
+            write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs)
+            for formula in formulas.get(tab.sheet, ()):
+                cell = worksheet.cell(row=formula.row, column=formula.column)
+                cell.value = f"={formula.text}"
+                saved_values.setdefault(tab.sheet, {})[cell.coordinate] = formula.figure
+            if tab.entry.get("first"):
+                firsts.append(worksheet)
+        for position, worksheet in enumerate(firsts):
+            workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
+        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values)
+
+
+def _skipped(config: Mapping[str, Any], book: Book) -> bool:
+    """Whether this workbook is not written: 'skip_file_when_empty' names a port with no rows in it."""
+    port = config.get("skip_file_when_empty")
+    if port is None:
+        return False
+    rows = 0
+    for tab in book.tabs:
+        if tab.entry["port"] == port:
+            rows += tab.frame.height
+        for block, frame in zip(tab.entry.get("blocks") or (), tab.blocks, strict=True):
+            if block["port"] == port:
+                rows += frame.height
+    return rows == 0
+
+
+def _left_out(tab: Tab) -> bool:
+    """Whether this tab is left out of the workbook: its rows are empty and it says 'omit_when_empty'."""
+    return tab.frame.height == 0 and bool(tab.entry.get("omit_when_empty"))
 
 
 REGISTRY.register(WriteExcel())

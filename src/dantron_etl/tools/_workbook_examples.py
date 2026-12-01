@@ -10,6 +10,7 @@ from typing import Final
 import polars as pl
 
 from ..authoring import SCRATCH_TOKEN, Ports, WorkedExample, scratch_path
+from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 
 _PLAIN_PATH: Final[str] = f"{SCRATCH_TOKEN}/pack.xlsx"
 _LAID_OUT_PATH: Final[str] = f"{SCRATCH_TOKEN}/laid_out.xlsx"
@@ -55,7 +56,7 @@ def plain_write_example() -> WorkedExample:
                 "detail": pl.DataFrame({"key": ["r1", "r2"], "code": ["A", "B"]}),
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PLAIN_PATH, WRITTEN)])}),
     )
 
 
@@ -71,7 +72,7 @@ def template_example() -> WorkedExample:
         "the template, saved to 'path', so Notes comes through unchanged and the template itself is "
         "untouched for the next run.",
         inputs=Ports({"figures": pl.DataFrame({"key": ["r1", "r2"], "amount": [10.25, -5.5]})}),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_FROM_TEMPLATE_PATH, WRITTEN)])}),
         setup=_template_setup,
     )
 
@@ -109,7 +110,170 @@ def laid_out_example() -> WorkedExample:
                 "notes": pl.DataFrame({"About these figures": ["The first paragraph.", "The second paragraph."]}),
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_LAID_OUT_PATH, WRITTEN)])}),
+    )
+
+
+_STYLED_PATH: Final[str] = f"{SCRATCH_TOKEN}/payments.xlsx"
+
+
+def styled_tab_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a payments tab styled as a finished deliverable, with its total row in bold",
+        configuration={
+            "path": _STYLED_PATH,
+            "sheets": [
+                {
+                    "port": "payments",
+                    "sheet": "Payments",
+                    "formats": [{"column": "amount", "format": "#,##0.00"}],
+                    "font": {"name": "Arial", "size": 10},
+                    "header": {"bold": True, "fill": "#DDEBF7", "border": "thin", "align": "center"},
+                    "header_styles": [{"column": "period", "fill": "#FFFF00"}],
+                    "body": {"border": "thin"},
+                    "freeze": "A2",
+                    "autofilter": True,
+                    "gridlines": False,
+                    "fit_widths": True,
+                    "fit_max_width": 40,
+                    "row_styles": [{"when": "is_total", "bold": True, "top_border": "thin"}],
+                    "cell_styles": [{"column": "amount", "when": "is_negative", "font_colour": "#9C0006"}],
+                }
+            ],
+        },
+        explanation="The headings are bold on a pale blue fill with a thin border, the period heading "
+        "yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is "
+        "boxed with a thin border. The Total row is bold with a line above it, and the "
+        "negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they "
+        "are not written: the tab has three columns. The values and formats are as without the styles.",
+        inputs=Ports(
+            {
+                "payments": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B", "Total"],
+                        "period": ["2026-11", "2026-11", None],
+                        "amount": [1250.0, -40.0, 1210.0],
+                        "is_total": [False, False, True],
+                        "is_negative": [False, True, False],
+                    }
+                )
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_STYLED_PATH, WRITTEN)])}),
+    )
+
+
+_PACK_PATH: Final[str] = f"{SCRATCH_TOKEN}/statement_pack.xlsx"
+
+
+def pack_with_cover_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a statement pack: a cover tab of notes first, a titled statement, one tab per partner",
+        configuration={
+            "path": _PACK_PATH,
+            "sheets": [
+                {
+                    "port": "statement",
+                    "sheet": "Statement",
+                    "title": [{"text": "Statement for November 2026", "style": "h1"}, {"text": "Figures from the pipeline.", "style": "note"}],
+                    "header": {"bold": True},
+                },
+                {"port": "unmatched", "sheet": "Unmatched *", "sheet_name_from": "partner"},
+                {"port": "readme", "sheet": "READ ME", "kind": "notes", "first": True},
+            ],
+        },
+        explanation="READ ME comes first: a heading and a paragraph, one per row of 'readme'. The "
+        "Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per "
+        "partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows "
+        "without the 'partner' column.",
+        inputs=Ports(
+            {
+                "statement": pl.DataFrame({"line": ["Revenue", "Share"], "amount": [4200.0, 1260.0]}),
+                "unmatched": pl.DataFrame({"partner": ["Partner A", "Partner B", "Partner A"], "amount": [10.0, 20.0, 30.0]}),
+                "readme": pl.DataFrame({"text": ["About this pack", "Each tab is described below."], "style": ["h1", None]}),
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PACK_PATH, WRITTEN)])}),
+    )
+
+
+_JOURNAL_PATH: Final[str] = f"{SCRATCH_TOKEN}/journal.xlsx"
+
+
+def placed_tables_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a journal tab: a label and a rates table at the top right, the lines below, a total under them",
+        configuration={
+            "path": _JOURNAL_PATH,
+            "sheets": [
+                {
+                    "port": "lines",
+                    "sheet": "Journal",
+                    "title": [{"text": "Monthly journal", "style": "h1"}],
+                    "at": "A6",
+                    "header_band": {"port": "bands"},
+                    "cells": [{"at": "E2", "text": "Fee rates", "style": "h2"}],
+                    "blocks": [
+                        {"port": "rates", "at": "E3", "formats": [{"column": "rate", "format": "0.0%"}]},
+                        {"port": "totals", "gap_after_previous": 1, "header": {"bold": True}},
+                    ],
+                }
+            ],
+        },
+        explanation="The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 "
+        "showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit "
+        "and amount headings, which are on row 7. The totals table follows one blank row under the "
+        "lines, in their column, with bold headings.",
+        inputs=Ports(
+            {
+                "lines": pl.DataFrame({"account": ["4000", "4100"], "debit": ["D", "D"], "amount": [100.0, 50.25]}),
+                "bands": pl.DataFrame({"column": ["debit", "amount"], "band": ["Debit side", "Debit side"]}),
+                "rates": pl.DataFrame({"fee": ["Card"], "rate": [0.029]}),
+                "totals": pl.DataFrame({"account": ["All"], "amount": [150.25]}),
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_JOURNAL_PATH, WRITTEN)])}),
+    )
+
+
+_FORMULAS_PATH: Final[str] = f"{SCRATCH_TOKEN}/fees.xlsx"
+
+
+def formulas_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="show how each fee and the total are reached, with formulas a reader can click on",
+        configuration={
+            "path": _FORMULAS_PATH,
+            "sheets": [
+                {
+                    "port": "fees",
+                    "sheet": "Fees",
+                    "formulas": [
+                        {"column": "fee", "when": "is_line", "value": "round([gross] * [rate], 2)"},
+                        {"column": "fee", "when": "is_total", "total": "sum"},
+                    ],
+                }
+            ],
+        },
+        explanation="Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of "
+        "plain numbers. The flow still works out every fee; the step checks each formula gives the same "
+        "figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are "
+        "not written.",
+        inputs=Ports(
+            {
+                "fees": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B", "Total"],
+                        "gross": [4200.0, 1000.0, None],
+                        "rate": [0.3, 0.25, None],
+                        "fee": [1260.0, 250.0, 1510.0],
+                        "is_line": [True, True, False],
+                        "is_total": [False, False, True],
+                    }
+                )
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_FORMULAS_PATH, WRITTEN)])}),
     )
 
 
@@ -128,5 +292,5 @@ def one_workbook_per_value_example() -> WorkedExample:
         "with one tab named Sales holding that region's rows in the order they came. The 'region' "
         "column names the file and is not written into it.",
         inputs=Ports({"rows": pl.DataFrame({"region": ["North", "South", "North"], "amount": [120.0, 290.0, 15.5]})}),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PER_REGION_PATH.replace("*", "North"), WRITTEN), (_PER_REGION_PATH.replace("*", "South"), WRITTEN)])}),
     )

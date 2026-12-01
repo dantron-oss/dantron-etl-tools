@@ -252,7 +252,9 @@ class TestEveryReaderAndWriterIsUnderstood:
         assert seen >= 7
         # A reader or writer with no setting naming a file or table is taken to touch nothing. Only
         # these do; a new one must be added here on purpose, or given a setting _targets knows.
-        assert touch_nothing == ["list_to_rows"]
+        # package_files is given its files through a port, from the writers before it in the same
+        # pipeline, and its folder ends a run: no later pipeline reads a bundle.
+        assert touch_nothing == ["list_to_rows", "package_files"]
 
 
 class TestParameters:
