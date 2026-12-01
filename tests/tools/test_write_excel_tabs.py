@@ -23,6 +23,7 @@ import pytest
 
 from dantron_etl.authoring import ConfigError, DataError, Ports, run_tool
 from dantron_etl.tools import write_excel as write_excel_module
+from dantron_etl.tools._workbook_layout import stored_width
 from dantron_etl.tools.write_excel import WriteExcel
 
 
@@ -107,7 +108,7 @@ class TestNotesTab:
         assert tab["A1"].font.b and tab["A1"].font.sz == 14
         assert not tab["A2"].font.b and tab["A2"].alignment.wrap_text
         assert tab["A4"].font.b and tab["A4"].font.color.rgb == "FF9C0006"
-        assert tab.column_dimensions["A"].width == 100
+        assert tab.column_dimensions["A"].width == stored_width(100)
 
     def test_a_notes_port_with_text_only_is_all_body(self, tmp_path: Path) -> None:
         write({"n": NOTES.select("text")}, {"path": str(tmp_path / "a.xlsx"), "sheets": [{"port": "n", "sheet": "N", "kind": "notes"}]})

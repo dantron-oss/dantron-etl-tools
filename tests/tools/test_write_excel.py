@@ -75,6 +75,7 @@ from dantron_etl.authoring import CATEGORIES, ConfigError, DataError, Ports, REG
 from dantron_etl.config import expression_fields
 from dantron_etl.contract import input_ports_for, ports_from_config
 from dantron_etl.tools._spreadsheet import MAX_CELL_DIGITS, MAX_DATA_ROWS, MAX_EXACT_INTEGER
+from dantron_etl.tools._workbook_layout import stored_width
 from dantron_etl.tools.write_excel import WriteExcel
 
 # ---------------------------------------------------------------------------
@@ -1516,7 +1517,7 @@ class TestWriteExcelInTheCatalog:
         """
         template = WriteExcel().config_template()
 
-        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty"}
+        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty", "text_styles"}
         assert template["path"].type == "string"
         assert template["path"].required is True
         assert template["path"].non_empty is True, "an empty path is a value, and not one to act on"
@@ -1533,7 +1534,7 @@ class TestWriteExcelInTheCatalog:
         assert set(entry.fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style",
         }
         assert entry.fields["port"].required is True and entry.fields["port"].non_empty is True
         assert entry.fields["sheet"].required is True and entry.fields["sheet"].non_empty is True
@@ -2499,7 +2500,7 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         assert set(entry.fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style",
         }
 
         formats = entry.fields["formats"]
@@ -2855,7 +2856,7 @@ class TestAnExactColumnIsWrittenWhenACellKeepsIt:
         book = openpyxl.load_workbook(target)
         try:
             sheet = book["Figures"]
-            assert sheet.column_dimensions["B"].width == 18
+            assert sheet.column_dimensions["B"].width == stored_width(18)
             assert sheet["B2"].alignment.wrap_text is True
             assert not sheet["A2"].alignment.wrap_text
         finally:
