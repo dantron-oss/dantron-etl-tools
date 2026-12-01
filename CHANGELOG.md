@@ -7,6 +7,22 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-01
+
+The last layout points for real workbooks, and every journal and summary example made synthetic.
+0.14.1 was tagged but not published to PyPI, so this is the first version there with its changes as
+well: see 0.14.1 below.
+
+### Added
+
+- **More layout:** a title row may set its own
+  `column`; a fields list takes `label_width` and `value_width`.
+
+### Fixed
+
+- **A blank heading no longer carries the heading's fill, border or bold.** It has neither text nor
+  look, as in the workbooks it replaces.
+
 ## [0.14.1] - 2026-12-01
 
 What rebuilding real workbooks on 0.14.0 showed was still needed, and two fixes
@@ -702,7 +718,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...v0.13.0

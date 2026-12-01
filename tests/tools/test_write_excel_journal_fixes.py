@@ -247,3 +247,35 @@ class TestATotalOfAnotherTablesRow:
         assert sheet(tmp_path / "a.xlsx", "S")["B6"].value == "=SUM('S'!$B$3:$C$3)"
         wrong = totals.with_columns(pl.lit(44.0).alias("amount"))
         assert "gives 45.0" in refusal(Exception, {"summary": summary, "totals": wrong}, {**config, "overwrite": True})
+
+
+class TestTheLastLayoutPoints:
+    def test_a_block_title_goes_in_its_own_column_and_left_out_in_the_blocks_first(self, tmp_path: Path) -> None:
+        def config(line: dict[str, Any]) -> dict[str, Any]:
+            block = {"port": "by_account", "gap_after_previous": 1, "column": "B", "title": [{"text": "By account", "style": "h2", **line}]}
+            return {"path": str(tmp_path / "x.xlsx"), "overwrite": True, "sheets": [{"port": "lines", "sheet": "Journal", "blocks": [block]}]}
+
+        write({"lines": LINES, "by_account": BY_ACCOUNT}, config({"column": "C"}))
+        moved = sheet(tmp_path / "x.xlsx", "Journal")
+        assert (moved["B6"].value, moved["C6"].value) == (None, "By account")
+        write({"lines": LINES, "by_account": BY_ACCOUNT}, config({}))
+        assert sheet(tmp_path / "x.xlsx", "Journal")["B6"].value == "By account"
+
+    def test_a_title_column_that_is_not_a_column_is_refused_at_load(self, tmp_path: Path) -> None:
+        # An empty port would be refused when the rows arrive, so only a check at load gives this refusal.
+        config = {"path": str(tmp_path / "a.xlsx"), "sheets": [{"port": "lines", "sheet": "Journal", "title": [{"text": "x", "column": "c"}]}]}
+        assert "name one cell" in refusal(ConfigError, {"lines": LINES.head(0)}, config)
+
+    def test_a_blank_heading_has_none_of_the_headings_look_and_the_others_keep_it(self, tmp_path: Path) -> None:
+        entry = {"port": "lines", "sheet": "Journal", "blank_headings": ["Credit"], "header": {"bold": True, "fill": "#DDE5EE", "border": "thin"}}
+        write({"lines": LINES}, {"path": str(tmp_path / "a.xlsx"), "sheets": [entry]})
+        je = sheet(tmp_path / "a.xlsx", "Journal")
+        assert je["B1"].value is None and je["B1"].fill.fill_type is None and je["B1"].border.left.style is None and not je["B1"].font.b
+        assert je["A1"].fill.fgColor.rgb == "FFDDE5EE" and je["A1"].border.left.style == "thin" and je["A1"].font.b
+
+    def test_a_fields_list_takes_its_two_widths(self, tmp_path: Path) -> None:
+        config = {"path": str(tmp_path / "a.xlsx"), "sheets": [{"port": "parameters", "sheet": "P", "kind": "fields", "label_width": 34, "value_width": 18}]}
+        write({"parameters": PARAMETERS}, config)
+        tab = sheet(tmp_path / "a.xlsx", "P")
+        assert (tab.column_dimensions["A"].width, tab.column_dimensions["B"].width) == (stored_width(34), stored_width(18))
+        assert "at most 255" in refusal(ConfigError, {"parameters": PARAMETERS}, {**config, "sheets": [{**config["sheets"][0], "label_width": 300}]})
