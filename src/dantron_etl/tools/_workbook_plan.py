@@ -24,11 +24,13 @@ SHEET_NAME_FROM: Final[str] = "sheet_name_from"
 
 @dataclass(frozen=True)
 class Tab:
-    """One tab to write: its sheet entry, its name, and its rows (the 'when' columns still in)."""
+    """One tab to write: its sheet entry, its name, its rows (the 'when' columns still in), and the
+    rows of each of its blocks, in the order the entry lists them."""
 
     entry: Mapping[str, Any]
     sheet: str
     frame: pl.DataFrame
+    blocks: tuple[pl.DataFrame, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,17 +45,27 @@ def plan(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> list[
     """Every workbook this step writes, with its tabs. Refuses a file or tab name a workbook cannot take."""
     column = config.get(FILE_NAME_FROM)
     if column is None:
-        books = [(config["path"], {entry["port"]: frames[entry["port"]] for entry in config["sheets"]})]
+        books = [(config["path"], {port: frames[port] for port in table_ports(config)})]
     else:
         books = _per_file(config, frames, column)
     planned = []
     for path, rows in books:
         tabs: list[Tab] = []
         for entry in config["sheets"]:
-            tabs.extend(_tabs_of(entry, rows[entry["port"]], path))
+            blocks = tuple(rows[block["port"]] for block in entry.get("blocks") or ())
+            tabs.extend(_tabs_of(entry, rows[entry["port"]], path, blocks))
         _refuse_tabs_of_one_name(path, tabs)
         planned.append(Book(path, tuple(tabs)))
     return planned
+
+
+def table_ports(config: Mapping[str, Any]) -> list[str]:
+    """Every port whose rows make a table: each sheet entry's, then each of its blocks'."""
+    ports = []
+    for entry in config["sheets"]:
+        ports.append(entry["port"])
+        ports.extend(block["port"] for block in entry.get("blocks") or ())
+    return ports
 
 
 def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], column: str) -> list[tuple[str, dict[str, pl.DataFrame]]]:
@@ -63,10 +75,7 @@ def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], col
     gives that workbook's tab no rows.
     """
     path = config["path"]
-    split_ports = {
-        entry["port"]: split("write_excel", frames[entry["port"]], column, path, entry["port"])
-        for entry in config["sheets"]
-    }
+    split_ports = {port: split("write_excel", frames[port], column, path, port) for port in table_ports(config)}
     values: list[str] = []
     folded: dict[str, str] = {}
     for parts in split_ports.values():
@@ -85,19 +94,18 @@ def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], col
     books = []
     for value in values:
         rows = {}
-        for entry in config["sheets"]:
-            port = entry["port"]
+        for port in table_ports(config):
             found = [part for part_value, _, part in split_ports[port] if part_value == value]
             rows[port] = found[0] if found else frames[port].drop(column).head(0)
         books.append((str(target(path, value)), rows))
     return books
 
 
-def _tabs_of(entry: Mapping[str, Any], frame: pl.DataFrame, path: str) -> list[Tab]:
-    """The tabs one sheet entry gives: one, or one per value of 'sheet_name_from'."""
+def _tabs_of(entry: Mapping[str, Any], frame: pl.DataFrame, path: str, blocks: tuple[pl.DataFrame, ...]) -> list[Tab]:
+    """The tabs one sheet entry gives: one, or one per value of 'sheet_name_from'. Blocks go only on a tab of its own."""
     column = entry.get(SHEET_NAME_FROM)
     if column is None:
-        return [Tab(entry, entry["sheet"], frame)]
+        return [Tab(entry, entry["sheet"], frame, blocks)]
     require_columns(frame, [column], SHEET_NAME_FROM, entry["port"])
     if frame.schema[column] != pl.String:
         raise ConfigError(

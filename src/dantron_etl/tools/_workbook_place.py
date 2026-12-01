@@ -1,0 +1,269 @@
+"""write_excel: where things go on a tab: a table at a cell, more tables below or beside it, fixed
+text cells, and a band of merged headings over a table.
+
+A sheet entry's own port is its first table, at 'at' or under the title rows. Each entry in
+'blocks' is another table, at a cell or a number of blank rows below the one before it, with
+table settings of its own. A 'header_band' port names, for some of a table's columns, a band that
+is merged over them in a row above the headings, such as a year over its months.
+
+Why: docs/design/tools.md#write_excel
+"""
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+import polars as pl
+
+from ..authoring import ConfigError, ConfigField, DataError
+
+#: The settings a block takes from a sheet entry: everything about one table, nothing about the tab.
+TABLE_SETTINGS: Final[tuple[str, ...]] = (
+    "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table", "header",
+    "header_styles", "body", "row_styles", "cell_styles", "header_band",
+)
+_CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
+_GAP_LIMIT: Final[int] = 1000
+
+
+def with_placement(fields: dict[str, ConfigField], text_styles: Sequence[str]) -> dict[str, ConfigField]:
+    """A sheet entry's fields with 'at', 'cells', 'blocks' and 'header_band' added."""
+    band = ConfigField(
+        type="object",
+        description="A row above the headings with a band merged over its columns, such as a year over "
+        "its months. The port's 'column' names a heading and its 'band' the text over it.",
+        fields={"port": ConfigField(type="string", description="The port naming each column's band.", required=True, non_empty=True)},
+    )
+    table_fields = {name: fields[name] for name in TABLE_SETTINGS if name in fields}
+    table_fields["header_band"] = band
+    return {
+        **fields,
+        "at": ConfigField(
+            type="string",
+            description="The cell the table's headings start at, such as 'A11'. Left out, A1, or the "
+            "row under the title rows.",
+            non_empty=True,
+        ),
+        "header_band": band,
+        "cells": ConfigField(
+            type="array",
+            description="Fixed text at a cell, such as a label over a block.",
+            items=ConfigField(
+                type="object",
+                description="One cell: where, what it says, and its style.",
+                fields={
+                    "at": ConfigField(type="string", description="The cell, such as 'G3'.", required=True, non_empty=True),
+                    "text": ConfigField(type="string", description="The text.", required=True),
+                    "style": ConfigField(type="string", description="h1, h2, body, note or warn. Left out, body.", enum=tuple(text_styles)),
+                },
+            ),
+        ),
+        "blocks": ConfigField(
+            type="array",
+            description="More tables on the tab, each from its own port, at a cell or below the table "
+            "before it, with table settings of its own.",
+            items=ConfigField(
+                type="object",
+                description="One more table: its port, where it goes, and how it looks.",
+                fields={
+                    "port": ConfigField(type="string", description="The input port whose rows make this table.", required=True, non_empty=True),
+                    "at": ConfigField(type="string", description="The cell its headings start at, such as 'G4'.", non_empty=True),
+                    "gap_after_previous": ConfigField(
+                        type="integer",
+                        description="How many blank rows to leave under the table before it; it starts in "
+                        "that table's column.",
+                    ),
+                    **table_fields,
+                },
+            ),
+        ),
+    }
+
+
+@dataclass(frozen=True)
+class Placed:
+    """One table on a tab: its settings, its rows, and the cell its headings start at."""
+
+    spec: Mapping[str, Any]
+    frame: pl.DataFrame
+    top: int
+    left: int
+
+    @property
+    def band_rows(self) -> int:
+        return 1 if self.spec.get("header_band") is not None else 0
+
+
+# ---------------------------------------------------------------------------
+# Checks on the configuration
+# ---------------------------------------------------------------------------
+
+
+def cell_at(address: str, where: str) -> tuple[int, int]:
+    """The (row, column) of a cell address such as 'G4', or a refusal naming where it was written."""
+    from openpyxl.utils import column_index_from_string
+
+    found = _CELL.match(address)
+    if found is None:
+        raise ConfigError(f"write_excel was given the cell {address!r} in {where}; name one cell in capitals, such as 'A11' or 'G4'.")
+    return int(found.group(2)), column_index_from_string(found.group(1))
+
+
+def block_spec(entry: Mapping[str, Any], block: Mapping[str, Any]) -> dict[str, Any]:
+    """A block's table settings, as a sheet entry: its own, the tab's name, and the tab's font."""
+    return {**block, "sheet": entry["sheet"], "font": entry.get("font")}
+
+
+def validate_placement(entry: Mapping[str, Any]) -> None:
+    """Refuse a cell that is not a cell, a table placed in the title rows, and a block placed twice or not at all."""
+    sheet = entry["sheet"]
+    title_rows = len(entry.get("title") or ())
+    if entry.get("at") is not None:
+        row, _ = cell_at(entry["at"], f"'at' on tab {sheet!r}")
+        if row <= title_rows:
+            raise ConfigError(
+                f"write_excel was given 'at' {entry['at']!r} on tab {sheet!r}, inside its {title_rows} title row(s); "
+                f"put the table below them."
+            )
+    for index, cell in enumerate(entry.get("cells") or ()):
+        cell_at(cell["at"], f"'cells' entry {index + 1} on tab {sheet!r}")
+    blocks = entry.get("blocks") or ()
+    if blocks and (entry.get("kind") == "notes" or entry.get("sheet_name_from") is not None):
+        raise ConfigError(
+            f"write_excel was given 'blocks' on tab {sheet!r}, which is "
+            f"{'a notes tab' if entry.get('kind') == 'notes' else 'one tab per value'}; blocks go on a table tab of its own."
+        )
+    for index, block in enumerate(blocks):
+        where = f"'blocks' entry {index + 1} (port {block['port']!r}) on tab {sheet!r}"
+        placed = [name for name in ("at", "gap_after_previous") if block.get(name) is not None]
+        if len(placed) != 1:
+            raise ConfigError(
+                f"write_excel was given {where} with {'both' if placed else 'neither'} of 'at' and "
+                f"'gap_after_previous'; give one, so the table has one place."
+            )
+        if block.get("at") is not None:
+            cell_at(block["at"], where)
+        gap = block.get("gap_after_previous")
+        if gap is not None and not 0 <= gap <= _GAP_LIMIT:
+            raise ConfigError(f"write_excel was given 'gap_after_previous' {gap} in {where}; it must be 0 to {_GAP_LIMIT} rows.")
+
+
+# ---------------------------------------------------------------------------
+# Working out where each table goes
+# ---------------------------------------------------------------------------
+
+
+def place_tables(entry: Mapping[str, Any], first: pl.DataFrame, blocks: Sequence[pl.DataFrame], width_of: Any) -> list[Placed]:
+    """Every table on a tab, with the cell its headings start at.
+
+    `width_of(spec, frame)` is how many columns a table writes. A block 'gap_after_previous' rows
+    under the table before it starts in that table's column, under its last row.
+    """
+    if entry.get("at") is not None:
+        top, left = cell_at(entry["at"], "")
+    else:
+        top, left = len(entry.get("title") or ()) + 1, 1
+    placed = [_placed(entry, first, top, left)]
+    for block, frame in zip(entry.get("blocks") or (), blocks, strict=True):
+        spec = block_spec(entry, block)
+        if block.get("at") is not None:
+            top, left = cell_at(block["at"], "")
+            placed.append(_placed(spec, frame, top, left))
+            continue
+        before = placed[-1]
+        placed.append(_placed(spec, frame, bottom_of(before) + 1 + block["gap_after_previous"], before.left))
+    return placed
+
+
+def _placed(spec: Mapping[str, Any], frame: pl.DataFrame, top: int, left: int) -> Placed:
+    """A table whose band, if it has one, starts at `top`, so its headings are one row lower."""
+    band = 1 if spec.get("header_band") is not None else 0
+    return Placed(spec, frame, top + band, left)
+
+
+def bottom_of(table: Placed) -> int:
+    """The last row a table takes: its last data row, or the one empty row a spreadsheet table keeps."""
+    rows = max(table.frame.height, 1 if table.spec.get("table") is not None else 0)
+    return table.top + rows
+
+
+def refuse_overlaps(path: str, sheet: str, entry: Mapping[str, Any], tables: Sequence[Placed], width_of: Any) -> None:
+    """Refuse two things on a tab that would take the same cell: title rows, fixed cells, tables."""
+    boxes: list[tuple[str, int, int, int, int]] = []
+    title_rows = len(entry.get("title") or ())
+    if title_rows:
+        boxes.append(("the title rows", 1, title_rows, 1, 16384))
+    for cell in entry.get("cells") or ():
+        row, column = cell_at(cell["at"], "")
+        boxes.append((f"the fixed cell {cell['at']}", row, row, column, column))
+    for table in tables:
+        width = width_of(table.spec, table.frame)
+        boxes.append(
+            (f"the table from port {table.spec['port']!r}", table.top - table.band_rows, bottom_of(table), table.left, table.left + width - 1)
+        )
+    for index, (name, top, bottom, left, right) in enumerate(boxes):
+        for other, other_top, other_bottom, other_left, other_right in boxes[index + 1 :]:
+            if top <= other_bottom and other_top <= bottom and left <= other_right and other_left <= right:
+                raise DataError(
+                    f"write_excel would put {name} and {other} on the same cells of tab {sheet!r} in "
+                    f"'{Path(path).name}'; move one with 'at' or 'gap_after_previous'",
+                    offending=None,
+                    total=0,
+                )
+
+
+# ---------------------------------------------------------------------------
+# The band of merged headings
+# ---------------------------------------------------------------------------
+
+
+def validate_band(spec: Mapping[str, Any], written: pl.DataFrame, band: pl.DataFrame) -> None:
+    """Refuse a band port without text columns 'column' and 'band', a column it names that the table
+    does not have, and a column it names twice."""
+    sheet, port = spec["sheet"], spec["header_band"]["port"]
+    for name in ("column", "band"):
+        if name not in band.columns or band.schema[name] != pl.String:
+            raise ConfigError(
+                f"write_excel needs text columns 'column' and 'band' on port {port!r}, the header band of the table "
+                f"from port {spec['port']!r} on tab {sheet!r}; it carries: {', '.join(f'{c} ({t})' for c, t in band.schema.items())}"
+            )
+    stray = band.filter(~pl.col("column").is_in(written.columns))
+    if stray.height:
+        raise DataError(
+            f"write_excel was given a band over the column {stray['column'][0]!r} on port {port!r}, which the table "
+            f"from port {spec['port']!r} on tab {sheet!r} does not have; its columns are: {', '.join(written.columns)}",
+            offending=stray,
+            total=band.height,
+        )
+    twice = band.filter(pl.col("column").is_duplicated())
+    if twice.height:
+        raise DataError(
+            f"write_excel was given two bands over the column {twice['column'][0]!r} on port {port!r}; a column "
+            f"sits under one band",
+            offending=twice,
+            total=band.height,
+        )
+
+
+def write_band(worksheet: Any, table: Placed, written: pl.DataFrame, band: pl.DataFrame, apply_style: Any) -> None:
+    """Write each band once, merged over its run of neighbouring columns, styled like the headings."""
+    bands = dict(zip(band["column"].to_list(), band["band"].to_list(), strict=True))
+    row = table.top - 1
+    runs: list[tuple[str, int, int]] = []
+    for offset, name in enumerate(written.columns):
+        text = bands.get(name)
+        column = table.left + offset
+        if text is not None and runs and runs[-1][0] == text and runs[-1][2] == column - 1:
+            runs[-1] = (text, runs[-1][1], column)
+        elif text is not None:
+            runs.append((text, column, column))
+    style = {**(table.spec.get("header") or {}), "align": "center"}
+    for text, first, last in runs:
+        from ._workbook_cells import write_text
+
+        cell = write_text(worksheet, row, first, text)
+        if last > first:
+            worksheet.merge_cells(start_row=row, start_column=first, end_row=row, end_column=last)
+        apply_style(cell, style)

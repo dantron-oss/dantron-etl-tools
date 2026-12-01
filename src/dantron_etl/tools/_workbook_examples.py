@@ -196,6 +196,45 @@ def pack_with_cover_example() -> WorkedExample:
     )
 
 
+_JOURNAL_PATH: Final[str] = f"{SCRATCH_TOKEN}/journal.xlsx"
+
+
+def placed_tables_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a journal tab: a label and a rates table at the top right, the lines below, a total under them",
+        configuration={
+            "path": _JOURNAL_PATH,
+            "sheets": [
+                {
+                    "port": "lines",
+                    "sheet": "Journal",
+                    "title": [{"text": "Monthly journal", "style": "h1"}],
+                    "at": "A6",
+                    "header_band": {"port": "bands"},
+                    "cells": [{"at": "E2", "text": "Fee rates", "style": "h2"}],
+                    "blocks": [
+                        {"port": "rates", "at": "E3", "formats": [{"column": "rate", "format": "0.0%"}]},
+                        {"port": "totals", "gap_after_previous": 1, "header": {"bold": True}},
+                    ],
+                }
+            ],
+        },
+        explanation="The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 "
+        "showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit "
+        "and amount headings, which are on row 7. The totals table follows one blank row under the "
+        "lines, in their column, with bold headings.",
+        inputs=Ports(
+            {
+                "lines": pl.DataFrame({"account": ["4000", "4100"], "debit": ["D", "D"], "amount": [100.0, 50.25]}),
+                "bands": pl.DataFrame({"column": ["debit", "amount"], "band": ["Debit side", "Debit side"]}),
+                "rates": pl.DataFrame({"fee": ["Card"], "rate": [0.029]}),
+                "totals": pl.DataFrame({"account": ["All"], "amount": [150.25]}),
+            }
+        ),
+        outputs=Ports(),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 

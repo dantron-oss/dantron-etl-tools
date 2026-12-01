@@ -22,6 +22,10 @@ things; each such release says how to upgrade.
   first, before the template's; `sheet_name_from` writes one tab per value of a column; and
   `file_name_from` now works with several sheet entries, each workbook getting every tab with
   that value's rows. `valign` sets where text sits up and down a cell.
+- **write_excel places tables where a layout needs them.** `at` puts a table at a cell; `blocks`
+  adds more tables to a tab, each from its own port, at a cell or a few rows under the one before,
+  with settings of its own; `cells` writes a fixed label; `header_band` merges a band, such as a
+  year, over its columns in a row above the headings. Two things on the same cells are refused.
 - **`omit_when_empty` leaves a tab out when its port has no rows.** It is off by default: an empty
   port still stops the run, or writes headings with `allow_empty`. A template tab of that name is
   removed rather than kept with old figures.
