@@ -39,7 +39,12 @@ things; each such release says how to upgrade.
   `=ROUND(B5*C5,2)`; `total: sum` totals the rows above; `sum_from` adds up matching rows of
   another table (SUMIFS). The flow still works out every figure: each formula is checked against
   it, and a formula giving another figure stops the run. The figure is saved in the cell too, so
-  read_excel sees it.
+  read_excel sees it. For journals and summaries: `refs` names one cell of another table (a rate
+  in a parameters table, another tab's total, or a row of the same column); `row_total` sums
+  across a row; `terms` builds each journal line from a port of SUMIFS terms with rates;
+  `across` fills a table of period columns by matching each column's heading. A rule may fill
+  several `columns` or a `column_type`, and a `formats` rule may hold only where a `when` column
+  is true.
 - **write_excel places tables where a layout needs them.** `at` puts a table at a cell; `blocks`
   adds more tables to a tab, each from its own port, at a cell or a few rows under the one before,
   with settings of its own; `cells` writes a fixed label; `header_band` merges a band, such as a

@@ -14,7 +14,6 @@ import polars as pl
 
 from ..authoring import ConfigError
 from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
-from ._workbook_rules import format_rules
 from ._workbook_style import validate_style
 
 #: The widest a spreadsheet column can be, in characters.
@@ -60,7 +59,7 @@ def validate_format_rules(entry: Mapping[str, Any]) -> None:
     """
     sheet = entry["sheet"]
     seen: dict[tuple[str, str], str] = {}
-    for rule in format_rules(entry):
+    for rule in entry.get("formats") or ():
         stated = tuple(field for field in ("type", "column") if rule.get(field) is not None)
         if len(stated) == 2:
             raise ConfigError(
@@ -75,7 +74,7 @@ def validate_format_rules(entry: Mapping[str, Any]) -> None:
                 f"exactly one of them."
             )
         field = stated[0]
-        key = (field, rule[field])
+        key = (field, rule[field], rule.get("when"))
         if key in seen:
             raise ConfigError(
                 f"write_excel was told twice how to show {field} {rule[field]!r} on tab "
@@ -88,7 +87,7 @@ def validate_format_rules(entry: Mapping[str, Any]) -> None:
 
 def validate_formatted_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
     """Refuse a format rule naming a column the frame does not have, rather than skipping it silently."""
-    for rule in format_rules(entry):
+    for rule in entry.get("formats") or ():
         column = rule.get("column")
         if column is not None and column not in frame.columns:
             raise ConfigError(

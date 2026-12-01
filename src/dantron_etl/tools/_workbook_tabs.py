@@ -17,7 +17,7 @@ from ._workbook_cells import write_tab, write_text
 from ._workbook_layout import lay_out_tab
 from ._workbook_place import Placed, cell_at, write_band
 from ._workbook_rules import format_rules
-from ._workbook_style import apply_style, style_tab, written_columns
+from ._workbook_style import apply_row_formats, apply_style, style_tab, written_columns
 
 #: The named text styles a title row or a notes paragraph may take.
 TEXT_STYLES: Final[Mapping[str, Mapping[str, Any]]] = {
@@ -65,6 +65,7 @@ def write_planned_tab(
         written = written_columns(spec, frame)
         # Values and number formats first; then layout and styles, which must never change either.
         write_tab(worksheet, written, format_rules(spec), table.top, table.left)
+        apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
         lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
         style_tab(worksheet, written, frame, spec, table.top, table.left)
         if spec.get("header_band") is not None:

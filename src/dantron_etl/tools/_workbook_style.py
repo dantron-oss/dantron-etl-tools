@@ -294,7 +294,7 @@ def _refuse_clashing_styles(sheet: str, field: str, rules: Sequence[tuple[Any, M
 def when_columns(entry: Mapping[str, Any]) -> tuple[str, ...]:
     """The true/false columns the style rules read, in the order first named. None of them is written."""
     names: list[str] = []
-    for field in ("row_styles", "cell_styles", "formulas"):
+    for field in ("row_styles", "cell_styles", "formulas", "formats"):
         for rule in entry.get(field) or ():
             when = rule.get("when")
             if when is not None and when not in names:
@@ -303,8 +303,11 @@ def when_columns(entry: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def written_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> pl.DataFrame:
-    """The frame as it goes on the tab: every column but the ones that only pick styled rows."""
-    return frame.drop([name for name in when_columns(entry) if name in frame.columns])
+    """The frame as it goes on the tab: every column but the ones that only pick rows or steer a formula."""
+    from ._workbook_formulas import formula_hidden_columns
+
+    hidden = [*when_columns(entry), *formula_hidden_columns(entry)]
+    return frame.drop([name for name in dict.fromkeys(hidden) if name in frame.columns])
 
 
 def validate_tab_look_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
@@ -324,6 +327,7 @@ def validate_tab_look_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> 
                 f"formula '[amount] < 0'."
             )
     _refuse_rows_both_styles_pick(entry, frame)
+    _refuse_rows_two_formats_pick(entry, frame)
     written = written_columns(entry, frame)
     for field in ("cell_styles", "header_styles"):
         for rule in entry.get(field) or ():
@@ -344,6 +348,37 @@ def validate_tab_look_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> 
                 f"write_excel was given 'freeze' {freeze!r} on tab {sheet!r}, past the tab's "
                 f"{written.width} column(s); freeze at a column no further right than one past the last."
             )
+
+
+def _refuse_rows_two_formats_pick(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
+    """Refuse a row where two format rules on the same column, picked by different columns, are both true."""
+    rules = [rule for rule in entry.get("formats") or () if rule.get("when") is not None]
+    for index, first in enumerate(rules):
+        for second in rules[index + 1 :]:
+            same_target = (first.get("type"), first.get("column")) == (second.get("type"), second.get("column"))
+            if not same_target or first["format"] == second["format"] or first["when"] == second["when"]:
+                continue
+            both = frame.filter(pl.col(first["when"]) & pl.col(second["when"]))
+            if both.height:
+                raise DataError(
+                    f"write_excel was given two 'formats' rules on tab {entry['sheet']!r} that show the same cells as "
+                    f"{first['format']!r} where {first['when']!r} is true and as {second['format']!r} where {second['when']!r} "
+                    f"is true, and some rows have both true. Fix the two columns upstream so no row is both",
+                    offending=both,
+                    total=frame.height,
+                )
+
+
+def apply_row_formats(worksheet: Any, written: pl.DataFrame, frame: pl.DataFrame, entry: Mapping[str, Any], top: int, left: int) -> None:
+    """Set the number format of the rows a 'when' picks, a type rule first so a column rule beats it."""
+    from ._workbook_rules import resolve_rules, row_format_rules
+
+    rules = row_format_rules(entry)
+    for rule in [r for r in rules if r.get("type") is not None] + [r for r in rules if r.get("column") is not None]:
+        for name in resolve_rules(written.schema, [rule], "format"):
+            column = written.columns.index(name) + left
+            for row in _rows_where(frame, rule["when"], top):
+                worksheet.cell(row=row, column=column).number_format = rule["format"]
 
 
 def _refuse_rows_both_styles_pick(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
