@@ -171,7 +171,7 @@ class PackageFiles:
                 target = building / inside
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
-                rows.append((str(source), inside))
+                rows.append((source, inside))
             if config["readme"]:
                 lines = inputs["readme"]["text"].fill_null("").to_list()
                 (building / README).write_text("\n".join(lines) + "\n", encoding="utf8")
@@ -240,7 +240,8 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[Path, str]]
     if blank.height:
         raise DataError("package_files was given a row with no 'path' on port 'files'", offending=blank, total=files.height)
 
-    planned: list[tuple[Path, str]] = []
+    # Each file as the 'files' port names it, so the receipt reads the same on every system.
+    planned: list[tuple[str, str]] = []
     seen: dict[str, str] = {README.casefold(): README} if config["readme"] else {}
     for row in files.iter_rows(named=True):
         source = Path(row["path"])
@@ -254,8 +255,8 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[Path, str]]
                 offending=files.filter(pl.col("path") == row["path"]),
                 total=files.height,
             )
-        seen[key] = str(source)
-        planned.append((source, inside))
+        seen[key] = row["path"]
+        planned.append((row["path"], inside))
     return planned
 
 

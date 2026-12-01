@@ -16,6 +16,7 @@ from ..authoring import (
     REGISTRY,
     ConfigError,
     ConfigField,
+    DataError,
     Ports,
     ToolHelp,
     WorkedExample,
@@ -51,6 +52,13 @@ class SelectColumns:
                 default="keep",
                 enum=_ACTION_ENUM,
             ),
+            "drop_when_empty": ConfigField(
+                type="array",
+                description="Columns to leave out when they are empty on every row, such as optional "
+                "columns of a summary that appear only when used. By name or by a pattern using `*`.",
+                non_empty=True,
+                items=ConfigField(type="string", description="One column name, or a pattern.", non_empty=True),
+            ),
         }
 
     def help(self) -> ToolHelp:
@@ -61,7 +69,7 @@ class SelectColumns:
                 "has the listed columns in the order you list them, so it also reorders. With 'drop', "
                 "the remaining columns keep the table's own order."
             ),
-            examples=(_wildcard_example(), _drop_example()),
+            examples=(_wildcard_example(), _drop_example(), _optional_columns_example()),
             notes=(
                 "Every name or pattern must match at least one column, or the step is refused. A "
                 "pattern that quietly matched nothing would hide a column that was renamed upstream.",
@@ -70,11 +78,18 @@ class SelectColumns:
                 "Matching is case sensitive.",
                 "A column matched by two entries is kept once, where it first matched.",
                 "A 'drop' that would remove every column is refused.",
+                "'drop_when_empty' leaves out each column it names, among those kept, that is empty on "
+                "every row: null, or text that is blank. A column with one value stays. Each entry must "
+                "match a kept column.",
+                "So with 'drop_when_empty' the columns that come out depend on the rows, and a table with "
+                "no rows loses every column it names. A later step should not read those columns by name.",
+                "If 'drop_when_empty' would leave no column at all, the run stops.",
             ),
             field_help={
                 "columns": "For example ['code*', 'amount']: every column starting with 'code', then "
                 "'amount'.",
                 "action": "Use 'drop' when it is shorter to list what goes than what stays.",
+                "drop_when_empty": "For example ['adjustment', 'note_*'], with columns: ['*'] to keep the rest.",
             },
         )
 
@@ -83,11 +98,21 @@ class SelectColumns:
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse an entry that matches no column, or a drop that removes every column."""
-        _selection(inputs["rows"].columns, config)
+        _droppable(_selection(inputs["rows"].columns, config), config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         frame = inputs["rows"]
-        return Ports({"rows": frame.select(_selection(frame.columns, config))})
+        kept = _selection(frame.columns, config)
+        candidates = _droppable(kept, config)
+        empty = [name for name in candidates if _empty(frame[name])]
+        if empty and len(empty) == len(kept):
+            raise DataError(
+                f"config field 'drop_when_empty' would leave out every column, since {', '.join(map(repr, empty))} "
+                f"are empty on every row; keep at least one column that always has values",
+                offending=None,
+                total=frame.height,
+            )
+        return Ports({"rows": frame.select(name for name in kept if name not in empty)})
 
 
 def _selection(available: Sequence[str], config: Mapping[str, Any]) -> list[str]:
@@ -114,6 +139,27 @@ def _selection(available: Sequence[str], config: Mapping[str, Any]) -> list[str]
         raise ConfigError("config field 'columns' selects nothing: 'action: drop' removed every column of the input")
 
     return selected
+
+
+def _droppable(kept: Sequence[str], config: Mapping[str, Any]) -> list[str]:
+    """The kept columns 'drop_when_empty' names, refusing an entry that matches none of them."""
+    named: list[str] = []
+    for pattern in config.get("drop_when_empty") or ():
+        matches = _matches(kept, pattern)
+        if not matches:
+            raise ConfigError(
+                f"config field 'drop_when_empty' entry {pattern!r} matches no column this step keeps; "
+                f"the columns kept are: {', '.join(kept)}"
+            )
+        named.extend(name for name in matches if name not in named)
+    return named
+
+
+def _empty(column: pl.Series) -> bool:
+    """Whether a column holds nothing on any row: every value null, or text that is blank."""
+    if column.dtype == pl.String:
+        return bool(column.str.strip_chars().fill_null("").eq("").all())
+    return column.null_count() == column.len()
 
 
 def _matches(available: Sequence[str], entry: str) -> list[str]:
@@ -189,6 +235,27 @@ def _drop_example() -> WorkedExample:
         configuration={"columns": ["region"], "action": "drop"},
         explanation="Only 'region' matches, so only it is removed. The other columns keep the order the table "
         "had.",
+        inputs=inputs,
+        outputs=outputs,
+    )
+
+
+def _optional_columns_example() -> WorkedExample:
+    inputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {"partner": ["A", "B"], "amount": [10.0, 20.0], "adjustment": [None, None], "note": ["", "late"]},
+                schema={"partner": pl.String, "amount": pl.Float64, "adjustment": pl.Float64, "note": pl.String},
+            )
+        }
+    )
+    outputs = Ports(
+        {"rows": pl.DataFrame({"partner": ["A", "B"], "amount": [10.0, 20.0], "note": ["", "late"]})}
+    )
+    return WorkedExample(
+        scenario="leave out an optional column that nothing filled this month",
+        configuration={"columns": ["*"], "drop_when_empty": ["adjustment", "note"]},
+        explanation="No row has an adjustment, so that column is left out. One row has a note, so 'note' stays.",
         inputs=inputs,
         outputs=outputs,
     )

@@ -106,3 +106,30 @@ class TestSkipFileWhenEmpty:
     def test_a_port_that_makes_no_table_is_refused(self, tmp_path: Path) -> None:
         with pytest.raises(ConfigError, match="'skip_file_when_empty'"):
             excel({"overview": OVERVIEW, "detail": DETAIL}, pack(tmp_path / "a.xlsx", skip_file_when_empty="nowhere"))
+
+
+class TestPathsAsGiven:
+    """A receipt names each file as the step was given it, with the value in place of the '*', never
+    re-spelt by the computer: on Windows that would turn every '/' into '\\', and here './' would go.
+    So a receipt, and package_files' 'source' taken from it, reads the same on every system."""
+
+    def test_each_writer_names_its_files_as_given(self, tmp_path: Path) -> None:
+        from dantron_etl.tools.write_pdf import WritePdf
+
+        given = f"{tmp_path}/./p_*"
+        csv = run_tool(WriteCsv(), Ports({"rows": OVERVIEW}), {"path": given + ".csv", "file_name_from": "partner"})["written"]
+        book = excel({"overview": OVERVIEW}, {"path": given + ".xlsx", "file_name_from": "partner", "sheets": [{"port": "overview", "sheet": "O"}]})
+        pdf = run_tool(WritePdf(), Ports({"overview": OVERVIEW}), {
+            "path": given + ".pdf", "file_name_from": "partner", "blocks": [{"kind": "table", "port": "overview", "formats": [{"column": "amount", "decimals": 2}]}],
+        })["written"]
+        assert csv["path"].to_list() == [f"{tmp_path}/./p_A.csv", f"{tmp_path}/./p_B.csv"]
+        assert [row["path"] for row in book] == [f"{tmp_path}/./p_A.xlsx", f"{tmp_path}/./p_B.xlsx"]
+        assert pdf["path"].to_list() == [f"{tmp_path}/./p_A.pdf", f"{tmp_path}/./p_B.pdf"]
+
+    def test_package_files_names_each_source_as_given(self, tmp_path: Path) -> None:
+        from dantron_etl.tools.package_files import PackageFiles
+
+        (tmp_path / "a.csv").write_text("x\n")
+        files = pl.DataFrame({"path": [f"{tmp_path}/./a.csv"], "status": ["written"]})
+        bundled = run_tool(PackageFiles(), Ports({"files": files}), {"folder": str(tmp_path / "bundle")})["bundled"]
+        assert bundled["source"].to_list() == [f"{tmp_path}/./a.csv"]

@@ -20,6 +20,7 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `file_name_from` | string | optional |  | Write one PDF per value of this column. Every port must carry it. Left out, one PDF. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. |
 | `overwrite` | boolean | default `false` |  | Set true to replace a file already there. |
+| `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each PDF. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
 | `page_size` | string | default `letter` | `letter`, `a4` | 'letter' or 'a4'. |
 | `orientation` | string | default `portrait` | `portrait`, `landscape` | 'portrait' or 'landscape'. |
 | `margin` | number | default `0.5` |  | The margin on every side, in inches. |
@@ -80,6 +81,7 @@ More on some settings:
 
 ## Notes
 
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - A number column is written as its 'formats' rule says: decimal places, digits grouped in threes, and text before or after, such as '$'. A decimal column with no rule is refused rather than drawn as 1260.0; a whole number column with none is written as it is.
 - A minus sign goes before the prefix: -$40.00.
 - A 'formats' rule names one 'column', or a 'type' to reach every column of it, such as the period columns a cross_tab made. A rule with 'when' holds on the rows that column picks and beats one without: whole numbers on a count row, percentages on a rate row. A column rule beats a type rule.

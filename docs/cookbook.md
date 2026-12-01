@@ -135,6 +135,10 @@ sales in a month gets an empty cell, because no row said anything about it. To s
 the missing rows first: every customer with every month, with `join` and `how: cross`, then the real
 totals joined on.
 
+When it is the column that may be missing, because no customer sold anything in one month, list the
+months in `names: ['2026-01', '2026-02', '2026-03']`. That column is then always there, empty, and a
+later step that reads `[2026-02]` works every quarter.
+
 ```yaml
 name: Sales by customer and month
 

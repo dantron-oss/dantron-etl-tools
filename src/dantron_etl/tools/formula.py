@@ -7,15 +7,18 @@ Why: docs/design/tools.md#formula
 """
 
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 import polars as pl
 
+from ..column_types import EXACT_TYPE, check_places, to_exact
 from ..authoring import (
     REGISTRY,
     REPLACE_FIELD,
     ConfigError,
     ConfigField,
+    DataError,
     Ports,
     ToolHelp,
     WorkedExample,
@@ -58,6 +61,12 @@ class Formula:
                             required=True,
                         ),
                         "replace": REPLACE_FIELD,
+                        "places": ConfigField(
+                            type="integer",
+                            description="Write the column as an exact Decimal with this many digits after "
+                            "the point, from 0 to 38, such as 2. Left out, the column has the type the "
+                            "expression gives.",
+                        ),
                     },
                 ),
             ),
@@ -72,7 +81,7 @@ class Formula:
                 "column stays where it was. Every expression reads the input as it arrived, so to "
                 "use a column this step works out, read it in a second formula step."
             ),
-            examples=(_monthly_figure_example(), _multi_column_with_replace_example()),
+            examples=(_monthly_figure_example(), _multi_column_with_replace_example(), _exact_zero_example()),
             notes=(
                 "Every entry reads the input as it arrived, not as the entries above left it. If one "
                 "entry replaces 'amount' with '[amount] * 2' and the next works out '[amount] + 1', "
@@ -84,6 +93,9 @@ class Formula:
                 "Dividing by zero stops the run and names the rows. Guard the division with "
                 "case_when first if zeros are expected.",
                 "Dividing by a null gives null.",
+                "A number typed in, such as 0.00, is a Float64. 'places: 2' makes the column an exact "
+                "Decimal instead, converted as cast_columns converts: a value that does not fit 2 "
+                "places without rounding stops the run, so round it in the expression first.",
             ),
         )
 
@@ -103,12 +115,20 @@ class Formula:
             if name in seen:
                 raise ConfigError(f"config field 'columns' writes column {name!r} more than once")
             seen.add(name)
+            if entry.get("places") is not None:
+                check_places(EXACT_TYPE, entry["places"], f"columns[{index}].places")
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Compile each expression against the input, and refuse a name already there unless `replace` is set."""
         frame = inputs["rows"]
         for index, entry in enumerate(config["columns"]):
-            compile_for(frame, entry["value"], f"columns[{index}].value")
+            compiled = compile_for(frame, entry["value"], f"columns[{index}].value")
+            dtype = frame.head(0).select(compiled).to_series().dtype
+            if entry.get("places") is not None and not (dtype in (pl.String, pl.Null) or dtype.is_numeric()):
+                raise ConfigError(
+                    f"config field 'columns[{index}].places' asks for {entry['name']!r} as an exact Decimal, but "
+                    f"its expression gives {dtype}, which is not a number"
+                )
             check_output_column(frame, entry["name"], f"columns[{index}].name", replace=entry.get("replace"))
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
@@ -119,7 +139,23 @@ class Formula:
             compile_for(frame, entry["value"], f"columns[{index}].value").alias(entry["name"])
             for index, entry in enumerate(config["columns"])
         ]
-        return Ports({"rows": frame.with_columns(written)})
+        result = frame.with_columns(written)
+        for index, entry in enumerate(config["columns"]):
+            if entry.get("places") is None:
+                continue
+            name, places = entry["name"], entry["places"]
+            converted = to_exact(result[name], places)
+            if converted.misfits.any():
+                shown = ", ".join(str(value) for value in result[name].filter(converted.misfits).unique(maintain_order=True).head(3).to_list())
+                raise DataError(
+                    f"config field 'columns[{index}].places' asks for {name!r} as an exact Decimal with {places} "
+                    f"places, but its expression gives values that do not fit without rounding, such as {shown}; "
+                    f"round them in the expression, with round(..., {places})",
+                    offending=frame.filter(converted.misfits),
+                    total=frame.height,
+                )
+            result = result.with_columns(converted.values.alias(name))
+        return Ports({"rows": result})
 
 
 def _monthly_figure_example() -> WorkedExample:
@@ -199,6 +235,21 @@ def _multi_column_with_replace_example() -> WorkedExample:
         },
         explanation="'code' is replaced because its entry says 'replace: true', and it keeps its position. "
         "'doubled' is a new name, so it is added at the end.",
+        inputs=inputs,
+        outputs=outputs,
+    )
+
+
+def _exact_zero_example() -> WorkedExample:
+    inputs = Ports({"rows": pl.DataFrame({"code": ["A1", "B2"]})})
+    outputs = Ports(
+        {"rows": pl.DataFrame({"code": ["A1", "B2"], "amount": [Decimal("0.00"), Decimal("0.00")]}, schema={"code": pl.String, "amount": pl.Decimal(38, 2)})}
+    )
+    return WorkedExample(
+        scenario="an exact zero, to stack under a Decimal column",
+        configuration={"columns": [{"name": "amount", "value": "0", "places": 2}]},
+        explanation="A number typed in is a Float64, which union will not stack under a Decimal column. "
+        "'places: 2' writes 'amount' as an exact Decimal, 0.00.",
         inputs=inputs,
         outputs=outputs,
     )

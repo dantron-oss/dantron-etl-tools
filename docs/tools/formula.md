@@ -19,6 +19,7 @@ Use formula to add a calculated column, or to change the values of one, like a s
 | `columns[].name` | string | required |  | The column to write, such as 'net_amount'. |
 | `columns[].value` | expression | required |  | The expression, such as '[amount] - [discount]'. It reads the input as it arrived. |
 | `columns[].replace` | boolean | optional |  | Whether writing this column may overwrite a column of that name that is already there; leave it out and a name already in use is refused. |
+| `columns[].places` | integer | optional |  | Write the column as an exact Decimal with this many digits after the point, from 0 to 38, such as 2. Left out, the column has the type the expression gives. |
 
 ## Notes
 
@@ -28,6 +29,7 @@ Use formula to add a calculated column, or to change the values of one, like a s
 - A blank name, or a name written by two entries, is refused. So is an empty list.
 - Dividing by zero stops the run and names the rows. Guard the division with case_when first if zeros are expected.
 - Dividing by a null gives null.
+- A number typed in, such as 0.00, is a Float64. 'places: 2' makes the column an exact Decimal instead, converted as cast_columns converts: a value that does not fit 2 places without rounding stops the run, so round it in the expression first.
 
 ## Example 1
 
@@ -95,6 +97,39 @@ Rows out:
 | 2 | B2 | 600.0 | 1200.0 |
 
 'code' is replaced because its entry says 'replace: true', and it keeps its position. 'doubled' is a new name, so it is added at the end.
+
+## Example 3
+
+an exact zero, to stack under a Decimal column
+
+```yaml fragment
+tool: formula
+config:
+  columns:
+  - name: amount
+    value: '0'
+    places: 2
+```
+
+Rows in:
+
+`rows`
+
+| code |
+|---|
+| A1 |
+| B2 |
+
+Rows out:
+
+`rows`
+
+| code | amount |
+|---|---|
+| A1 | 0.00 |
+| B2 | 0.00 |
+
+A number typed in is a Float64, which union will not stack under a Decimal column. 'places: 2' writes 'amount' as an exact Decimal, 0.00.
 
 ---
 

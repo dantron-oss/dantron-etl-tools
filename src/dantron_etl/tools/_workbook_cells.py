@@ -11,14 +11,15 @@ import polars as pl
 from ._workbook_rules import column_formats
 
 
-def write_tab(worksheet: Any, frame: pl.DataFrame, rules: Sequence[Mapping[str, Any]], top: int = 1, left: int = 1) -> None:
+def write_tab(worksheet: Any, frame: pl.DataFrame, rules: Sequence[Mapping[str, Any]], top: int = 1, left: int = 1, *, headings: bool = True) -> None:
     """Write one frame to one tab: a header row, the rows under it, and the number formats.
 
     The headings go in row `top`, starting at column `left`; the rows follow below. Dates and
     timestamps always get a date format; other columns only where a rule says so. Headings never get
-    a format. An empty cell is formatted like the rest of its column.
+    a format. An empty cell is formatted like the rest of its column. Without `headings`, row `top`
+    is left alone and the rows still start under it.
     """
-    for index, name in enumerate(frame.columns, start=left):
+    for index, name in enumerate(frame.columns if headings else (), start=left):
         _as_text_if_formula_like(worksheet.cell(row=top, column=index, value=name))
 
     formats = column_formats(frame.schema, rules)

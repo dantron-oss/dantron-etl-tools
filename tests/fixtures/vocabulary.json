@@ -392,6 +392,23 @@
           "required": true,
           "type": "string"
         },
+        "names": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "names_from": {
           "default": null,
           "enum": null,
@@ -600,6 +617,15 @@
                 "non_empty": false,
                 "required": true,
                 "type": "string"
+              },
+              "places": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "integer"
               },
               "replace": {
                 "default": null,
@@ -870,6 +896,33 @@
       "output_ports": [
         "rows",
         "dropped"
+      ]
+    },
+    "list_files": {
+      "category": "input",
+      "config": {
+        "allow_empty": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
+        "paths_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": true,
+          "type": "string"
+        }
+      },
+      "input_ports": [],
+      "output_ports": [
+        "rows"
       ]
     },
     "list_to_rows": {
@@ -2102,6 +2155,23 @@
           "non_empty": true,
           "required": true,
           "type": "array"
+        },
+        "drop_when_empty": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
         }
       },
       "input_ports": [
@@ -2334,6 +2404,17 @@
           "non_empty": true,
           "required": true,
           "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
         }
       },
       "input_ports": [
@@ -2365,6 +2446,23 @@
           "required": false,
           "type": "string"
         },
+        "keep_template_tabs": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "overwrite": {
           "default": false,
           "enum": null,
@@ -2381,6 +2479,17 @@
           "items": null,
           "non_empty": true,
           "required": true,
+          "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
           "type": "string"
         },
         "sheets": {
@@ -3868,6 +3977,15 @@
                       "non_empty": false,
                       "required": false,
                       "type": "array"
+                    },
+                    "headings": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": null,
+                      "non_empty": false,
+                      "required": false,
+                      "type": "boolean"
                     },
                     "port": {
                       "default": null,
@@ -5693,6 +5811,15 @@
                 "required": false,
                 "type": "array"
               },
+              "headings": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "boolean"
+              },
               "kind": {
                 "default": null,
                 "enum": [
@@ -5748,6 +5875,15 @@
                 "non_empty": true,
                 "required": true,
                 "type": "string"
+              },
+              "row_height": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "number"
               },
               "row_styles": {
                 "default": null,
@@ -5905,6 +6041,15 @@
                 "type": "string"
               },
               "sheet_name_from": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": true,
+                "required": false,
+                "type": "string"
+              },
+              "tab_colour": {
                 "default": null,
                 "enum": null,
                 "fields": null,
@@ -6137,6 +6282,15 @@
           "non_empty": false,
           "required": false,
           "type": "string"
+        },
+        "template_values_only": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "text_styles": {
           "default": null,
@@ -7524,6 +7678,17 @@
           "items": null,
           "non_empty": true,
           "required": true,
+          "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
           "type": "string"
         }
       },

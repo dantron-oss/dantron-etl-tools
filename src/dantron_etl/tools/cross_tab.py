@@ -84,6 +84,15 @@ class CrossTab:
                 required=True,
                 enum=tuple(sorted(AGGREGATE_FUNCTIONS)),
             ),
+            "names": ConfigField(
+                type="array",
+                description="The new columns to make, in this order, such as a quarter's months. A name "
+                "with no rows still gets its column, and a value not listed stops the run. Left out, "
+                "every value found makes a column, sorted as text.",
+                required=False,
+                non_empty=True,
+                items=ConfigField(type="string", description="One column heading, as 'names_from' holds it.", non_empty=True),
+            ),
             "fraction": ConfigField(
                 type="number",
                 description="For 'quantile' only, and required there: the fraction from 0 to 1, such as "
@@ -98,10 +107,10 @@ class CrossTab:
                 "Use cross_tab to turn a long table into a grid, like a pivot table: one row per "
                 "customer and one column per month, say. `rows` has the 'by' columns first, in the "
                 "order each combination first appears, then one column per value of 'names_from', "
-                "sorted as text. Each cell holds the 'function' of 'values_from' over its rows. Every "
+                "sorted as text, or the 'names' listed, in that order. Each cell holds the 'function' of 'values_from' over its rows. Every "
                 "other column is dropped, so this is usually the last step before a report."
             ),
-            examples=(_totals_by_period_example(), _counts_by_period_example(), _joined_notes_example()),
+            examples=(_totals_by_period_example(), _counts_by_period_example(), _joined_notes_example(), _listed_months_example()),
             notes=(
                 "A cell with no rows under it is null, and there is no setting to make it zero. A "
                 "zero would look like a measured amount.",
@@ -128,6 +137,11 @@ class CrossTab:
                 "'sum' keeps the type of 'values_from'. If an Int32 or UInt32 total is too big for that "
                 "type, the run stops instead of giving a wrong number. Cast to Int64 first if totals "
                 "can be that large.",
+                "'names' fixes the columns, so a later step that reads them by name works in a "
+                "period with no rows for one of them: that column is there, all null. A value of "
+                "'names_from' that is not listed stops the run, naming it, rather than being dropped. "
+                "Names are matched exactly, capitals included.",
+                "With 'names', a table with no rows still gives every listed column, with no rows.",
                 "'quantile' reads 'fraction', from 0 to 1. Leave 'fraction' out for every other "
                 "function; it is refused there, not ignored.",
                 "'mean', 'median', 'std', 'quantile', 'last', 'last_non_null', 'any_true' and "
@@ -139,6 +153,7 @@ class CrossTab:
                 "names_from": "For example 'month', holding text such as '2026-01'.",
                 "values_from": "For example 'amount'.",
                 "function": "For example 'sum'. The list is the same as group_by's.",
+                "names": "For example ['2026-01', '2026-02', '2026-03'] for a quarter.",
                 "fraction": "For example 0.9, beside function: quantile, for the 90th percentile.",
             },
         )
@@ -157,6 +172,15 @@ class CrossTab:
                     f"'by' columns come through as themselves, so a column cannot be a 'by' "
                     f"column and the {name!r} column at once"
                 )
+        listed = config.get("names") or []
+        twice = sorted({name for name in listed if listed.count(name) > 1})
+        if twice:
+            raise ConfigError(f"config field 'names' lists {twice[0]!r} twice; each name makes one column")
+        clash = [name for name in listed if name in by_columns]
+        if clash:
+            raise ConfigError(
+                f"config field 'names' lists {clash[0]!r}, which is also a 'by' column; one of the two columns would be lost"
+            )
         problem = fraction_problem(config["function"], config.get("fraction"), "fraction")
         if problem is not None:
             raise ConfigError(problem)
@@ -206,7 +230,9 @@ class CrossTab:
         key = config["names_from"]
 
         _refuse_unusable_keys(frame, key)
-        names = sorted(frame.get_column(key).unique().to_list())
+        found = frame.get_column(key).unique().to_list()
+        names = list(config["names"]) if config.get("names") else sorted(found)
+        _refuse_unlisted(frame, key, names)
         _refuse_collisions(names, key, by_columns)
 
         measure_dtype = frame.schema[config["values_from"]]
@@ -235,6 +261,18 @@ def _refuse_unusable_keys(frame: pl.DataFrame, key: str) -> None:
         raise DataError(
             f"column {key!r} has no usable value on some rows, and a value that is missing or blank "
             f"cannot become a column name; drop those rows or label them before this step",
+            offending=offending,
+            total=frame.height,
+        )
+
+
+def _refuse_unlisted(frame: pl.DataFrame, key: str, names: Sequence[str]) -> None:
+    """Refuse a row whose names_from value is not one of the listed names; it would be dropped."""
+    offending = frame.filter(~pl.col(key).is_in(list(names)))
+    if offending.height:
+        raise DataError(
+            f"column {key!r} holds {offending[key][0]!r}, which config field 'names' does not list; its "
+            f"rows would be dropped from the grid. Add it to 'names', or drop those rows before this step",
             offending=offending,
             total=frame.height,
         )
@@ -427,6 +465,32 @@ def _joined_notes_example() -> WorkedExample:
         configuration={"by": ["code"], "names_from": "period", "values_from": "note", "function": "join_text"},
         explanation="Code A has a row in p2 with no note, so its cell is empty text: there was a row, with "
         "nothing to join. Code B has no row in p2 at all, so its cell is null.",
+        inputs=inputs,
+        outputs=outputs,
+    )
+
+
+def _listed_months_example() -> WorkedExample:
+    inputs = Ports({"rows": pl.DataFrame({"code": ["A", "B"], "month": ["2026-03", "2026-01"], "amount": [5.0, 7.0]})})
+    outputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {"code": ["A", "B"], "2026-01": [None, 7.0], "2026-02": [None, None], "2026-03": [5.0, None]},
+                schema={"code": pl.String, "2026-01": pl.Float64, "2026-02": pl.Float64, "2026-03": pl.Float64},
+            )
+        }
+    )
+    return WorkedExample(
+        scenario="a column for every month of the quarter, even one with no sales",
+        configuration={
+            "by": ["code"],
+            "names_from": "month",
+            "values_from": "amount",
+            "function": "sum",
+            "names": ["2026-01", "2026-02", "2026-03"],
+        },
+        explanation="No row is in 2026-02, but 'names' lists it, so its column is there, all null. A later "
+        "step can read [2026-02] every quarter.",
         inputs=inputs,
         outputs=outputs,
     )
