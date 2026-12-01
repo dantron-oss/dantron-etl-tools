@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **package_files wrote its README with Windows line endings on Windows**, so the same bundle had
+  different bytes and checksums on different computers. Lines now end with a line feed everywhere.
+
 ## [0.16.0] - 2026-12-01
 
 A new tool, list_files (37 tools now). Fixed columns in cross_tab, exact Decimal formula columns,

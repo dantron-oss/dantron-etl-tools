@@ -174,7 +174,8 @@ class PackageFiles:
                 rows.append((source, inside))
             if config["readme"]:
                 lines = inputs["readme"]["text"].fill_null("").to_list()
-                (building / README).write_text("\n".join(lines) + "\n", encoding="utf8")
+                # Bytes, not text: Windows would end each line with a carriage return as well.
+                (building / README).write_bytes(("\n".join(lines) + "\n").encode("utf8"))
                 rows.append((None, README))
             if config.get("permissions") == "owner_only":
                 _owner_only(building)
@@ -357,8 +358,8 @@ def _bundle_setup() -> Any:
 
     @contextmanager
     def made() -> Any:
-        scratch_path(f"{SCRATCH_TOKEN}/payments_2026-11.csv").write_text("partner,amount\nA,10\n", encoding="utf8")
-        scratch_path(f"{SCRATCH_TOKEN}/summary_2026-11.csv").write_text("total\n10\n", encoding="utf8")
+        scratch_path(f"{SCRATCH_TOKEN}/payments_2026-11.csv").write_bytes(b"partner,amount\nA,10\n")
+        scratch_path(f"{SCRATCH_TOKEN}/summary_2026-11.csv").write_bytes(b"total\n10\n")
         yield
 
     return made()
