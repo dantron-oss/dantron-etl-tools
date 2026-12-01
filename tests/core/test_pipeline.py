@@ -1753,6 +1753,7 @@ class TestStepsAreBoxedIntoContainers:
             PortRef("paired", "left_only"),
             PortRef("paired", "right_only"),
             PortRef("published", "rows"),
+            PortRef("published", "written"),  # the writer's receipt, read by nobody here
         )
 
         # Named once, not twice: `kept` and `also` both read the same upstream port, and that is one

@@ -22,6 +22,14 @@ things; each such release says how to upgrade.
   first, before the template's; `sheet_name_from` writes one tab per value of a column; and
   `file_name_from` now works with several sheet entries, each workbook getting every tab with
   that value's rows. `valign` sets where text sits up and down a cell.
+- **package_files puts a run's deliverables into one folder, checked.** Each file is copied to
+  its place in the bundle, with a README.txt and, if asked, a zip. Every file is checked before any
+  is copied: there, not damaged, named with the text it must hold, no two on one name. A bundle
+  already there is never replaced (`on_existing: new_version` makes `_v2`), and
+  `permissions: owner_only` keeps it to its owner on Linux and macOS.
+- **Writers say what they wrote.** write_excel and write_csv hand on `written`, one row per file
+  with its path and `written` or `skipped`, so package_files or assert_rows can run after them.
+  write_excel's `skip_file_when_empty: <port>` writes no workbook when that port has no rows.
 - **write_excel writes formulas that show how a figure is reached.** `formulas` on a table puts
   a spreadsheet formula in a column's cells: `value: "round([gross] * [rate], 2)"` becomes
   `=ROUND(B5*C5,2)`; `total: sum` totals the rows above; `sum_from` adds up matching rows of

@@ -1037,6 +1037,29 @@ time-only cell reads as that time on 1899-12-31. A test pins each case.
 them, so importing the package does not load them (findings G-17 / B-21). A missing fastexcel is refused
 with the name of the package to install. A test imports the package in a fresh interpreter and checks.
 
+## package_files
+
+**It runs after the writers because they hand it their receipts.** A writer used to end a flow, so
+nothing could be wired after it, and a step copying the files could run before they existed. Each
+file writer now hands on `written`: one row per file, its path and `written` or `skipped` (owner's
+ruling, 2026-12-01). The receipt holds no size or checksum: those change with the library that wrote
+the file, and every worked example's output is compared exactly. package_files measures the files
+it copies instead.
+
+**Everything is checked before anything is copied, and the folder appears whole or not at all.**
+A file that is missing, damaged, or named without the text it must hold (a file left from another
+month) stops the run with nothing made. The folder is built under a hidden name beside its place and
+renamed there, one step on the same disk, so a failure part way leaves no half bundle. A temporary
+folder is made owner-only by the system, so the bundle is given the usual permissions back unless
+'owner_only' asks otherwise.
+
+**A bundle already there is never replaced.** It may have been sent. 'refuse' is the default and
+'new_version' makes the next free '_vN'. Moving the old bundle aside was left out: its new name would
+carry the time of the run, and the same run twice would then differ.
+
+**'must_contain' reads the name, not the content.** A stale file is nearly always named for its
+period, and reading inside a workbook or a PDF for text is a parser per kind of file.
+
 ## write_csv
 
 **A sibling of write_excel, not a format switch.** A text file has no row limit, no cell holding a

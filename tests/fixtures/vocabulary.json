@@ -1298,6 +1298,74 @@
         "rows"
       ]
     },
+    "package_files": {
+      "category": "output",
+      "config": {
+        "allow_empty": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
+        "folder": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": true,
+          "type": "string"
+        },
+        "on_existing": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "new_version"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "readme": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
+        "zip": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        }
+      },
+      "input_ports": "from config",
+      "output_ports": [
+        "bundled"
+      ]
+    },
     "publish_tables": {
       "category": "output",
       "config": {
@@ -2272,7 +2340,8 @@
         "rows"
       ],
       "output_ports": [
-        "rows"
+        "rows",
+        "written"
       ]
     },
     "write_excel": {
@@ -4785,6 +4854,15 @@
           "required": true,
           "type": "array"
         },
+        "skip_file_when_empty": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "template": {
           "default": null,
           "enum": null,
@@ -4796,7 +4874,9 @@
         }
       },
       "input_ports": "from config",
-      "output_ports": []
+      "output_ports": [
+        "written"
+      ]
     },
     "write_table": {
       "category": "output",

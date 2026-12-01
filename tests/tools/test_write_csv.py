@@ -95,7 +95,8 @@ def _rows() -> pl.DataFrame:
 def _written(frame: pl.DataFrame, config: Mapping[str, Any]) -> pl.DataFrame:
     """``frame`` put through the boundary, with the single pass-through port unwrapped."""
     result = run_tool(WriteCsv(), Ports({"rows": frame}), dict(config))
-    assert result.names == ("rows",), "a sink hands its rows on, so it can sit mid-flow"
+    assert result.names == ("rows", "written"), "a sink hands its rows on, so it can sit mid-flow, and says what it wrote"
+    assert result["written"].to_dicts() == [{"path": config["path"], "status": "written"}]
     return result["rows"]
 
 
@@ -610,7 +611,7 @@ class TestWriteCsvInTheCatalog:
 
         assert isinstance(tool, Tool)
         assert tuple(tool.input_ports) == ("rows",)
-        assert tuple(tool.output_ports) == ("rows",), "a pass-through, so a sink can sit mid-flow"
+        assert tuple(tool.output_ports) == ("rows", "written"), "a pass-through, so a sink can sit mid-flow, and a receipt"
         assert tool.category == "output"
         assert tool.category in CATEGORIES
 

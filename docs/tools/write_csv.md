@@ -9,7 +9,7 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 ## Ports
 
 - **Reads:** `rows`
-- **Gives:** `rows`
+- **Gives:** `rows`, `written`
 
 ## Settings
 
@@ -75,7 +75,13 @@ Rows out:
 | r1 | 10.25 |
 | r2 | -5.5 |
 
-No file is at the path yet, so 'overwrite' is not needed. The same two rows pass on through 'rows'.
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/plain.csv | written |
+
+No file is at the path yet, so 'overwrite' is not needed. The same two rows pass on through 'rows', and 'written' names the file written.
 
 ## Example 2
 
@@ -105,6 +111,12 @@ Rows out:
 |---|---|
 | r1 | 10.25 |
 | r2 | -5.5 |
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/overwrite.csv | written |
 
 A file is already at the path, so 'overwrite: true' is needed to replace it. The same two rows pass on through 'rows'.
 
@@ -139,7 +151,14 @@ Rows out:
 | Birch_2026-06 | r2 | 4.0 |
 | Acme_2026-06 | r3 | -5.5 |
 
-Two values in 'file' give two files: report_Acme_2026-06.csv with rows r1 and r3, and report_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into it. All the rows pass on through 'rows'.
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/report_Acme_2026-06.csv | written |
+| {scratch}/report_Birch_2026-06.csv | written |
+
+Two values in 'file' give two files: report_Acme_2026-06.csv with rows r1 and r3, and report_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into it. All the rows pass on through 'rows'; 'written' names both files.
 
 ---
 
