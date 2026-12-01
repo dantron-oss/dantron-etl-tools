@@ -22,6 +22,8 @@ things; each such release says how to upgrade.
   can continue the table above with `gap_after_previous: 0`; `tab_colour`; and `row_height` for
   every row of a tab. A notes paragraph that wraps onto several lines now gets a row tall enough
   for them, so a notes tab with long paragraphs is written with those row heights.
+- **select_columns `drop_when_empty`** leaves out the named columns that are empty on every row,
+  such as a summary's optional columns that appear only when used.
 
 ### Fixed
 

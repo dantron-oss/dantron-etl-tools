@@ -18,11 +18,14 @@ Use select_columns to narrow a table to the columns later steps need, or to remo
 | `columns` | array | required |  | The columns to keep or drop, by name or by a pattern using `*`. |
 | `columns[]` | string | optional |  | One column name, or a pattern where `*` stands for any characters. |
 | `action` | string | default `keep` | `keep`, `drop` | 'keep' to keep only the listed columns, 'drop' to remove them. |
+| `drop_when_empty` | array | optional |  | Columns to leave out when they are empty on every row, such as optional columns of a summary that appear only when used. By name or by a pattern using `*`. |
+| `drop_when_empty[]` | string | optional |  | One column name, or a pattern. |
 
 More on some settings:
 
 - `columns`: For example ['code*', 'amount']: every column starting with 'code', then 'amount'.
 - `action`: Use 'drop' when it is shorter to list what goes than what stays.
+- `drop_when_empty`: For example ['adjustment', 'note_*'], with columns: ['*'] to keep the rest.
 
 ## Notes
 
@@ -31,6 +34,9 @@ More on some settings:
 - Matching is case sensitive.
 - A column matched by two entries is kept once, where it first matched.
 - A 'drop' that would remove every column is refused.
+- 'drop_when_empty' leaves out each column it names, among those kept, that is empty on every row: null, or text that is blank. A column with one value stays. Each entry must match a kept column.
+- So with 'drop_when_empty' the columns that come out depend on the rows, and a table with no rows loses every column it names. A later step should not read those columns by name.
+- If 'drop_when_empty' would leave no column at all, the run stops.
 
 ## Example 1
 
@@ -95,6 +101,40 @@ Rows out:
 | B2 | null | -5.0 |
 
 Only 'region' matches, so only it is removed. The other columns keep the order the table had.
+
+## Example 3
+
+leave out an optional column that nothing filled this month
+
+```yaml fragment
+tool: select_columns
+config:
+  columns:
+  - '*'
+  drop_when_empty:
+  - adjustment
+  - note
+```
+
+Rows in:
+
+`rows`
+
+| partner | amount | adjustment | note |
+|---|---|---|---|
+| A | 10.0 | null | "" |
+| B | 20.0 | null | late |
+
+Rows out:
+
+`rows`
+
+| partner | amount | note |
+|---|---|---|
+| A | 10.0 | "" |
+| B | 20.0 | late |
+
+No row has an adjustment, so that column is left out. One row has a note, so 'note' stays.
 
 ---
 

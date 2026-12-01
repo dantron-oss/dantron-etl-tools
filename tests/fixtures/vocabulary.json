@@ -2128,6 +2128,23 @@
           "non_empty": true,
           "required": true,
           "type": "array"
+        },
+        "drop_when_empty": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
         }
       },
       "input_ports": [
