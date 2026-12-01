@@ -130,7 +130,7 @@ def formula_at(path: Path, sheet: str, cell: str) -> Any:
 PAYMENTS = pl.DataFrame(
     {
         "region": ["North", "North", "North", "South", "north"],
-        "method": ["card", "bank", "card", "card", "bank"],
+        "method": ["card", "second", "card", "card", "second"],
         "kind": ["fee", "fee", "principal", "fee", "fee"],
         "amount": [10.0, 20.0, 300.0, 5.0, 1.5],
     }
@@ -145,7 +145,7 @@ TERMS = pl.DataFrame(
         "coef": [1, 1, -1, -1, -1, 1],
         "rate_name": [None, None, None, None, "second", None],
         "region": ["North", "North", "North", None, "North", "South"],
-        "method": ["card", "bank", None, None, None, None],
+        "method": ["card", "second", None, None, None, None],
         "kind": ["fee", "fee", "fee", "principal", "fee", None],
     }
 )

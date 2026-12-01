@@ -25,6 +25,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].title` | array | optional |  | Rows of text above the table, such as a title and a note. The headings start on the row after the last one. |
 | `sheets[].title[].text` | string | required |  | The text. Empty for a blank row. |
 | `sheets[].title[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn`, `label` | h1, h2, body, note, warn or label. Left out, body. |
+| `sheets[].title[].column` | string | optional |  | The column the text goes in, such as 'C'. Left out, the first column of the table or block. |
+| `sheets[].label_width` | number | optional |  | With 'kind: fields': the width of the label column, in characters. |
+| `sheets[].value_width` | number | optional |  | With 'kind: fields': the width of the value column, in characters. |
 | `sheets[].first` | boolean | optional |  | Set true to put this tab first in the workbook, before any template tab. |
 | `sheets[].sheet_name_from` | string | optional |  | Write one tab per value of this column: each value takes the place of the '*' in 'sheet'. The column is not written. |
 | `sheets[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
@@ -188,6 +191,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].title` | array | optional |  | Rows of text above the block, such as a label, in its first column. |
 | `sheets[].blocks[].title[].text` | string | required |  | The text. Empty for a blank row. |
 | `sheets[].blocks[].title[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn`, `label` | h1, h2, body, note, warn or label. Left out, body. |
+| `sheets[].blocks[].title[].column` | string | optional |  | The column the text goes in, such as 'C'. Left out, the first column of the table or block. |
 | `sheets[].blocks[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
 | `sheets[].blocks[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
 | `sheets[].blocks[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
@@ -499,6 +503,7 @@ More on some settings:
 - 'text_styles' changes the named styles for the whole workbook, such as {note: {font_colour: '#404040'}, h2: {size: 11}}; what it does not set stays as the default. 'label' is a bold preset for labels in cells and fields lists.
 - 'kind: fields' writes a list of labels and values, each value its own type: the port's 'label' column, and on each row exactly one of 'text', 'number' or 'date', shown in that row's 'format' if one is given. 'label_style' styles the labels. A ref may name one of its values: {port: parameters, where: {label: Share rate}, column: number}.
 - 'wrap_paragraphs: false' leaves a notes tab's paragraphs each on one line.
+- A title row may set its own 'column', such as a block's label one column right of the block. A blank heading has neither text nor the heading's look. A fields list takes 'label_width' and 'value_width'.
 - 'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle total under a summary: =SUM('Summary'!$B$10:$G$10).
 - 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
 - 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.

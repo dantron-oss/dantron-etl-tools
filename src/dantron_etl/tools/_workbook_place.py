@@ -152,6 +152,11 @@ def validate_placement(entry: Mapping[str, Any]) -> None:
             )
     for index, cell in enumerate(entry.get("cells") or ()):
         cell_at(cell["at"], f"'cells' entry {index + 1} on tab {sheet!r}")
+    titled = [entry, *(entry.get("blocks") or ())]
+    for part in titled:
+        for line in part.get("title") or ():
+            if line.get("column") is not None:
+                cell_at(f"{line['column']}1", f"a title row's 'column' on tab {sheet!r}")
     blocks = entry.get("blocks") or ()
     if blocks and entry.get("sheet_name_from") is not None:
         raise ConfigError(
@@ -241,7 +246,12 @@ def refuse_overlaps(path: str, sheet: str, entry: Mapping[str, Any], tables: Seq
         what = "the paragraphs" if table.notes else "the fields" if table.fields else f"the table from port {table.spec['port']!r}"
         # Paragraphs and fields have no heading row: they begin on the row after 'top'.
         first = table.top + 1 if table.notes or table.fields else table.start
-        boxes.append((what, first, bottom_of(table), table.left, table.left + width - 1))
+        right = table.left + width - 1
+        if table.title_rows:
+            # A block's title may sit in a column of its own, beyond the block's last.
+            columns = [cell_at(f"{line['column']}1", "")[1] for line in table.spec.get("title") or () if line.get("column")]
+            right = max([right, *columns])
+        boxes.append((what, first, bottom_of(table), table.left, right))
     for index, (name, top, bottom, left, right) in enumerate(boxes):
         for other, other_top, other_bottom, other_left, other_right in boxes[index + 1 :]:
             if top <= other_bottom and other_top <= bottom and left <= other_right and other_left <= right:
