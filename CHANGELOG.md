@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-01
+
+A period grid in write_pdf, four more formula kinds in write_excel, and a fix for formula cells
+saved without their figure when lxml is installed.
+
 ### Added
 
 - **write_pdf lays out a period grid.** Format rules by `type` as well as `column`, and per row with
@@ -740,7 +745,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...v0.14.0
