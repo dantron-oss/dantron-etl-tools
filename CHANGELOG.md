@@ -17,6 +17,11 @@ things; each such release says how to upgrade.
   `header_styles` for one column's heading; `freeze`, `autofilter` and `gridlines`; and `fit_max_width` to change
   the 60-character cap of `fit_widths`. A column that only picks styled rows is not written. No
   style changes a value or a number format.
+- **write_excel builds packs, not only tabs.** `title` puts rows of text above a table;
+  `kind: notes` makes a cover tab of styled paragraphs, such as READ ME; `first: true` puts a tab
+  first, before the template's; `sheet_name_from` writes one tab per value of a column; and
+  `file_name_from` now works with several sheet entries, each workbook getting every tab with
+  that value's rows. `valign` sets where text sits up and down a cell.
 - **`omit_when_empty` leaves a tab out when its port has no rows.** It is off by default: an empty
   port still stops the run, or writes headings with `allow_empty`. A template tab of that name is
   removed rather than kept with old figures.

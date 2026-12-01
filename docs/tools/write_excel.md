@@ -20,6 +20,12 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets` | array | required |  | One entry per tab: the input port to read, the tab to write it to, and how the tab looks. |
 | `sheets[].port` | string | required |  | The input port whose rows go on this tab, such as 'summary'. |
 | `sheets[].sheet` | string | required |  | The tab name, such as 'Summary'. At most 31 characters, and none of '[' ']' ':' '*' '?' '/' '\'. |
+| `sheets[].kind` | string | optional | `table`, `notes` | 'table' (left out) writes the rows under their headings. 'notes' writes a cover tab: one paragraph per row, from columns 'text' and 'style'. |
+| `sheets[].title` | array | optional |  | Rows of text above the table, such as a title and a note. The headings start on the row after the last one. |
+| `sheets[].title[].text` | string | required |  | The text. Empty for a blank row. |
+| `sheets[].title[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn` | h1, h2, body, note or warn. Left out, body. |
+| `sheets[].first` | boolean | optional |  | Set true to put this tab first in the workbook, before any template tab. |
+| `sheets[].sheet_name_from` | string | optional |  | Write one tab per value of this column: each value takes the place of the '*' in 'sheet'. The column is not written. |
 | `sheets[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
 | `sheets[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
 | `sheets[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
@@ -47,6 +53,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].header.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
 | `sheets[].header.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
 | `sheets[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].font` | object | optional |  | The font of every written cell on the tab, headings included. |
 | `sheets[].font.name` | string | optional |  | The font's name, such as 'Arial'. |
@@ -61,6 +68,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].body.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
 | `sheets[].body.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
 | `sheets[].body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].body.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].header_styles` | array | optional |  | Heading styles for one column, or every column of a type. Each beats 'header' for its headings. |
 | `sheets[].header_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style the heading of every column of this type. |
@@ -74,6 +82,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].header_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
 | `sheets[].header_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
 | `sheets[].header_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].header_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].freeze` | string | optional |  | Keep the rows above and the columns left of this cell in view while scrolling, such as 'A2' for the heading row or 'B2' for the heading row and the first column. |
 | `sheets[].autofilter` | boolean | optional |  | Put filter dropdowns on the headings without making a table. |
@@ -89,6 +98,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].row_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
 | `sheets[].row_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
 | `sheets[].row_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].row_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].row_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].cell_styles` | array | optional |  | Styles for one column, or every column of a type, optionally only where a true/false column is true. |
 | `sheets[].cell_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style every column of this type. |
@@ -103,11 +113,12 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].cell_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
 | `sheets[].cell_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
 | `sheets[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
-| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Needs exactly one sheet entry. Left out, one workbook. |
+| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
 More on some settings:
@@ -175,7 +186,13 @@ More on some settings:
 - A workbook needs a tab, so 'omit_when_empty' is refused on the only tab of a workbook with no template, and a run where every tab would be left out is stopped.
 - The same rows and settings always give the same file, byte for byte: the moment of saving is not recorded in it. A changed file always means changed content.
 - To add this month to last month's workbook, read last month's tab with read_excel, add this month's rows in the flow with union, and write the whole tab again. Never use last month's output as the template: whatever this run does not write would linger in it.
-- file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet entry names, laid out the same way. The column names the file and is not written.
+- 'title' puts rows of text above the table, each in a style: h1, h2, body, note or warn. The headings start on the row after the last one, and tables, filters and row styles move down with them. An empty text is a blank row.
+- 'kind: notes' makes a cover tab, such as READ ME: one paragraph per row of the port's 'text' column, in the style named in its 'style' column (h1, h2, body, note or warn; empty is body). It takes no table setting.
+- 'first: true' puts a tab before every other, template tabs included.
+- 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
+- A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
+- file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every sheet entry's port must carry the column, and each workbook gets every tab with that value's rows. The column names the file and is not written.
+- A port with no rows for a value gives that workbook's tab no rows, which needs allow_empty, or omit_when_empty to leave the tab out of that workbook.
 - Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
 - A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
@@ -354,6 +371,61 @@ Rows out:
 The headings are bold on a pale blue fill with a thin border, the period heading yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is boxed with a thin border. The Total row is bold with a line above it, and the negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they are not written: the tab has three columns. The values and formats are as without the styles.
 
 ## Example 5
+
+a statement pack: a cover tab of notes first, a titled statement, one tab per partner
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/statement_pack.xlsx'
+  sheets:
+  - port: statement
+    sheet: Statement
+    title:
+    - text: Statement for November 2026
+      style: h1
+    - text: Figures from the pipeline.
+      style: note
+    header:
+      bold: true
+  - port: unmatched
+    sheet: Unmatched *
+    sheet_name_from: partner
+  - port: readme
+    sheet: READ ME
+    kind: notes
+    first: true
+```
+
+Rows in:
+
+`statement`
+
+| line | amount |
+|---|---|
+| Revenue | 4200.0 |
+| Share | 1260.0 |
+
+`unmatched`
+
+| partner | amount |
+|---|---|
+| Partner A | 10.0 |
+| Partner B | 20.0 |
+| Partner A | 30.0 |
+
+`readme`
+
+| text | style |
+|---|---|
+| About this pack | h1 |
+| Each tab is described below. | null |
+
+Rows out:
+
+READ ME comes first: a heading and a paragraph, one per row of 'readme'. The Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows without the 'partner' column.
+
+## Example 6
 
 write one workbook per region, each with the same tab
 

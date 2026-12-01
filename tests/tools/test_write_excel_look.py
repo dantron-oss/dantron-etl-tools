@@ -245,7 +245,7 @@ class TestOmitWhenEmpty:
     def test_every_tab_left_out_with_no_template_stops_the_run(self, tmp_path: Path) -> None:
         config = self.config(tmp_path / "a.xlsx", omit_when_empty=True)
         config["sheets"][1]["omit_when_empty"] = True
-        assert "every tab" in refusal(DataError, {"p": payments(0), "q": payments(0)}, config)
+        assert "with no tabs" in refusal(DataError, {"p": payments(0), "q": payments(0)}, config)
         assert not (tmp_path / "a.xlsx").exists()
 
     def test_the_only_tab_of_a_workbook_with_no_template_is_refused_and_with_a_template_it_is_not(self, tmp_path: Path) -> None:
@@ -491,3 +491,18 @@ class TestBodyAndHeadingStyles:
     def test_refused_before_anything_is_written(self, tmp_path: Path, entry: dict[str, Any], error: type[Exception], says: str) -> None:
         assert says in refusal(error, {"p": payments()}, one_tab(tmp_path / "a.xlsx", **entry))
         assert not (tmp_path / "a.xlsx").exists()
+
+
+class TestVerticalAlignment:
+    def test_valign_sets_where_text_sits_up_and_down_and_left_out_leaves_it(self, tmp_path: Path) -> None:
+        write({"p": payments()}, one_tab(tmp_path / "a.xlsx", header={"bold": True, "align": "center", "valign": "top"}))
+        write({"p": payments()}, one_tab(tmp_path / "b.xlsx", header={"bold": True, "align": "center"}))
+        topped, plain = sheet(tmp_path / "a.xlsx"), sheet(tmp_path / "b.xlsx")
+        assert {(cell.alignment.horizontal, cell.alignment.vertical) for cell in topped[1]} == {("center", "top")}
+        assert {(cell.alignment.horizontal, cell.alignment.vertical) for cell in plain[1]} == {("center", None)}
+        assert {cell.alignment.vertical for row in topped.iter_rows(min_row=2) for cell in row} == {None}
+
+    def test_valign_keeps_a_wrap_set_before_it(self, tmp_path: Path) -> None:
+        write({"p": payments()}, one_tab(tmp_path / "a.xlsx", wrap=[{"column": "partner"}], cell_styles=[{"column": "partner", "valign": "center"}]))
+        cell = sheet(tmp_path / "a.xlsx")["A2"]
+        assert cell.alignment.wrap_text and cell.alignment.vertical == "center"

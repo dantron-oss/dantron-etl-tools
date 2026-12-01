@@ -1,0 +1,152 @@
+"""write_excel: which workbooks a step writes, and which tabs go in each.
+
+One sheet entry is one tab, or one tab per value of a column ('sheet_name_from'). One step is one
+workbook, or one workbook per value of a column ('file_name_from'), each sheet entry's port giving
+that workbook its rows. Every name is worked out, and refused if a workbook cannot hold it, before
+anything is written.
+
+Why: docs/design/tools.md#write_excel
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+import polars as pl
+
+from ..authoring import ConfigError, DataError, require_columns
+from ._per_value import FILE_NAME_FROM, name_key, split, target
+from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
+
+SHEET_NAME_FROM: Final[str] = "sheet_name_from"
+
+
+@dataclass(frozen=True)
+class Tab:
+    """One tab to write: its sheet entry, its name, and its rows (the 'when' columns still in)."""
+
+    entry: Mapping[str, Any]
+    sheet: str
+    frame: pl.DataFrame
+
+
+@dataclass(frozen=True)
+class Book:
+    """One workbook to write: where it goes, and its tabs in the order the sheet entries give them."""
+
+    path: str
+    tabs: tuple[Tab, ...]
+
+
+def plan(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> list[Book]:
+    """Every workbook this step writes, with its tabs. Refuses a file or tab name a workbook cannot take."""
+    column = config.get(FILE_NAME_FROM)
+    if column is None:
+        books = [(config["path"], {entry["port"]: frames[entry["port"]] for entry in config["sheets"]})]
+    else:
+        books = _per_file(config, frames, column)
+    planned = []
+    for path, rows in books:
+        tabs: list[Tab] = []
+        for entry in config["sheets"]:
+            tabs.extend(_tabs_of(entry, rows[entry["port"]], path))
+        _refuse_tabs_of_one_name(path, tabs)
+        planned.append(Book(path, tuple(tabs)))
+    return planned
+
+
+def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], column: str) -> list[tuple[str, dict[str, pl.DataFrame]]]:
+    """Each value of 'file_name_from' across every port, with each port's rows for it.
+
+    The values come in the order they first appear, port by port. A port with no row for a value
+    gives that workbook's tab no rows.
+    """
+    path = config["path"]
+    split_ports = {
+        entry["port"]: split("write_excel", frames[entry["port"]], column, path, entry["port"])
+        for entry in config["sheets"]
+    }
+    values: list[str] = []
+    folded: dict[str, str] = {}
+    for parts in split_ports.values():
+        for value, _, _ in parts:
+            key = name_key(value)
+            if key in folded and folded[key] != value:
+                raise DataError(
+                    f"write_excel refuses column {column!r} as file names: {folded[key]!r} and {value!r} differ "
+                    f"only in capitals, and on Windows and macOS they name one file",
+                    offending=pl.DataFrame({column: [folded[key], value]}),
+                    total=len(values) + 1,
+                )
+            if key not in folded:
+                folded[key] = value
+                values.append(value)
+    books = []
+    for value in values:
+        rows = {}
+        for entry in config["sheets"]:
+            port = entry["port"]
+            found = [part for part_value, _, part in split_ports[port] if part_value == value]
+            rows[port] = found[0] if found else frames[port].drop(column).head(0)
+        books.append((str(target(path, value)), rows))
+    return books
+
+
+def _tabs_of(entry: Mapping[str, Any], frame: pl.DataFrame, path: str) -> list[Tab]:
+    """The tabs one sheet entry gives: one, or one per value of 'sheet_name_from'."""
+    column = entry.get(SHEET_NAME_FROM)
+    if column is None:
+        return [Tab(entry, entry["sheet"], frame)]
+    require_columns(frame, [column], SHEET_NAME_FROM, entry["port"])
+    if frame.schema[column] != pl.String:
+        raise ConfigError(
+            f"config field '{SHEET_NAME_FROM}' on tab {entry['sheet']!r} names column {column!r}, which holds "
+            f"{frame.schema[column]}, but a tab name is text. Make the names with a formula first"
+        )
+    blank = frame.filter(pl.col(column).is_null() | (pl.col(column).str.strip_chars() == ""))
+    if blank.height:
+        raise DataError(
+            f"write_excel cannot name tabs in '{Path(path).name}' from column {column!r}: some rows have no value "
+            f"there, and a tab needs a name",
+            offending=blank,
+            total=frame.height,
+        )
+    tabs = []
+    for (value,), rows in frame.partition_by(column, maintain_order=True, as_dict=True).items():
+        sheet = entry["sheet"].replace("*", value)
+        reason = tab_name_problem(sheet)
+        if reason is not None:
+            raise DataError(
+                f"write_excel cannot name a tab {sheet!r} in '{Path(path).name}', from the value {value!r} of "
+                f"column {column!r}: {reason}. Make the names in a step before this one",
+                offending=rows.head(1),
+                total=frame.height,
+            )
+        tabs.append(Tab(entry, sheet, rows.drop(column)))
+    return tabs
+
+
+def tab_name_problem(sheet: str) -> str | None:
+    """Why a workbook cannot have a tab called `sheet`, or None if it can."""
+    if len(sheet) > MAX_SHEET_NAME_LENGTH:
+        return f"a tab name may be at most {MAX_SHEET_NAME_LENGTH} characters, and it has {len(sheet)}"
+    for character in FORBIDDEN_SHEET_CHARACTERS:
+        if character in sheet:
+            return f"a tab name may not contain the character {character}"
+    return None
+
+
+def _refuse_tabs_of_one_name(path: str, tabs: Sequence[Tab]) -> None:
+    """Refuse two tabs whose names differ only in capitals: a workbook takes them as one."""
+    seen: dict[str, str] = {}
+    for tab in tabs:
+        key = tab.sheet.casefold()
+        if key in seen:
+            raise DataError(
+                f"write_excel would write two tabs named {seen[key]!r} and {tab.sheet!r} in '{Path(path).name}'; a "
+                f"workbook compares tab names ignoring capitals, so one would replace the other",
+                offending=None,
+                total=len(tabs),
+            )
+        seen[key] = tab.sheet
