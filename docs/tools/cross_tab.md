@@ -4,7 +4,7 @@
 
 *transform tool.* Turn a long table into a grid, with one column per value, such as one column per month.
 
-Use cross_tab to turn a long table into a grid, like a pivot table: one row per customer and one column per month, say. `rows` has the 'by' columns first, in the order each combination first appears, then one column per value of 'names_from', sorted as text. Each cell holds the 'function' of 'values_from' over its rows. Every other column is dropped, so this is usually the last step before a report.
+Use cross_tab to turn a long table into a grid, like a pivot table: one row per customer and one column per month, say. `rows` has the 'by' columns first, in the order each combination first appears, then one column per value of 'names_from', sorted as text, or the 'names' listed, in that order. Each cell holds the 'function' of 'values_from' over its rows. Every other column is dropped, so this is usually the last step before a report.
 
 ## Ports
 
@@ -20,6 +20,8 @@ Use cross_tab to turn a long table into a grid, like a pivot table: one row per 
 | `names_from` | string | required |  | The column whose values become the new column headings, such as 'month'. It must hold text. |
 | `values_from` | string | required |  | The column that fills the cells, such as 'amount'. Needed even for 'count', which ignores it. |
 | `function` | string | required | `all_true`, `any_true`, `count`, `count_distinct`, `count_non_null`, `first`, `first_non_null`, `join_text`, `last`, `last_non_null`, `max`, `mean`, `median`, `min`, `quantile`, `std`, `sum` | How the rows in one cell become one value, such as 'sum' or 'count'. |
+| `names` | array | optional |  | The new columns to make, in this order, such as a quarter's months. A name with no rows still gets its column, and a value not listed stops the run. Left out, every value found makes a column, sorted as text. |
+| `names[]` | string | optional |  | One column heading, as 'names_from' holds it. |
 | `fraction` | number | optional |  | For 'quantile' only, and required there: the fraction from 0 to 1, such as 0.5 for the median or 0.9 for the 90th percentile. |
 
 More on some settings:
@@ -28,6 +30,7 @@ More on some settings:
 - `names_from`: For example 'month', holding text such as '2026-01'.
 - `values_from`: For example 'amount'.
 - `function`: For example 'sum'. The list is the same as group_by's.
+- `names`: For example ['2026-01', '2026-02', '2026-03'] for a quarter.
 - `fraction`: For example 0.9, beside function: quantile, for the 90th percentile.
 
 ## Notes
@@ -44,6 +47,8 @@ More on some settings:
 - So with 'join_text', a cell with rows but no values is empty text, while a cell with no rows is null. group_by never has the second case.
 - A cell of an exact Decimal column keeps its places, with 38 digits in all. A 'sum' that needs more than 38 digits stops the run, naming the row and the cell.
 - 'sum' keeps the type of 'values_from'. If an Int32 or UInt32 total is too big for that type, the run stops instead of giving a wrong number. Cast to Int64 first if totals can be that large.
+- 'names' fixes the columns, so a later step that reads them by name works in a period with no rows for one of them: that column is there, all null. A value of 'names_from' that is not listed stops the run, naming it, rather than being dropped. Names are matched exactly, capitals included.
+- With 'names', a table with no rows still gives every listed column, with no rows.
 - 'quantile' reads 'fraction', from 0 to 1. Leave 'fraction' out for every other function; it is refused there, not ignored.
 - 'mean', 'median', 'std', 'quantile', 'last', 'last_non_null', 'any_true' and 'all_true' fill a cell as they fill a group in group_by, from the same code, including the exact mean and median of a Decimal column.
 
@@ -152,6 +157,44 @@ Rows out:
 | B | checked | null |
 
 Code A has a row in p2 with no note, so its cell is empty text: there was a row, with nothing to join. Code B has no row in p2 at all, so its cell is null.
+
+## Example 4
+
+a column for every month of the quarter, even one with no sales
+
+```yaml fragment
+tool: cross_tab
+config:
+  by:
+  - code
+  names_from: month
+  values_from: amount
+  function: sum
+  names:
+  - 2026-01
+  - 2026-02
+  - 2026-03
+```
+
+Rows in:
+
+`rows`
+
+| code | month | amount |
+|---|---|---|
+| A | 2026-03 | 5.0 |
+| B | 2026-01 | 7.0 |
+
+Rows out:
+
+`rows`
+
+| code | 2026-01 | 2026-02 | 2026-03 |
+|---|---|---|---|
+| A | null | null | 5.0 |
+| B | 7.0 | null | null |
+
+No row is in 2026-02, but 'names' lists it, so its column is there, all null. A later step can read [2026-02] every quarter.
 
 ---
 

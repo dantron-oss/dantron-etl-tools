@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **cross_tab `names`** makes exactly the listed columns, in that order, such as a quarter's three
+  months. A month with no rows still gets its column, all null, so a later step that reads it by name
+  works every period. A value not listed stops the run, naming it.
+
 ## [0.15.0] - 2026-12-01
 
 A period grid in write_pdf, four more formula kinds in write_excel, and a fix for formula cells

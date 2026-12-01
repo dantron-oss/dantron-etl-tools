@@ -392,6 +392,23 @@
           "required": true,
           "type": "string"
         },
+        "names": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "names_from": {
           "default": null,
           "enum": null,
