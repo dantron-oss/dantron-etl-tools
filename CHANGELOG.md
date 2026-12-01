@@ -7,6 +7,16 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **More layout:** a title row may set its own
+  `column`; a fields list takes `label_width` and `value_width`.
+
+### Fixed
+
+- **A blank heading no longer carries the heading's fill, border or bold.** It has neither text nor
+  look, as in the workbooks it replaces.
+
 ## [0.14.1] - 2026-12-01
 
 What rebuilding real workbooks on 0.14.0 showed was still needed, and two fixes

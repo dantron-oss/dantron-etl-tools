@@ -160,8 +160,22 @@ class WriteExcel:
                                         description="h1, h2, body, note, warn or label. Left out, body.",
                                         enum=tuple(TEXT_STYLES),
                                     ),
+                                    "column": ConfigField(
+                                        type="string",
+                                        description="The column the text goes in, such as 'C'. Left out, the "
+                                        "first column of the table or block.",
+                                        non_empty=True,
+                                    ),
                                 },
                             ),
+                        ),
+                        "label_width": ConfigField(
+                            type="number",
+                            description="With 'kind: fields': the width of the label column, in characters.",
+                        ),
+                        "value_width": ConfigField(
+                            type="number",
+                            description="With 'kind: fields': the width of the value column, in characters.",
                         ),
                         "first": ConfigField(
                             type="boolean",
@@ -562,6 +576,9 @@ class WriteExcel:
                 "row's 'format' if one is given. 'label_style' styles the labels. A ref may name one of its "
                 "values: {port: parameters, where: {label: Share rate}, column: number}.",
                 "'wrap_paragraphs: false' leaves a notes tab's paragraphs each on one line.",
+                "A title row may set its own 'column', such as a block's label one column right of the block. "
+                "A blank heading has neither text nor the heading's look. A fields list takes 'label_width' "
+                "and 'value_width'.",
                 "'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle "
                 "total under a summary: =SUM('Summary'!$B$10:$G$10).",
                 "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "

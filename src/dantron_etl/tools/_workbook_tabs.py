@@ -71,24 +71,35 @@ def write_planned_tab(
         _write_fields(worksheet, entry, tables[0], styles)
         tables = tables[1:]
     for row, line in enumerate(entry.get("title") or (), start=1):
-        apply_style(write_text(worksheet, row, 1, line["text"]), styles[line.get("style") or "body"])
+        apply_style(write_text(worksheet, row, _title_column(line, 1), line["text"]), styles[line.get("style") or "body"])
     for cell in entry.get("cells") or ():
         row, column = cell_at(cell["at"], "")
         apply_style(write_text(worksheet, row, column, cell["text"]), styles[cell.get("style") or "body"])
     for table in tables:
         spec, frame = table.spec, table.frame
         for offset, line in enumerate(spec.get("title") or () if table.title_rows else ()):
-            apply_style(write_text(worksheet, table.start + offset, table.left, line["text"]), styles[line.get("style") or "body"])
+            at = _title_column(line, table.left)
+            apply_style(write_text(worksheet, table.start + offset, at, line["text"]), styles[line.get("style") or "body"])
         written = written_columns(spec, frame)
         # Values and number formats first; then layout and styles, which must never change either.
         write_tab(worksheet, written, format_rules(spec), table.top, table.left)
-        for name in spec.get("blank_headings") or ():
-            worksheet.cell(row=table.top, column=table.left + written.columns.index(name)).value = None
         apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
         lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
         style_tab(worksheet, written, frame, spec, table.top, table.left)
+        for name in spec.get("blank_headings") or ():
+            # Not a heading at all: no text and none of the heading's look.
+            blank = worksheet.cell(row=table.top, column=table.left + written.columns.index(name))
+            blank.value = None
+            blank.style = "Normal"
         if spec.get("header_band") is not None:
             write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
+
+
+def _title_column(line: Mapping[str, Any], default: int) -> int:
+    """The column a title row's text goes in: its own 'column', or `default`."""
+    if line.get("column") is None:
+        return default
+    return cell_at(f"{line['column']}1", "a title row's 'column'")[1]
 
 
 def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, styles: Mapping[str, Mapping[str, Any]]) -> None:
@@ -113,7 +124,7 @@ def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, 
 
 FIELD_VALUES: Final[Mapping[str, str]] = {"text": "text", "number": "numbers", "date": "dates"}
 #: The settings a fields list may take.
-FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs"}) | {"title", "at", "label_style"}
+FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs"}) | {"title", "at", "label_style", "label_width", "value_width"}
 
 
 def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, styles: Mapping[str, Mapping[str, Any]]) -> None:
@@ -135,12 +146,23 @@ def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, style
         code = formats[index] or ("yyyy-mm-dd" if value_name == "date" else None)
         if code is not None:
             cell.number_format = code
+    from openpyxl.utils import get_column_letter
+
+    from ._workbook_layout import stored_width
+
+    for offset, name in ((0, "label_width"), (1, "value_width")):
+        if entry.get(name) is not None:
+            worksheet.column_dimensions[get_column_letter(table.left + offset)].width = stored_width(entry[name])
     if entry.get("gridlines") is False:
         worksheet.sheet_view.showGridLines = False
 
 
 def validate_fields_entry(entry: Mapping[str, Any]) -> None:
-    """Refuse a setting a fields list cannot use, naming it."""
+    """Refuse a setting a fields list cannot use, naming it, and a width a spreadsheet refuses."""
+    for name in ("label_width", "value_width"):
+        width = entry.get(name)
+        if width is not None and not 0 < width <= 255:
+            raise ConfigError(f"write_excel was given {name!r} {width} on the fields list {entry['sheet']!r}; a width is more than 0 and at most 255.")
     stray = sorted(name for name, value in entry.items() if value is not None and name not in FIELDS_SETTINGS)
     if stray:
         raise ConfigError(

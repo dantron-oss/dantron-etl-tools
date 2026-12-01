@@ -3888,6 +3888,15 @@
                         "default": null,
                         "enum": null,
                         "fields": {
+                          "column": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
                           "style": {
                             "default": null,
                             "enum": [
@@ -5369,6 +5378,15 @@
                 "required": false,
                 "type": "string"
               },
+              "label_width": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "number"
+              },
               "omit_when_empty": {
                 "default": null,
                 "enum": null,
@@ -5587,6 +5605,15 @@
                   "default": null,
                   "enum": null,
                   "fields": {
+                    "column": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": null,
+                      "non_empty": true,
+                      "required": false,
+                      "type": "string"
+                    },
                     "style": {
                       "default": null,
                       "enum": [
@@ -5621,6 +5648,15 @@
                 "non_empty": false,
                 "required": false,
                 "type": "array"
+              },
+              "value_width": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "number"
               },
               "widths": {
                 "default": null,
