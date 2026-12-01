@@ -951,7 +951,7 @@ class TestLayoutIsDeclaredAndDocumented:
         assert set(fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from",
         }
         for name in ("widths", "fit_widths", "wrap", "table", "header"):
             assert fields[name].required is False, f"{name} is optional: a tab that states nothing is written as before"
@@ -991,7 +991,7 @@ class TestLayoutIsDeclaredAndDocumented:
         every_name = {
             "widths", "fit_widths", "wrap", "table", "header", "width", "name", "style", *STYLE_PROPERTIES,
             "fit_max_width", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles",
-            "omit_when_empty", "when", "thin", "medium", "thick", "left", "center", "right", "body", "header_styles",
+            "omit_when_empty", "when", "thin", "medium", "thick", "left", "center", "right", "top", "bottom", "body", "header_styles",
         }
         assert not every_name & YAML_REWRITES, "a field a definition file rewrites is not a field"
         assert expression_fields(WriteExcel().config_template()) == (), "no layout option is a column reference"

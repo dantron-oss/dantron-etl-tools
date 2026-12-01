@@ -277,6 +277,19 @@ deliverables want the tab gone instead (a partner with no payments this month), 
 a per-tab setting (2026-12-01). A template tab of that name is removed, not kept with last month's
 figures. A workbook cannot have no tabs, so the only tab of a workbook with no template refuses it.
 
+**A pack is planned before it is written.** One sheet entry can be many tabs (`sheet_name_from`)
+and one step many workbooks (`file_name_from`, now over several sheet entries). Every workbook and
+tab is worked out first, with every name checked, and only then is anything opened or written, so a
+bad name in the last workbook leaves no first workbook behind. Tab names are compared ignoring
+capitals, as a workbook compares them. A value missing from one port gives that workbook's tab no
+rows, which `allow_empty` or `omit_when_empty` must allow: a workbook missing a tab another workbook
+has is the kind of difference a reader does not see.
+
+**Title rows and notes tabs carry text, not figures.** A title row's style is one of five names (h1,
+h2, body, note, warn) rather than a free style, so every pack's titles look alike. A notes tab takes
+its paragraphs from a port, so a cover page can say what the run did, and refuses every table
+setting, since it has no table. Text starting with `=` stays text in both.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 

@@ -417,16 +417,17 @@ class TestSettingsThatCannotWork:
 
         assert said in str(raised.value)
 
-    def test_write_excel_needs_exactly_one_tab(self, tmp_path: Path) -> None:
+    def test_write_excel_needs_the_column_on_every_port(self, tmp_path: Path) -> None:
+        """Several tabs per workbook are allowed since 0.14; each port must carry the column."""
         config = {
             "path": str(tmp_path / "*.xlsx"),
             "file_name_from": "file",
             "sheets": [{"port": "a", "sheet": "A"}, {"port": "b", "sheet": "B"}],
         }
         with pytest.raises(ConfigError) as raised:
-            run_tool(WriteExcel(), Ports({"a": ROWS, "b": ROWS}), config)
+            run_tool(WriteExcel(), Ports({"a": ROWS, "b": ROWS.drop("file")}), config)
 
-        assert "exactly one entry" in str(raised.value)
+        assert "'file_name_from'" in str(raised.value) and "'b'" in str(raised.value)
 
     def test_write_excel_refuses_a_template_that_fits_its_own_path(self, tmp_path: Path) -> None:
         template = tmp_path / "pack_template.xlsx"

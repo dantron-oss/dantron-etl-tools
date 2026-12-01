@@ -7,13 +7,12 @@ table name the workbook already uses.
 import io
 import re
 import zipfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
 
 from ..authoring import ConfigError
-from ._workbook_checks import table_name
 
 
 @contextmanager
@@ -107,12 +106,13 @@ def empty_tab(book: Any, sheet: str, *, replace: bool) -> Any:
     return book.create_sheet(sheet, where)
 
 
-def refuse_names_in_use(book: Any, entries: Sequence[Mapping[str, Any]]) -> None:
+def refuse_names_in_use(book: Any, tabs: Sequence[tuple[str, str | None]]) -> None:
     """Refuse a table name already used on a tab this step leaves alone, or as a defined name.
 
-    A tab this step writes is remade, so its old table names are free again.
+    `tabs` holds each tab this step writes and its table's name, or None. A tab this step writes is
+    remade, so its old table names are free again.
     """
-    written = {entry["sheet"] for entry in entries}
+    written = {sheet for sheet, _ in tabs}
     in_use: dict[str, str] = {}
     for worksheet in book.worksheets:
         if worksheet.title in written:
@@ -122,14 +122,13 @@ def refuse_names_in_use(book: Any, entries: Sequence[Mapping[str, Any]]) -> None
     for defined in book.defined_names:
         in_use.setdefault(defined.lower(), f"the workbook's defined name {defined!r}")
 
-    for entry in entries:
-        if entry.get("table") is None:
+    for sheet, name in tabs:
+        if name is None:
             continue
-        name = table_name(entry)
         clash = in_use.get(name.lower())
         if clash is not None:
             raise ConfigError(
-                f"write_excel cannot name the table on tab {entry['sheet']!r} {name!r}: the "
+                f"write_excel cannot name the table on tab {sheet!r} {name!r}: the "
                 f"workbook already has {clash}, and a spreadsheet compares these names ignoring "
                 f"case. Give the table another 'name'."
             )

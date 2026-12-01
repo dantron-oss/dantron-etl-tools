@@ -22,9 +22,10 @@ _COLOUR: Final[re.Pattern[str]] = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 _BORDERS: Final[tuple[str, ...]] = ("thin", "medium", "thick")
 _ALIGNS: Final[tuple[str, ...]] = ("left", "center", "right")
+_VALIGNS: Final[tuple[str, ...]] = ("top", "center", "bottom")
 #: The properties of a style, in the order a refusal lists them.
 STYLE_PROPERTIES: Final[tuple[str, ...]] = (
-    "bold", "italic", "size", "font_colour", "fill", "border", "top_border", "bottom_border", "align", "wrap",
+    "bold", "italic", "size", "font_colour", "fill", "border", "top_border", "bottom_border", "align", "valign", "wrap",
 )
 
 
@@ -40,6 +41,7 @@ def style_fields() -> dict[str, ConfigField]:
         "top_border": ConfigField(type="string", description="A line above the cell.", enum=_BORDERS),
         "bottom_border": ConfigField(type="string", description="A line below the cell.", enum=_BORDERS),
         "align": ConfigField(type="string", description="Where the text sits across the cell.", enum=_ALIGNS),
+        "valign": ConfigField(type="string", description="Where the text sits up and down the cell.", enum=_VALIGNS),
         "wrap": ConfigField(type="boolean", description="Wrap long text onto several lines."),
     }
 
@@ -369,63 +371,67 @@ def _refuse_rows_both_styles_pick(entry: Mapping[str, Any], frame: pl.DataFrame)
 # ---------------------------------------------------------------------------
 
 
-def style_tab(worksheet: Any, written: pl.DataFrame, frame: pl.DataFrame, entry: Mapping[str, Any]) -> None:
+def style_tab(worksheet: Any, written: pl.DataFrame, frame: pl.DataFrame, entry: Mapping[str, Any], top: int = 1, left: int = 1) -> None:
     """Apply the tab's font, heading style, row and cell styles, frozen panes, filter and gridlines.
 
-    `written` is what is on the tab; `frame` still holds the `when` columns. For a property set twice,
+    The headings are in row `top` from column `left`. `written` is what is on the tab; `frame` still
+    holds the `when` columns. For a property set twice,
     a cell style beats a row style, which beats 'body'; 'header_styles' beats 'header'; and a column
     rule beats a type rule.
     """
     from openpyxl.utils import get_column_letter
 
-    last_row = written.height + 1
+    last_row = top + written.height
+    columns = range(left, left + written.width)
     font = entry.get("font")
     if font is not None:
         whole_tab = {"font_name": font.get("name"), "size": font.get("size")}
-        for row in range(1, last_row + 1):
-            for column in range(1, written.width + 1):
-                _apply(worksheet.cell(row=row, column=column), whole_tab)
+        for row in range(top, last_row + 1):
+            for column in columns:
+                apply_style(worksheet.cell(row=row, column=column), whole_tab)
 
     body = entry.get("body")
     if body is not None:
-        for row in range(2, last_row + 1):
-            for column in range(1, written.width + 1):
-                _apply(worksheet.cell(row=row, column=column), body)
+        for row in range(top + 1, last_row + 1):
+            for column in columns:
+                apply_style(worksheet.cell(row=row, column=column), body)
 
     header = entry.get("header")
     if header is not None:
-        for column in range(1, written.width + 1):
-            _apply(worksheet.cell(row=1, column=column), header)
+        for column in columns:
+            apply_style(worksheet.cell(row=top, column=column), header)
     heading_rules = entry.get("header_styles") or ()
     # A type rule first, then a column rule, so the column rule wins whatever the order written.
     for rule in [r for r in heading_rules if r.get("type") is not None] + [r for r in heading_rules if r.get("column") is not None]:
         for name in _columns_reached(written, rule):
-            _apply(worksheet.cell(row=1, column=written.columns.index(name) + 1), rule)
+            apply_style(worksheet.cell(row=top, column=written.columns.index(name) + left), rule)
 
     for rule in entry.get("row_styles") or ():
-        for row in _rows_where(frame, rule["when"]):
-            for column in range(1, written.width + 1):
-                _apply(worksheet.cell(row=row, column=column), rule)
+        for row in _rows_where(frame, rule["when"], top):
+            for column in columns:
+                apply_style(worksheet.cell(row=row, column=column), rule)
 
     for rule in _cell_rules_by_precedence(entry):
-        rows = _rows_where(frame, rule["when"]) if rule.get("when") is not None else range(2, last_row + 1)
+        rows = _rows_where(frame, rule["when"], top) if rule.get("when") is not None else range(top + 1, last_row + 1)
         for name in _columns_reached(written, rule):
-            column = written.columns.index(name) + 1
+            column = written.columns.index(name) + left
             for row in rows:
-                _apply(worksheet.cell(row=row, column=column), rule)
+                apply_style(worksheet.cell(row=row, column=column), rule)
 
     freeze = entry.get("freeze")
     if freeze is not None:
         worksheet.freeze_panes = freeze
     if entry.get("autofilter"):
-        worksheet.auto_filter.ref = f"A1:{get_column_letter(written.width)}{max(last_row, 1)}"
+        worksheet.auto_filter.ref = (
+            f"{get_column_letter(left)}{top}:{get_column_letter(left + written.width - 1)}{last_row}"
+        )
     if entry.get("gridlines") is False:
         worksheet.sheet_view.showGridLines = False
 
 
-def _rows_where(frame: pl.DataFrame, when: str) -> list[int]:
+def _rows_where(frame: pl.DataFrame, when: str, top: int) -> list[int]:
     """The sheet row numbers whose `when` value is true. A null is not true, as in filter."""
-    return (frame[when].fill_null(False).arg_true() + 2).to_list()
+    return (frame[when].fill_null(False).arg_true() + top + 1).to_list()
 
 
 def _cell_rules_by_precedence(entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -445,7 +451,7 @@ def _columns_reached(written: pl.DataFrame, rule: Mapping[str, Any]) -> list[str
     return list(resolve_rules(written.schema, [rule]))
 
 
-def _apply(cell: Any, style: Mapping[str, Any]) -> None:
+def apply_style(cell: Any, style: Mapping[str, Any]) -> None:
     """Merge a style onto a cell's font, fill, border and alignment. A property not stated is kept."""
     from openpyxl.styles import Alignment, Border, PatternFill, Side
 
@@ -474,10 +480,10 @@ def _apply(cell: Any, style: Mapping[str, Any]) -> None:
             **{side: Side(style=weight) if weight else copy(getattr(kept, side)) for side, weight in weights.items()}
         )
 
-    if style.get("align") is not None or style.get("wrap") is not None:
+    if any(style.get(name) is not None for name in ("align", "valign", "wrap")):
         alignment = copy(cell.alignment)
         cell.alignment = Alignment(
             horizontal=style.get("align") or alignment.horizontal,
-            vertical=alignment.vertical,
+            vertical=style.get("valign") or alignment.vertical,
             wrap_text=style["wrap"] if style.get("wrap") is not None else alignment.wrap_text,
         )

@@ -162,6 +162,40 @@ def styled_tab_example() -> WorkedExample:
     )
 
 
+_PACK_PATH: Final[str] = f"{SCRATCH_TOKEN}/statement_pack.xlsx"
+
+
+def pack_with_cover_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a statement pack: a cover tab of notes first, a titled statement, one tab per partner",
+        configuration={
+            "path": _PACK_PATH,
+            "sheets": [
+                {
+                    "port": "statement",
+                    "sheet": "Statement",
+                    "title": [{"text": "Statement for November 2026", "style": "h1"}, {"text": "Figures from the pipeline.", "style": "note"}],
+                    "header": {"bold": True},
+                },
+                {"port": "unmatched", "sheet": "Unmatched *", "sheet_name_from": "partner"},
+                {"port": "readme", "sheet": "READ ME", "kind": "notes", "first": True},
+            ],
+        },
+        explanation="READ ME comes first: a heading and a paragraph, one per row of 'readme'. The "
+        "Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per "
+        "partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows "
+        "without the 'partner' column.",
+        inputs=Ports(
+            {
+                "statement": pl.DataFrame({"line": ["Revenue", "Share"], "amount": [4200.0, 1260.0]}),
+                "unmatched": pl.DataFrame({"partner": ["Partner A", "Partner B", "Partner A"], "amount": [10.0, 20.0, 30.0]}),
+                "readme": pl.DataFrame({"text": ["About this pack", "Each tab is described below."], "style": ["h1", None]}),
+            }
+        ),
+        outputs=Ports(),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 

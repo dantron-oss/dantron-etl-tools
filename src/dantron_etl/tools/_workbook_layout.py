@@ -25,27 +25,33 @@ _DEFAULT_FONT_SIZE: Final[float] = 11
 _GENERAL_NUMBER_LENGTH: Final[int] = 11
 
 
-def lay_out_tab(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any]) -> None:
-    """Apply a sheet entry's layout settings to a tab whose values are already written.
+def lay_out_tab(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], top: int = 1, left: int = 1, table: str | None = None) -> None:
+    """Apply a sheet entry's layout settings to a table whose headings are in row `top` from column `left`.
 
-    Each step sets a font, a width, an alignment or a table, never a value or a number format.
-    `TestLayoutNeverTouchesAFigure` fails if that stops being true.
+    Each step sets a width, an alignment or a table, never a value or a number format.
+    `TestLayoutNeverTouchesAFigure` fails if that stops being true. `table` is the table's name.
     """
-    _set_widths(worksheet, frame, entry)
-    _wrap_columns(worksheet, frame, entry.get("wrap") or ())
+    _set_widths(worksheet, frame, entry, left)
+    _wrap_columns(worksheet, frame, entry.get("wrap") or (), top, left)
     if entry.get("table") is not None:
-        _add_table(worksheet, frame, entry)
+        _add_table(worksheet, frame, entry, top, left, table)
 
 
-def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any]) -> None:
-    """Set each column's width: fitted first if asked for, then any stated width on top."""
+def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], left: int) -> None:
+    """Set each column's width: fitted first if asked for, then any stated width on top.
+
+    A column another table on the tab already made wider keeps its width, so every table fits.
+    """
     from openpyxl.utils import get_column_letter
 
     widths = _fitted_widths(frame, entry) if entry.get("fit_widths") else {}
     widths.update(resolve_rules(frame.schema, entry.get("widths") or (), "width"))
     for name, width in widths.items():
-        letter = get_column_letter(frame.columns.index(name) + 1)
-        worksheet.column_dimensions[letter].width = width
+        letter = get_column_letter(frame.columns.index(name) + left)
+        dimension = worksheet.column_dimensions[letter]
+        if letter in worksheet.column_dimensions and dimension.customWidth:
+            width = max(width, dimension.width)
+        dimension.width = width
 
 
 def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, float]:
@@ -71,7 +77,7 @@ def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, f
     return widths
 
 
-def _wrap_columns(worksheet: Any, frame: pl.DataFrame, rules: Sequence[Mapping[str, Any]]) -> None:
+def _wrap_columns(worksheet: Any, frame: pl.DataFrame, rules: Sequence[Mapping[str, Any]], top: int, left: int) -> None:
     """Wrap the data cells of each column the rules reach, and sit them at the top of the row.
 
     Every data cell is set, empty ones included. The heading is left alone.
@@ -80,12 +86,12 @@ def _wrap_columns(worksheet: Any, frame: pl.DataFrame, rules: Sequence[Mapping[s
 
     wrapped = Alignment(wrap_text=True, vertical="top")
     for name in resolve_rules(frame.schema, rules):
-        column = frame.columns.index(name) + 1
-        for row in range(2, frame.height + 2):
+        column = frame.columns.index(name) + left
+        for row in range(top + 1, top + frame.height + 1):
             worksheet.cell(row=row, column=column).alignment = wrapped
 
 
-def _add_table(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any]) -> None:
+def _add_table(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], top: int, left: int, name: str | None) -> None:
     """Make the tab's heading and rows a spreadsheet table, plain unless a built-in style is named.
 
     A port with no rows still gets a table: its heading and one empty row, the smallest table a
@@ -94,11 +100,11 @@ def _add_table(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any]) ->
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
-    last_row = max(frame.height + 1, 2)
-    ref = f"A1:{get_column_letter(frame.width)}{last_row}"
+    last_row = top + max(frame.height, 1)
+    ref = f"{get_column_letter(left)}{top}:{get_column_letter(left + frame.width - 1)}{last_row}"
     style = entry["table"].get("style")
     info = None if style is None else TableStyleInfo(name=style, showRowStripes=True)
-    worksheet.add_table(Table(displayName=table_name(entry), ref=ref, tableStyleInfo=info))
+    worksheet.add_table(Table(displayName=name or table_name(entry), ref=ref, tableStyleInfo=info))
 
 
 def _longest_shown(column: pl.Series, code: str | None) -> float:

@@ -184,8 +184,10 @@ def _is_table_name(name: str) -> bool:
     )
 
 
-def table_name(entry: Mapping[str, Any]) -> str:
+def table_name(entry: Mapping[str, Any], sheet: str | None = None) -> str:
     """The table name for a sheet entry: the one given, or one made from the tab name.
+
+    `sheet` is the tab's name when it differs from the entry's, as with one tab per value.
 
     Characters a table name cannot hold become underscores. A name that would start with a digit or a
     full stop, or read as a cell address, gets an underscore in front.
@@ -193,7 +195,7 @@ def table_name(entry: Mapping[str, Any]) -> str:
     stated = entry["table"].get("name")
     if stated is not None:
         return stated
-    name = _NOT_IN_A_TABLE_NAME.sub("_", entry["sheet"])
+    name = _NOT_IN_A_TABLE_NAME.sub("_", sheet if sheet is not None else entry["sheet"])
     if not _is_table_name(name):
         name = f"_{name}"
     return name
