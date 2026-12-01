@@ -59,6 +59,7 @@ from ._workbook_examples import (
 )
 from ._workbook_file import empty_tab, kept_tabs, opened_once, refuse_names_in_use, save_stable, stored_results, template_tabs
 from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
+from ._workbook_pivots import check_pivots, pivot_sources, pivots_field, point_pivots
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
 from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
@@ -346,6 +347,7 @@ class WriteExcel:
                 non_empty=True,
                 items=ConfigField(type="string", description="One template tab's name.", non_empty=True),
             ),
+            "pivots": pivots_field(),
             "template_values_only": ConfigField(
                 type="boolean",
                 description="With 'template': set true to write each formula on a template tab that stays as "
@@ -416,6 +418,13 @@ class WriteExcel:
                 "The template is only read. A 'path' naming the same file as the template is refused.",
                 "'keep_template_tabs' lists the template tabs to keep; any other template tab the step does "
                 "not write is left out, so a template can hold tabs a month does not need.",
+                "A pivot table in the template that reads a tab this step writes is refused unless "
+                "pivots: {refresh_on_open: true}, since it would go on showing the template's figures. With "
+                "it, the pivot reads the rows written, its old figures are cleared, and a spreadsheet works it "
+                "out again when it opens the file. Every column the pivot uses must be written. "
+                "'clear_filters: true' also shows every item, clearing the template's filters, and writes '(All)' "
+                "beside each page filter's label. Filters laid out in several columns are refused with it.",
+                "A program that reads the file before a spreadsheet has opened it sees the pivot's cells empty.",
                 "'template_values_only: true' writes each formula on a template tab that stays as the "
                 "result the template last saved, a plain value that every program reads alike. A formula "
                 "with no saved result, from a template never saved in a spreadsheet, or with an error "
@@ -837,9 +846,11 @@ class WriteExcel:
             _refuse_what_no_cell_holds(spec, frame)
 
         checked: set[frozenset[str]] = set()
+        sources = pivot_sources(config["template"]) if config["template"] is not None else []
         for book in books:
             if _skipped(config, book):
                 continue
+            check_pivots(config, sources, {tab.sheet: _pivot_columns(tab) for tab in book.tabs})
             written = frozenset(tab.sheet for tab in book.tabs)
             if config["template_values_only"] and written not in checked:
                 # Refused here, before any workbook is written, not part way through the run.
@@ -1200,16 +1211,34 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
             for name, results in stored_results(config["template"], kept).items():
                 for coordinate, value in results.items():
                     workbook[name][coordinate].value = value
+        if config.get("pivots"):
+            point_pivots(workbook, config, {tab.sheet: _pivot_range(tab) for tab in book.tabs if _pivot_columns(tab) is not None})
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
         save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
+
+
+def _pivot_columns(tab: Tab) -> list[str] | None:
+    """The column names of a tab's table, which a pivot can read; None for a tab with no headed table."""
+    if tab.entry.get("kind") in ("notes", "fields") or tab.entry.get("headings") is False:
+        return None
+    return written_columns(tab.entry, tab.frame).columns
+
+
+def _pivot_range(tab: Tab) -> str:
+    """The cells of a tab's table, headings to last row, as a pivot reads them; one empty row if it has none."""
+    from openpyxl.utils import get_column_letter
+
+    table = _placed(tab)[0]
+    width = len(_pivot_columns(tab) or ())
+    return f"{get_column_letter(table.left)}{table.top}:{get_column_letter(table.left + width - 1)}{table.top + max(table.frame.height, 1)}"
 
 
 def _refuse_template_settings(config: Mapping[str, Any]) -> None:
     """Refuse template settings with no template, and a tab to keep that the template does not have."""
     template, keep = config["template"], config.get("keep_template_tabs")
     if template is None:
-        for name in ("keep_template_tabs", "template_values_only"):
+        for name in ("keep_template_tabs", "template_values_only", "pivots"):
             if config.get(name):
                 raise ConfigError(f"write_excel was given {name!r} with no 'template'; it is about the template's tabs, so name one or remove it")
         return

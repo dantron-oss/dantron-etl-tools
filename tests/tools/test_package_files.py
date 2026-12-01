@@ -79,7 +79,8 @@ class TestTheBundle:
 
     def test_the_readme_holds_one_line_per_row(self, made: Path) -> None:
         receipt = bundle(made, files(made), readme=pl.DataFrame({"text": ["Monthly bundle", None, "End"]}))
-        assert (made / "bundles" / "Monthly_2026-11" / "README.txt").read_text(encoding="utf8") == "Monthly bundle\n\nEnd\n"
+        # Read as bytes, so a carriage return Windows might add is seen.
+        assert (made / "bundles" / "Monthly_2026-11" / "README.txt").read_bytes() == b"Monthly bundle\n\nEnd\n"
         assert receipt["bundled"].to_list()[-1] == "README.txt" and receipt["source"].to_list()[-1] is None
 
     def test_a_file_named_readme_beside_the_readme_is_refused(self, made: Path) -> None:

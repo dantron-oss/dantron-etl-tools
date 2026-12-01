@@ -2492,6 +2492,34 @@
           "required": false,
           "type": "string"
         },
+        "pivots": {
+          "default": null,
+          "enum": null,
+          "fields": {
+            "clear_filters": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "boolean"
+            },
+            "refresh_on_open": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "boolean"
+            }
+          },
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "object"
+        },
         "sheets": {
           "default": null,
           "enum": null,
