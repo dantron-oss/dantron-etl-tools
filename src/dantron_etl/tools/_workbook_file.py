@@ -47,10 +47,10 @@ def opened_once(path: str, template: str | None) -> Iterator[Any]:
 _FIXED_TIME: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
 _CORE_PROPERTIES: Final[str] = "docProps/core.xml"
 _MODIFIED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:modified\b[^>]*>[^<]*</dcterms:modified>")
-_CREATED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:created\b[^>]*>[^<]*</dcterms:created>")
+_CREATED: Final[re.Pattern[bytes]] = re.compile(rb"(<dcterms:created\b[^>]*>)([^<]*)(</dcterms:created>)")
 
 
-def save_stable(book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, float]] | None = None) -> None:
+def save_stable(book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, Any]] | None = None) -> None:
     """Save `book` to `path` so the same rows and settings always give the same bytes.
 
     openpyxl stamps the save time into the workbook and onto every part of the zip file. Both are
@@ -73,7 +73,7 @@ def save_stable(book: Any, path: str, *, template: str | None, saved_values: Map
                 if item.filename == parts.get(sheet):
                     data = _with_saved_values(data, values)
             if item.filename == _CORE_PROPERTIES:
-                data = _CREATED.sub(lambda _: created, _MODIFIED.sub(b"", data))
+                data = _CREATED.sub(lambda found: b"" if created is None else found.group(1) + created + found.group(3), _MODIFIED.sub(b"", data))
             part = zipfile.ZipInfo(item.filename, date_time=_FIXED_TIME)
             part.compress_type = zipfile.ZIP_DEFLATED
             part.external_attr = 0o600 << 16
@@ -98,30 +98,49 @@ def _sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:
     return parts
 
 
-def _with_saved_values(data: bytes, values: Mapping[str, float]) -> bytes:
-    """A sheet's XML with each listed formula cell's empty saved value filled in."""
+def _with_saved_values(data: bytes, values: Mapping[str, Any]) -> bytes:
+    """A sheet's XML with each listed formula cell's empty saved value filled in: a figure as a
+    number, text marked as the text a formula gave.
+
+    openpyxl writes an empty value as <v/> or <v></v>, depending on whether lxml is installed. A
+    listed cell left unfilled stops the save, so a figure is never quietly missing from the file."""
+    from xml.sax.saxutils import escape
+
+    placed: set[str] = set()
 
     def filled(found: re.Match[bytes]) -> bytes:
         reference = found.group(1).decode()
         if reference not in values:
             return found.group(0)
-        return found.group(0)[: -len(found.group(3))] + b"<v>" + repr(float(values[reference])).encode() + b"</v>"
+        placed.add(reference)
+        value = values[reference]
+        cell = found.group(0)[: -len(found.group(3))]
+        if isinstance(value, str):
+            return cell.replace(b"<c ", b'<c t="str" ', 1) + b"<v>" + escape(value).encode() + b"</v>"
+        return cell + b"<v>" + repr(float(value)).encode() + b"</v>"
 
-    return _FORMULA_CELL.sub(filled, data)
+    data = _FORMULA_CELL.sub(filled, data)
+    missing = sorted(set(values) - placed)
+    if missing:
+        raise RuntimeError(f"write_excel could not save the figure of the formula cells {missing[:5]}; the file was not written")
+    return data
 
 
-_FORMULA_CELL: Final[re.Pattern[bytes]] = re.compile(rb'<c r="([A-Z]+[0-9]+)"([^>]*)><f>[^<]*</f>(<v\s*/>)')
+_FORMULA_CELL: Final[re.Pattern[bytes]] = re.compile(rb'<c r="([A-Z]+[0-9]+)"([^>]*)><f>[^<]*</f>(<v\s*/>|<v>\s*</v>)')
 
 
-def _created_in(template: str | None) -> bytes:
-    """The template's own record of when it was made, as written in it; nothing for no template."""
+def _created_in(template: str | None) -> bytes | None:
+    """When the template says it was made, as written in it; None for no template or no date.
+
+    Only the date is taken, not the template's element: openpyxl declares the element's prefixes
+    in different places with and without lxml, so a copied element can leave the file unreadable."""
     if template is None:
-        return b""
+        return None
     with zipfile.ZipFile(template) as source:
         if _CORE_PROPERTIES not in source.namelist():
-            return b""
+            return None
         found = _CREATED.search(source.read(_CORE_PROPERTIES))
-    return found.group(0) if found else b""
+    return found.group(2) if found else None
 
 
 def empty_tab(book: Any, sheet: str, *, replace: bool) -> Any:

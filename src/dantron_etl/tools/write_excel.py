@@ -513,7 +513,7 @@ class WriteExcel:
                 "differ only in capitals, which a workbook takes as one.",
                 "'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a "
                 "reader sees where a figure comes from. The flow still works out every figure.",
-                "A formula rule is one of three kinds. 'value' is a formula over the same row in the "
+                "A formula rule is of one kind. The commonest: 'value' is a formula over the same row in the "
                 "expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' "
                 "sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to "
                 "the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of "
@@ -581,6 +581,16 @@ class WriteExcel:
                 "and 'value_width'.",
                 "'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle "
                 "total under a summary: =SUM('Summary'!$B$10:$G$10).",
+                "'lookup' takes a value from the one row of another table whose 'match' column equals "
+                "this row's, ignoring capitals: =IFNA(INDEX(...,MATCH(A2,...,0)),default). It returns "
+                "text or numbers. A key the other table holds twice is refused; a key it lacks gives "
+                "'default_number' or 'default_text', and without one is refused.",
+                "'average_from' is 'sum_from' averaged: =AVERAGEIFS(...). A row nothing matches is "
+                "refused, since a spreadsheet shows #DIV/0! there.",
+                "'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when "
+                "it has none.",
+                "'total: subtotal' sums like 'sum' but is written =SUBTOTAL(9,...), which a filtered view "
+                "takes over the shown rows only.",
                 "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
                 "under the title rows.",
                 "'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or "
@@ -1117,7 +1127,7 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
 def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> None:
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path."""
     formulas = _formulas_of(book, inputs)
-    saved_values: dict[str, dict[str, float]] = {}
+    saved_values: dict[str, dict[str, Any]] = {}
     with opened_once(book.path, config["template"]) as workbook:
         refuse_names_in_use(workbook, _named_tabs(book.tabs))
         firsts = []
