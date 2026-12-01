@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-01
+
+The last layout points for real workbooks, and every journal and summary example made synthetic.
+0.14.1 was tagged but not published to PyPI, so this is the first version there with its changes as
+well: see 0.14.1 below.
+
 ### Added
 
 - **More layout:** a title row may set its own
@@ -712,7 +718,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...HEAD
+[0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...v0.13.0
