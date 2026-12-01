@@ -7,6 +7,7 @@ styles. Title rows, when given, sit above the headings, which move down to make 
 Why: docs/design/tools.md#write_excel
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
@@ -28,11 +29,14 @@ TEXT_STYLES: Final[Mapping[str, Mapping[str, Any]]] = {
     "warn": {"bold": True, "font_colour": "#9C0006"},
     "label": {"bold": True},
 }
+#: The default font size, and a line's height for each point of it: 15 points for 11-point text.
+_BODY_SIZE: Final[float] = 11
+_LINE_HEIGHT: Final[float] = 15 / 11
 #: How wide a notes tab's one column is, in characters.
 _NOTES_WIDTH: Final[float] = 100
 #: The settings a notes tab may take. Everything else is about a table, and a notes tab has none.
 NOTES_SETTINGS: Final[frozenset[str]] = frozenset(
-    {"port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells", "wrap_paragraphs"}
+    {"port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells", "wrap_paragraphs", "tab_colour", "row_height"}
 )
 
 
@@ -82,7 +86,7 @@ def write_planned_tab(
             apply_style(write_text(worksheet, table.start + offset, at, line["text"]), styles[line.get("style") or "body"])
         written = written_columns(spec, frame)
         # Values and number formats first; then layout and styles, which must never change either.
-        write_tab(worksheet, written, format_rules(spec), table.top, table.left)
+        write_tab(worksheet, written, format_rules(spec), table.top, table.left, headings=table.heading_rows == 1)
         apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
         lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
         style_tab(worksheet, written, frame, spec, table.top, table.left)
@@ -93,6 +97,18 @@ def write_planned_tab(
             blank.style = "Normal"
         if spec.get("header_band") is not None:
             write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
+    _finish_tab(worksheet, entry)
+
+
+def _finish_tab(worksheet: Any, entry: Mapping[str, Any]) -> None:
+    """The tab's colour, and every written row's height: 'row_height', or more where a paragraph needs it."""
+    if entry.get("tab_colour") is not None:
+        worksheet.sheet_properties.tabColor = entry["tab_colour"][1:].upper()
+    height = entry.get("row_height")
+    if height is not None:
+        for row in range(1, worksheet.max_row + 1):
+            dimension = worksheet.row_dimensions[row]
+            dimension.height = max(height, dimension.height or 0)
 
 
 def _title_column(line: Mapping[str, Any], default: int) -> int:
@@ -118,8 +134,25 @@ def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, 
         apply_style(cell, styles[style or "body"])
         if entry.get("wrap_paragraphs") is not False:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
+            size = styles[style or "body"].get("size") or (font or {}).get("size") or _BODY_SIZE
+            lines = paragraph_lines(text, size)
+            if lines > 1:
+                # A spreadsheet opens a wrapped row one line tall unless it is told the height.
+                worksheet.row_dimensions[row].height = round(lines * size * _LINE_HEIGHT, 2)
     if entry.get("gridlines") is False:
         worksheet.sheet_view.showGridLines = False
+
+
+def paragraph_lines(text: str | None, size: float) -> int:
+    """How many lines a paragraph wraps onto in the notes column, counted by characters.
+
+    It is an estimate: a spreadsheet breaks lines by the width of each letter, so a long paragraph
+    may end a line earlier or later. Each line break in the text starts a new line.
+    """
+    if not text:
+        return 1
+    per_line = max(1, int(_NOTES_WIDTH * _BODY_SIZE / size))
+    return sum(max(1, math.ceil(len(part) / per_line)) for part in text.split("\n"))
 
 
 FIELD_VALUES: Final[Mapping[str, str]] = {"text": "text", "number": "numbers", "date": "dates"}

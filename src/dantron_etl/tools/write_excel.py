@@ -310,6 +310,11 @@ class WriteExcel:
                                 ),
                             },
                         ),
+                        "headings": ConfigField(
+                            type="boolean",
+                            description="Set false to write the rows with no heading row, such as lines that "
+                            "continue the table above with 'gap_after_previous: 0'.",
+                        ),
                         "header": ConfigField(
                             type="object",
                             description="How the headings look: bold, a size, a colour, a fill, a "
@@ -488,6 +493,16 @@ class WriteExcel:
                 "'autofilter' puts filter dropdowns on the headings without making a table. It cannot "
                 "be used with 'table', which has its own.",
                 "'gridlines: false' hides the grey lines between cells on the tab.",
+                "'tab_colour' colours the tab's name, as '#1F4E79'. 'row_height' sets every written row on "
+                "the tab to that many points.",
+                "On a notes tab, a paragraph that wraps onto several lines gets a row tall enough for them, "
+                "so it does not open one line tall. The lines are counted by characters, so a spreadsheet "
+                "may break one a little sooner or later. 'row_height' is then the least a row is given.",
+                "'headings: false' writes a table's rows with no heading row: they start at 'at', or on the "
+                "row a heading would take. A block with 'gap_after_previous: 0' and 'headings: false' "
+                "continues the table above on its next row. A spreadsheet table, a filter, heading styles, "
+                "a band, 'blank_headings' and 'across' formulas need the heading row, so each is refused "
+                "with it.",
                 "'fit_max_width' changes the widest a fitted column gets, 60 when left out.",
                 "No style changes a value or a number format.",
                 "'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, "

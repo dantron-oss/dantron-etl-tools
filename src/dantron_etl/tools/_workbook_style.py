@@ -18,6 +18,8 @@ from ..column_types import DECLARED_TYPES
 
 #: The largest font size a spreadsheet accepts, in points.
 MAX_FONT_SIZE: Final[float] = 409
+#: The tallest a spreadsheet row can be, in points.
+MAX_ROW_HEIGHT: Final[float] = 409
 _COLOUR: Final[re.Pattern[str]] = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 _BORDERS: Final[tuple[str, ...]] = ("thin", "medium", "thick")
@@ -90,6 +92,16 @@ def tab_look_fields() -> dict[str, ConfigField]:
         "gridlines": ConfigField(
             type="boolean",
             description="Set false to hide the grey lines between cells on this tab.",
+        ),
+        "tab_colour": ConfigField(
+            type="string",
+            description="The colour of the tab's name at the bottom of the workbook, as '#RRGGBB'.",
+            non_empty=True,
+        ),
+        "row_height": ConfigField(
+            type="number",
+            description="The height of every row on the tab, in points, such as 18. Left out, the "
+            "spreadsheet's own height. On a notes tab it is the least a paragraph's row is given.",
         ),
         "row_styles": ConfigField(
             type="array",
@@ -193,6 +205,16 @@ def validate_tab_look(entry: Mapping[str, Any], *, only_tab: bool) -> None:
                 f"{sheet!r}; put everything for that heading in one rule."
             )
         named.add(target)
+
+    colour = entry.get("tab_colour")
+    if colour is not None and re.fullmatch(r"#[0-9A-Fa-f]{6}", colour) is None:
+        raise ConfigError(f"write_excel was given 'tab_colour' {colour!r} on tab {sheet!r}; write a colour as '#RRGGBB'.")
+    height = entry.get("row_height")
+    if height is not None and not 0 < height <= MAX_ROW_HEIGHT:
+        raise ConfigError(
+            f"write_excel was given 'row_height' {height!r} on tab {sheet!r}; a row is more than 0 and at most "
+            f"{MAX_ROW_HEIGHT:g} points high."
+        )
 
     freeze = entry.get("freeze")
     if freeze is not None:
@@ -421,7 +443,8 @@ def style_tab(worksheet: Any, written: pl.DataFrame, frame: pl.DataFrame, entry:
     font = entry.get("font")
     if font is not None:
         whole_tab = {"font_name": font.get("name"), "size": font.get("size")}
-        for row in range(top, last_row + 1):
+        # Not the heading row of a table with 'headings: false': it may be another table's last row.
+        for row in range(top if entry.get("headings") is not False else top + 1, last_row + 1):
             for column in columns:
                 apply_style(worksheet.cell(row=row, column=column), whole_tab)
 

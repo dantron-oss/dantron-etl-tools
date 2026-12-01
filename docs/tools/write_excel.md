@@ -48,6 +48,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
 | `sheets[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
 | `sheets[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
+| `sheets[].headings` | boolean | optional |  | Set false to write the rows with no heading row, such as lines that continue the table above with 'gap_after_previous: 0'. |
 | `sheets[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
 | `sheets[].header.bold` | boolean | optional |  | Bold text. |
 | `sheets[].header.italic` | boolean | optional |  | Italic text. |
@@ -92,6 +93,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].freeze` | string | optional |  | Keep the rows above and the columns left of this cell in view while scrolling, such as 'A2' for the heading row or 'B2' for the heading row and the first column. |
 | `sheets[].autofilter` | boolean | optional |  | Put filter dropdowns on the headings without making a table. |
 | `sheets[].gridlines` | boolean | optional |  | Set false to hide the grey lines between cells on this tab. |
+| `sheets[].tab_colour` | string | optional |  | The colour of the tab's name at the bottom of the workbook, as '#RRGGBB'. |
+| `sheets[].row_height` | number | optional |  | The height of every row on the tab, in points, such as 18. Left out, the spreadsheet's own height. On a notes tab it is the least a paragraph's row is given. |
 | `sheets[].row_styles` | array | optional |  | Styles for whole rows, each applied where a true/false column is true. |
 | `sheets[].row_styles[].when` | string | required |  | A true/false column. The style goes on rows where it is true. The column itself is not written to the tab. |
 | `sheets[].row_styles[].bold` | boolean | optional |  | Bold text. |
@@ -368,6 +371,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].blocks[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blocks[].blank_headings[]` | string | optional |  | One column. |
+| `sheets[].blocks[].headings` | boolean | optional |  | Set false to write the rows with no heading row, such as lines that continue the table above with 'gap_after_previous: 0'. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
@@ -510,6 +514,9 @@ More on some settings:
 - 'freeze' keeps the rows above and the columns left of a cell in view: 'A2' keeps the heading row, 'B2' the heading row and the first column.
 - 'autofilter' puts filter dropdowns on the headings without making a table. It cannot be used with 'table', which has its own.
 - 'gridlines: false' hides the grey lines between cells on the tab.
+- 'tab_colour' colours the tab's name, as '#1F4E79'. 'row_height' sets every written row on the tab to that many points.
+- On a notes tab, a paragraph that wraps onto several lines gets a row tall enough for them, so it does not open one line tall. The lines are counted by characters, so a spreadsheet may break one a little sooner or later. 'row_height' is then the least a row is given.
+- 'headings: false' writes a table's rows with no heading row: they start at 'at', or on the row a heading would take. A block with 'gap_after_previous: 0' and 'headings: false' continues the table above on its next row. A spreadsheet table, a filter, heading styles, a band, 'blank_headings' and 'across' formulas need the heading row, so each is refused with it.
 - 'fit_max_width' changes the widest a fitted column gets, 60 when left out.
 - No style changes a value or a number format.
 - 'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, and removes a template tab of that name so last run's figures do not linger. Left out, an empty port stops the run, or writes headings only with 'allow_empty'.

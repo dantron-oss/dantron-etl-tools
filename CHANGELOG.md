@@ -18,6 +18,10 @@ things; each such release says how to upgrade.
 - **`permissions: owner_only` on write_excel, write_csv and write_pdf**, as on package_files: only
   the account that ran the flow can open each file, from the moment it is made, including a file
   overwritten that others could read before. Refused on Windows.
+- **write_excel layout:** `headings: false` writes a table or block with no heading row, so lines
+  can continue the table above with `gap_after_previous: 0`; `tab_colour`; and `row_height` for
+  every row of a tab. A notes paragraph that wraps onto several lines now gets a row tall enough
+  for them, so a notes tab with long paragraphs is written with those row heights.
 
 ### Fixed
 
