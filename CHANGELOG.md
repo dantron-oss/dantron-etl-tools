@@ -7,6 +7,30 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-01
+
+A template's pivot tables follow the rows written and are worked out again on opening. A flow
+whose template pivot reads a tab the step rewrites must now say `pivots: {refresh_on_open: true}`:
+see Changed.
+
+### Added
+
+- **write_excel `pivots: {refresh_on_open, clear_filters}`.** A pivot table in the template that
+  reads a tab the step writes is pointed at the rows written, its old figures are cleared from its
+  cells, and a spreadsheet works it out again when it opens the file. `clear_filters` shows every
+  item, clearing the template's filters, with '(All)' beside each page filter's label. Every column the pivot uses must be written.
+
+### Changed
+
+- **A template's pivot table that reads a tab the step rewrites is now refused without
+  `pivots: {refresh_on_open: true}`.** Before, it went on showing the template's figures until
+  someone refreshed it by hand. Add the setting to keep such a flow running.
+
+### Fixed
+
+- **package_files wrote its README with Windows line endings on Windows**, so the same bundle had
+  different bytes and checksums on different computers. Lines now end with a line feed everywhere.
+
 ## [0.16.0] - 2026-12-01
 
 A new tool, list_files (37 tools now). Fixed columns in cross_tab, exact Decimal formula columns,
@@ -782,7 +806,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
