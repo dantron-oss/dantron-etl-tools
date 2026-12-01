@@ -29,7 +29,7 @@ from ..authoring import (
     require_columns,
 )
 from ._files import refuse_to_overwrite, require_output_folder
-from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, name_key, split, target
+from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, name_key, named, split
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 
 _PAGE_SIZES: Final[tuple[str, ...]] = ("letter", "a4")
@@ -364,7 +364,7 @@ def _documents(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, byte
         books = []
         for value in values:
             rows = {port: next((frame for v, _, frame in parts[port] if v == value), inputs[port].drop(column).head(0)) for port in ports}
-            books.append((str(target(config["path"], value)), rows))
+            books.append((named(config["path"], value), rows))
     return [(path, _draw(rows, config, Path(path).name)) for path, rows in books]
 
 

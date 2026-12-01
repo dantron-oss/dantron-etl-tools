@@ -25,7 +25,7 @@ from ..authoring import (
 )
 from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
-from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, split
+from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, named, split
 
 _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
 
@@ -185,7 +185,7 @@ class WriteCsv:
             clear(config["path"])
         for _, file, rows in files:
             _write_csv(rows, str(file), config["delimiter"])
-        return Ports({"rows": frame, WRITTEN_PORT: receipt([(file, WRITTEN) for _, file, _ in files])})
+        return Ports({"rows": frame, WRITTEN_PORT: receipt([(named(config["path"], value), WRITTEN) for value, _, _ in files])})
 
 
 def _write_csv(frame: pl.DataFrame, path: str, delimiter: str) -> None:
