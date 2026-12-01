@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-01
+
+A template's pivot tables follow the rows written and are worked out again on opening. A flow
+whose template pivot reads a tab the step rewrites must now say `pivots: {refresh_on_open: true}`:
+see Changed.
+
 ### Added
 
 - **write_excel `pivots: {refresh_on_open, clear_filters}`.** A pivot table in the template that
@@ -800,7 +806,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
