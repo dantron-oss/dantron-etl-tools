@@ -10,7 +10,8 @@ The rules pinned here, each with its mirror:
   before any file is written; a pivot reading a tab the step leaves alone is untouched.
 - With it, the pivot reads the rows written, wherever the table sits; is marked to be worked out on
   opening; and its old figures are gone from its cells. Its grouping and layout stay.
-- 'clear_filters' clears the page filter; without it the filter stays.
+- 'clear_filters' clears the page filter and shows '(All)' beside its label; without it the filter
+  stays. Filters laid out in several columns cannot be shown cleared, so that is refused.
 - A column the pivot uses that the step does not write is refused, naming it.
 - A tab with no headed table cannot feed a pivot.
 - 'pivots' that reaches no pivot is refused, and so is 'pivots' with no template.
@@ -98,6 +99,25 @@ class TestFilters:
         assert [page.item for page in pivot(kept).pageFields] == [1]
         cleared = write(tmp_path, pivots={"refresh_on_open": True, "clear_filters": True})
         assert [page.item for page in pivot(cleared).pageFields] == [None]
+
+    def test_clear_filters_shows_all_beside_the_filters_label_and_without_it_the_filter_stays(self, tmp_path: Path) -> None:
+        kept = openpyxl.load_workbook(write(tmp_path, pivots={"refresh_on_open": True}))["Pivot"]
+        assert (kept["A1"].value, kept["B1"].value) == ("Product", "Widget")
+        cleared = openpyxl.load_workbook(write(tmp_path, pivots={"refresh_on_open": True, "clear_filters": True}))["Pivot"]
+        assert (cleared["A1"].value, cleared["B1"].value) == ("Product", "(All)")
+
+    def test_clear_filters_on_filters_in_several_columns_is_refused(self, tmp_path: Path) -> None:
+        import zipfile
+
+        wide = tmp_path / "wide.xlsx"
+        with zipfile.ZipFile(TEMPLATE) as source, zipfile.ZipFile(wide, "w", zipfile.ZIP_DEFLATED) as copy:
+            for item in source.infolist():
+                data = source.read(item.filename)
+                copy.writestr(item, data.replace(b'colPageCount="1"', b'colPageCount="2"') if "pivotTables/pivotTable1" in item.filename else data)
+        config = {"path": str(tmp_path / "out.xlsx"), "template": str(wide), "overwrite": True, "sheets": [{"port": "rows", "sheet": "Data"}]}
+        with pytest.raises(ConfigError, match="in 2 columns"):
+            run_tool(WriteExcel(), Ports({"rows": APRIL}), {**config, "pivots": {"refresh_on_open": True, "clear_filters": True}})
+        run_tool(WriteExcel(), Ports({"rows": APRIL}), {**config, "pivots": {"refresh_on_open": True}})
 
 
     def test_clear_filters_shows_a_hidden_item_and_without_it_it_stays_hidden(self, tmp_path: Path) -> None:

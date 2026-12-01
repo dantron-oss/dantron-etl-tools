@@ -12,7 +12,7 @@ things; each such release says how to upgrade.
 - **write_excel `pivots: {refresh_on_open, clear_filters}`.** A pivot table in the template that
   reads a tab the step writes is pointed at the rows written, its old figures are cleared from its
   cells, and a spreadsheet works it out again when it opens the file. `clear_filters` shows every
-  item, clearing the template's filters. Every column the pivot uses must be written.
+  item, clearing the template's filters, with '(All)' beside each page filter's label. Every column the pivot uses must be written.
 
 ### Changed
 

@@ -45,6 +45,8 @@ class PivotSource:
     ref: str | None
     name: str | None
     fields: tuple[str, ...]
+    #: The most columns of page filters any pivot on this cache lays out, side by side.
+    page_columns: int = 0
 
 
 def pivot_sources(template: str) -> list[PivotSource]:
@@ -53,14 +55,24 @@ def pivot_sources(template: str) -> list[PivotSource]:
 
     found = []
     with zipfile.ZipFile(template) as book:
-        for part in sorted(name for name in book.namelist() if name.startswith("xl/pivotCache/pivotCacheDefinition")):
+        names = book.namelist()
+        page_columns: dict[str, int] = {}
+        for part in (name for name in names if name.startswith("xl/pivotTables/pivotTable") and name.endswith(".xml")):
+            location = ElementTree.fromstring(book.read(part)).find(f"{_MAIN}location")
+            columns = int(location.get("colPageCount", "0")) if location is not None else 0
+            rels = part.replace("xl/pivotTables/", "xl/pivotTables/_rels/") + ".rels"
+            if rels in names:
+                for relation in ElementTree.fromstring(book.read(rels)):
+                    cache = "xl/pivotCache/" + relation.get("Target", "").rsplit("/", 1)[-1]
+                    page_columns[cache] = max(page_columns.get(cache, 0), columns)
+        for part in sorted(name for name in names if name.startswith("xl/pivotCache/pivotCacheDefinition")):
             root = ElementTree.fromstring(book.read(part))
             source = root.find(f"{_MAIN}cacheSource/{_MAIN}worksheetSource")
             fields = tuple(field.get("name", "") for field in root.iter(f"{_MAIN}cacheField"))
             if source is None:
-                found.append(PivotSource(None, None, None, fields))
+                found.append(PivotSource(None, None, None, fields, page_columns.get(part, 0)))
             else:
-                found.append(PivotSource(source.get("sheet"), source.get("ref"), source.get("name"), fields))
+                found.append(PivotSource(source.get("sheet"), source.get("ref"), source.get("name"), fields, page_columns.get(part, 0)))
     return found
 
 
@@ -84,6 +96,12 @@ def check_pivots(config: Mapping[str, Any], sources: Sequence[PivotSource], tabl
             raise ConfigError(
                 f"write_excel rewrites tab {source.sheet!r}, which a pivot table in the template reads through the "
                 f"name {source.name!r}, not a range; point the pivot at the tab's cells in the template"
+            )
+        if settings.get("clear_filters") and source.page_columns > 1:
+            raise ConfigError(
+                f"write_excel was given 'clear_filters' for a pivot table reading tab {source.sheet!r} whose page filters "
+                f"sit in {source.page_columns} columns; only filters in one column can be shown as cleared. Put them in "
+                f"one column in the template, or leave 'clear_filters' out"
             )
         columns = tables[source.sheet]
         if columns is None:
@@ -116,8 +134,26 @@ def point_pivots(workbook: Any, config: Mapping[str, Any], ranges: Mapping[str, 
                 for cell in row:
                     cell.value = None
             if settings.get("clear_filters"):
+                _show_pages_cleared(worksheet, pivot)
                 for page in pivot.pageFields or ():
                     page.item = None
                 for field in pivot.pivotFields:
                     for item in field.items or ():
                         item.h = None
+
+
+def _show_pages_cleared(worksheet: Any, pivot: Any) -> None:
+    """Write '(All)' beside each page filter's label, as the spreadsheet will once it works the pivot out.
+
+    The filters sit in one column above the pivot, one row each, with a blank row before the pivot;
+    each filter's value is in the cell right of its label. Left alone, a program that reads the file
+    first would see the template's filter, such as one product, over a pivot that has none.
+    """
+    from openpyxl.utils import range_boundaries
+
+    left, top, _, _ = range_boundaries(pivot.location.ref)
+    pages = list(pivot.pageFields or ())
+    for index, _page in enumerate(pages):
+        row = top - 1 - len(pages) + index
+        if row >= 1 and worksheet.cell(row=row, column=left).value is not None:
+            worksheet.cell(row=row, column=left + 1).value = "(All)"

@@ -422,7 +422,8 @@ class WriteExcel:
                 "pivots: {refresh_on_open: true}, since it would go on showing the template's figures. With "
                 "it, the pivot reads the rows written, its old figures are cleared, and a spreadsheet works it "
                 "out again when it opens the file. Every column the pivot uses must be written. "
-                "'clear_filters: true' also shows every item, clearing the template's filters.",
+                "'clear_filters: true' also shows every item, clearing the template's filters, and writes '(All)' "
+                "beside each page filter's label. Filters laid out in several columns are refused with it.",
                 "A program that reads the file before a spreadsheet has opened it sees the pivot's cells empty.",
                 "'template_values_only: true' writes each formula on a template tab that stays as the "
                 "result the template last saved, a plain value that every program reads alike. A formula "
