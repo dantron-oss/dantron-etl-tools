@@ -898,6 +898,33 @@
         "dropped"
       ]
     },
+    "list_files": {
+      "category": "input",
+      "config": {
+        "allow_empty": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
+        "paths_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": true,
+          "type": "string"
+        }
+      },
+      "input_ports": [],
+      "output_ports": [
+        "rows"
+      ]
+    },
     "list_to_rows": {
       "category": "input",
       "config": {

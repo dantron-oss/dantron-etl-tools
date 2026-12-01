@@ -28,6 +28,9 @@ things; each such release says how to upgrade.
   out the others the step does not write; `template_values_only: true` writes each formula on a
   template tab that stays as the result the template last saved. A formula with no saved result, or
   with an error, is refused before any file is written.
+- **A new tool, `list_files`**, makes a table of the files a pattern matches: path, name, folder,
+  size and when each last changed, without reading them. A pattern that matches nothing stops the
+  run unless `allow_empty: true`.
 
 ### Fixed
 

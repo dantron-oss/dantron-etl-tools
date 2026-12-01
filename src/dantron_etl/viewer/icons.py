@@ -34,6 +34,7 @@ _SHAPES = {
         '<path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>'
     ),
     "list": '<path d="M10 6h10M10 12h10M10 18h10M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+    "folder_list": '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M7 12.5h10M7 15.5h6"/>',
     # Preparation: choosing among what is there.
     "type": '<path d="M3 6h9M7.5 6v12M15 12h6M18 9l3 3-3 3"/>',
     "funnel": '<path d="M4 5h16l-6 8v5l-4 2v-7z"/>',
@@ -98,6 +99,7 @@ _BY_CATEGORY = {
 }
 # Each shipped tool's own icon. A test checks every shipped tool is here and no two share one.
 _BY_TOOL = {
+    "list_files": "folder_list",
     "list_to_rows": "list",
     "read_csv": "file_lines",
     "read_excel": "sheet",
