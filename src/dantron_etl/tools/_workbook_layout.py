@@ -3,6 +3,7 @@
 Layout runs after the cells are written and never changes a value or a number format.
 """
 
+import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
@@ -37,6 +38,18 @@ def lay_out_tab(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], t
         _add_table(worksheet, frame, entry, top, left, table)
 
 
+def stored_width(characters: float) -> float:
+    """The width a spreadsheet stores for a column that shows `characters` characters.
+
+    A spreadsheet keeps a few pixels of padding in the stored width, so a column set to 14 is stored
+    as 14.71 and shows 14 characters, as xlsxwriter and pandas write it. Measured for the default
+    font, whose digits are 7 pixels wide with 5 pixels of padding.
+
+    Why: docs/design/tools.md#write_excel
+    """
+    return math.trunc((characters * 7 + 5) / 7 * 256) / 256
+
+
 def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], left: int) -> None:
     """Set each column's width: fitted first if asked for, then any stated width on top.
 
@@ -48,10 +61,11 @@ def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], l
     widths.update(resolve_rules(frame.schema, entry.get("widths") or (), "width"))
     for name, width in widths.items():
         letter = get_column_letter(frame.columns.index(name) + left)
-        dimension = worksheet.column_dimensions[letter]
-        if letter in worksheet.column_dimensions and dimension.customWidth:
-            width = max(width, dimension.width)
-        dimension.width = width
+        stored = stored_width(width)
+        # Asked before it is looked up: looking a column up makes one, at a default width of 13.
+        if letter in worksheet.column_dimensions and worksheet.column_dimensions[letter].customWidth:
+            stored = max(stored, worksheet.column_dimensions[letter].width)
+        worksheet.column_dimensions[letter].width = stored
 
 
 def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, float]:
@@ -69,9 +83,10 @@ def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, f
     button = _FILTER_BUTTON if entry.get("table") is not None or entry.get("autofilter") else 0
     cap = entry.get("fit_max_width") or _FIT_CAP
 
+    blank = set(entry.get("blank_headings") or ())
     widths: dict[str, float] = {}
     for name in frame.columns:
-        heading = len(name) * heading_size / _DEFAULT_FONT_SIZE + button
+        heading = 0 if name in blank else len(name) * heading_size / _DEFAULT_FONT_SIZE + button
         shown = _longest_shown(frame[name], formats[name]) * body_size / _DEFAULT_FONT_SIZE
         widths[name] = min(max(heading, shown) + _FIT_PADDING, cap)
     return widths

@@ -190,6 +190,11 @@ def _cells(path: Path, sheet: str) -> dict[str, tuple[str, str, str]]:
         book.close()
 
 
+def shown(stored: float) -> float:
+    """The characters a column shows for the width a spreadsheet stores: the padding taken back off."""
+    return round((stored * 7 - 5) / 7, 2)
+
+
 def _widths(path: Path, sheet: str) -> dict[int, float]:
     """The width each column carries, by column number from 1, read from the tab's own XML.
 
@@ -202,7 +207,7 @@ def _widths(path: Path, sheet: str) -> dict[int, float]:
         if width is None:
             continue
         for index in range(int(column.get("min", "0")), int(column.get("max", "0")) + 1):
-            widths[index] = float(width)
+            widths[index] = shown(float(width))
     return widths
 
 
@@ -750,7 +755,7 @@ class TestLayoutInATemplate:
         assert _widths(target, "Figures") == {6: 60}
         assert _fonts(target, "Figures")["A1"][0] is True
         assert [t["name"] for t in _tables(target, "Summary")] == ["Summary_table"], "an untouched tab lost its table"
-        assert _widths(target, "Notes") == {1: 30}, "an untouched tab lost its column width"
+        assert _widths(target, "Notes") == {1: shown(30)}, "an untouched tab lost its column width as stored"
         book = openpyxl.load_workbook(target)
         try:
             notes = book["Notes"]
@@ -951,7 +956,7 @@ class TestLayoutIsDeclaredAndDocumented:
         assert set(fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style",
         }
         for name in ("widths", "fit_widths", "wrap", "table", "header"):
             assert fields[name].required is False, f"{name} is optional: a tab that states nothing is written as before"

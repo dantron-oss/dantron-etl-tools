@@ -7,6 +7,26 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **write_excel layout and formulas:** `blank_headings` leaves a column's
+  heading empty; `sum_from` pairs differently named columns with `match_this` and `match_other`;
+  a notes tab takes blocks under its paragraphs; a block placed `gap_after_previous` rows down
+  takes its own `column` and `title` rows, so a labelled block follows a table of any length; and
+  `text_styles` changes the named styles (h1, h2, body, note, warn) for a workbook.
+- **write_excel lists and totals:** `kind: fields` writes a list
+  of labels and values each of its own type and format, which a formula can reference; a `label`
+  text style; `wrap_paragraphs: false` on a notes tab; and `row_total` across one row of another
+  table, picked by `port` and `where`.
+
+### Fixed
+
+- **A width below 13 was written as 13.** Since 0.14.0, any stated or fitted width under 13
+  characters came out 13 wide. It is written as given.
+- **Column widths are the characters shown.** A width of 14 now shows 14 characters, stored as
+  14.71 as xlsxwriter and pandas store it. Before, every stated or fitted column showed about 0.7
+  of a character less than asked.
+
 ## [0.14.0] - 2026-12-01
 
 Pipelines can now produce their finished deliverables themselves: styled and laid-out workbooks
