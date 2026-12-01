@@ -14,6 +14,7 @@ Why: docs/design/expressions.md
 """
 
 from collections.abc import Collection, Mapping
+from typing import Any
 
 import polars as pl
 
@@ -27,7 +28,7 @@ from .compiler import divisions as _divisions
 from .compiler import row_checks as _row_checks
 from .errors import ExpressionError
 from .functions import ALLOWED_FUNCTIONS
-from .parse import ALLOWED_NODES, MAX_DEPTH, MAX_NODES, MAX_TEXT_LENGTH
+from .parse import ALLOWED_NODES, MAX_DEPTH, MAX_NODES, MAX_TEXT_LENGTH, front_door
 from .quoting import escape_text, quote_text
 from .scan import ROW_REACH, RowReference, read_row_reference, scan
 from .sql import SQL_DIALECTS, SqlCondition, sql_condition
@@ -41,6 +42,7 @@ __all__ = [
     "MAX_TEXT_LENGTH",
     "Division",
     "ExpressionError",
+    "parse_tree",
     "ROW_REACH",
     "RowCheck",
     "RowReference",
@@ -128,6 +130,17 @@ def references(text: str) -> frozenset[str]:
     """
     _, names = build(text, None)
     return names
+
+
+def parse_tree(text: str) -> tuple[Any, tuple[str, ...], tuple[Any, ...]]:
+    """The checked tree of `text`, with the column names and literal values its `col(i)` and `lit(i)` point to.
+
+    For a caller that turns an expression into something else, such as a spreadsheet formula. The
+    same checks as `compile_expr` run first, so a tree handed back is one the language accepts.
+    """
+    build(text, None)
+    tree, scanned, _ = front_door(text, None)
+    return tree.body, scanned.columns, scanned.literals
 
 
 def row_references(text: str) -> tuple[RowReference, ...]:

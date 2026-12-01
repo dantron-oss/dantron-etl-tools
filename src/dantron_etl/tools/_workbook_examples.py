@@ -235,6 +235,47 @@ def placed_tables_example() -> WorkedExample:
     )
 
 
+_FORMULAS_PATH: Final[str] = f"{SCRATCH_TOKEN}/fees.xlsx"
+
+
+def formulas_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="show how each fee and the total are reached, with formulas a reader can click on",
+        configuration={
+            "path": _FORMULAS_PATH,
+            "sheets": [
+                {
+                    "port": "fees",
+                    "sheet": "Fees",
+                    "formulas": [
+                        {"column": "fee", "when": "is_line", "value": "round([gross] * [rate], 2)"},
+                        {"column": "fee", "when": "is_total", "total": "sum"},
+                    ],
+                }
+            ],
+        },
+        explanation="Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of "
+        "plain numbers. The flow still works out every fee; the step checks each formula gives the same "
+        "figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are "
+        "not written.",
+        inputs=Ports(
+            {
+                "fees": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B", "Total"],
+                        "gross": [4200.0, 1000.0, None],
+                        "rate": [0.3, 0.25, None],
+                        "fee": [1260.0, 250.0, 1510.0],
+                        "is_line": [True, True, False],
+                        "is_total": [False, False, True],
+                    }
+                )
+            }
+        ),
+        outputs=Ports(),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 

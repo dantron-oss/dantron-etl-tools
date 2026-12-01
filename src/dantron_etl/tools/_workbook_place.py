@@ -22,7 +22,7 @@ from ..authoring import ConfigError, ConfigField, DataError
 #: The settings a block takes from a sheet entry: everything about one table, nothing about the tab.
 TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table", "header",
-    "header_styles", "body", "row_styles", "cell_styles", "header_band",
+    "header_styles", "body", "row_styles", "cell_styles", "header_band", "formulas", "formula_tolerance",
 )
 _CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 _GAP_LIMIT: Final[int] = 1000

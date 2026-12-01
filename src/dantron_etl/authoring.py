@@ -31,7 +31,7 @@ from .errors import (
 )
 from .expr.dates import MAX_YEAR, MIN_YEAR, count_between, date_or_null, days_in_month
 from .example_world import SCRATCH_TOKEN, example_database, scratch_path, temporary_environment
-from .expr import ROW_REACH, RowReference, SqlCondition, references
+from .expr import ROW_REACH, ExpressionError, RowReference, SqlCondition, parse_tree, references
 from .frame_checks import (
     REPLACE_FIELD,
     ZONE_FIELD,
@@ -83,6 +83,8 @@ __all__ = [
     "check_output_column",
     "check_zone_name",
     "compile_for",
+    "parse_tree",
+    "ExpressionError",
     "compile_predicate_for",
     "compile_exact_for",
     "compiled_dtype",

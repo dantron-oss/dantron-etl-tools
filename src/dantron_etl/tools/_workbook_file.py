@@ -7,7 +7,7 @@ table name the workbook already uses.
 import io
 import re
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
@@ -50,12 +50,14 @@ _MODIFIED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:modified\b[^>]*>[^<
 _CREATED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:created\b[^>]*>[^<]*</dcterms:created>")
 
 
-def save_stable(book: Any, path: str, *, template: str | None) -> None:
+def save_stable(book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, float]] | None = None) -> None:
     """Save `book` to `path` so the same rows and settings always give the same bytes.
 
     openpyxl stamps the save time into the workbook and onto every part of the zip file. Both are
     taken out, so a rerun writes an identical file and a changed file always means changed content.
     The moment the workbook was made is the template's own, or none for a new workbook.
+    `saved_values` gives, by tab and cell, the figure a formula cell is saved with, so a program that
+    reads the file before a spreadsheet recalculates it sees the figure, not a blank.
 
     Why: docs/design/tools.md#write_excel
     """
@@ -64,8 +66,12 @@ def save_stable(book: Any, path: str, *, template: str | None) -> None:
     book.save(buffer)
     stable = io.BytesIO()
     with zipfile.ZipFile(buffer) as saved, zipfile.ZipFile(stable, "w", zipfile.ZIP_DEFLATED) as out:
+        parts = _sheet_parts(saved) if saved_values else {}
         for item in saved.infolist():
             data = saved.read(item.filename)
+            for sheet, values in (saved_values or {}).items():
+                if item.filename == parts.get(sheet):
+                    data = _with_saved_values(data, values)
             if item.filename == _CORE_PROPERTIES:
                 data = _CREATED.sub(lambda _: created, _MODIFIED.sub(b"", data))
             part = zipfile.ZipInfo(item.filename, date_time=_FIXED_TIME)
@@ -73,6 +79,38 @@ def save_stable(book: Any, path: str, *, template: str | None) -> None:
             part.external_attr = 0o600 << 16
             out.writestr(part, data)
     Path(path).write_bytes(stable.getvalue())
+
+
+def _sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:
+    """Each tab's name, and the part of the zip file that holds it."""
+    from xml.etree import ElementTree
+
+    main = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    relation = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    targets = {
+        node.get("Id"): node.get("Target", "").lstrip("/")
+        for node in ElementTree.fromstring(saved.read("xl/_rels/workbook.xml.rels"))
+    }
+    parts = {}
+    for node in ElementTree.fromstring(saved.read("xl/workbook.xml")).iter(f"{main}sheet"):
+        target = targets.get(node.get(relation), "")
+        parts[node.get("name", "")] = target if target.startswith("xl/") else f"xl/{target}"
+    return parts
+
+
+def _with_saved_values(data: bytes, values: Mapping[str, float]) -> bytes:
+    """A sheet's XML with each listed formula cell's empty saved value filled in."""
+
+    def filled(found: re.Match[bytes]) -> bytes:
+        reference = found.group(1).decode()
+        if reference not in values:
+            return found.group(0)
+        return found.group(0)[: -len(found.group(3))] + b"<v>" + repr(float(values[reference])).encode() + b"</v>"
+
+    return _FORMULA_CELL.sub(filled, data)
+
+
+_FORMULA_CELL: Final[re.Pattern[bytes]] = re.compile(rb'<c r="([A-Z]+[0-9]+)"([^>]*)><f>[^<]*</f>(<v\s*/>)')
 
 
 def _created_in(template: str | None) -> bytes:
