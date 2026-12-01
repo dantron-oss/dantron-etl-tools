@@ -10,6 +10,7 @@ from typing import Final
 import polars as pl
 
 from ..authoring import SCRATCH_TOKEN, Ports, WorkedExample, scratch_path
+from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 
 _PLAIN_PATH: Final[str] = f"{SCRATCH_TOKEN}/pack.xlsx"
 _LAID_OUT_PATH: Final[str] = f"{SCRATCH_TOKEN}/laid_out.xlsx"
@@ -55,7 +56,7 @@ def plain_write_example() -> WorkedExample:
                 "detail": pl.DataFrame({"key": ["r1", "r2"], "code": ["A", "B"]}),
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PLAIN_PATH, WRITTEN)])}),
     )
 
 
@@ -71,7 +72,7 @@ def template_example() -> WorkedExample:
         "the template, saved to 'path', so Notes comes through unchanged and the template itself is "
         "untouched for the next run.",
         inputs=Ports({"figures": pl.DataFrame({"key": ["r1", "r2"], "amount": [10.25, -5.5]})}),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_FROM_TEMPLATE_PATH, WRITTEN)])}),
         setup=_template_setup,
     )
 
@@ -109,7 +110,7 @@ def laid_out_example() -> WorkedExample:
                 "notes": pl.DataFrame({"About these figures": ["The first paragraph.", "The second paragraph."]}),
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_LAID_OUT_PATH, WRITTEN)])}),
     )
 
 
@@ -158,7 +159,7 @@ def styled_tab_example() -> WorkedExample:
                 )
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_STYLED_PATH, WRITTEN)])}),
     )
 
 
@@ -192,7 +193,7 @@ def pack_with_cover_example() -> WorkedExample:
                 "readme": pl.DataFrame({"text": ["About this pack", "Each tab is described below."], "style": ["h1", None]}),
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PACK_PATH, WRITTEN)])}),
     )
 
 
@@ -231,7 +232,7 @@ def placed_tables_example() -> WorkedExample:
                 "totals": pl.DataFrame({"account": ["All"], "amount": [150.25]}),
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_JOURNAL_PATH, WRITTEN)])}),
     )
 
 
@@ -272,7 +273,7 @@ def formulas_example() -> WorkedExample:
                 )
             }
         ),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_FORMULAS_PATH, WRITTEN)])}),
     )
 
 
@@ -291,5 +292,5 @@ def one_workbook_per_value_example() -> WorkedExample:
         "with one tab named Sales holding that region's rows in the order they came. The 'region' "
         "column names the file and is not written into it.",
         inputs=Ports({"rows": pl.DataFrame({"region": ["North", "South", "North"], "amount": [120.0, 290.0, 15.5]})}),
-        outputs=Ports(),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PER_REGION_PATH.replace("*", "North"), WRITTEN), (_PER_REGION_PATH.replace("*", "South"), WRITTEN)])}),
     )

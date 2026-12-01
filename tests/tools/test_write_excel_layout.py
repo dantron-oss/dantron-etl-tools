@@ -121,7 +121,7 @@ replacing a cell's whole style would take its number format with it."""
 def _write(frames: Mapping[str, pl.DataFrame], config: Mapping[str, Any]) -> None:
     """Put ``frames`` through the boundary, the way a flow does."""
     result = run_tool(WriteExcel(), Ports(dict(frames)), dict(config))
-    assert result.names == (), "a terminal sink produces no ports at all"
+    assert result.names == ("written",), "a workbook writer hands on its receipt and nothing else"
 
 
 def _one_tab(target: Path, frame: pl.DataFrame, **options: Any) -> None:

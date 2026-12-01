@@ -1,0 +1,398 @@
+"""PackageFiles: put the files a run wrote into one deliverable folder, checked, with a README and a zip.
+
+The `files` port lists the files, usually the `written` receipts of the steps that wrote them, so
+this step runs after them. Every file is checked before anything is copied: it is there, it is not
+damaged, its name holds the text it must, and no two land on one name. A bundle already there is
+never replaced. The folder is built beside its place and moved there in one step, so a refusal or
+a failure leaves no half-built bundle.
+
+Why: docs/design/tools.md#package_files
+"""
+
+import hashlib
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath
+from typing import Any, Final
+
+import polars as pl
+
+from ..authoring import (
+    REGISTRY,
+    SCRATCH_TOKEN,
+    ConfigError,
+    ConfigField,
+    DataError,
+    Ports,
+    ToolHelp,
+    WorkedExample,
+    require_columns,
+    scratch_path,
+)
+from ._receipts import SKIPPED, WRITTEN
+
+_ON_EXISTING: Final[tuple[str, ...]] = ("refuse", "new_version")
+_PERMISSIONS: Final[tuple[str, ...]] = ("owner_only",)
+README: Final[str] = "README.txt"
+#: Every part of a zip carries this time, the earliest a zip can record, so the same files give the same zip.
+_FIXED_TIME: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
+_ZIP_BASED: Final[frozenset[str]] = frozenset({".xlsx", ".xlsm", ".docx", ".pptx", ".zip"})
+_UNSAFE: Final[re.Pattern[str]] = re.compile(r'[\\<>:"|?*\x00-\x1f]')
+_RECEIPT: Final[dict[str, pl.DataType]] = {"source": pl.String(), "bundled": pl.String(), "bytes": pl.Int64(), "sha256": pl.String()}
+
+
+class PackageFiles:
+    """Copy the listed files into a new folder, checked, with a README and optionally a zip beside it."""
+
+    name = "package_files"
+    description = "Put the files a run wrote into one deliverable folder and zip, checked, never replacing one already sent."
+    category = "output"
+    input_ports = ()
+    output_ports = ("bundled",)
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
+        """'files', and 'readme' when the README is asked for."""
+        return ("files", "readme") if config.get("readme") is True else ("files",)
+
+    def config_template(self) -> Mapping[str, ConfigField]:
+        return {
+            "folder": ConfigField(
+                type="string",
+                description="The folder to make, such as 'out/bundles/Monthly_2026-11'. Its parent must exist.",
+                required=True,
+                non_empty=True,
+                file_path=True,
+            ),
+            "on_existing": ConfigField(
+                type="string",
+                description="When the folder is already there: 'refuse' stops the run; 'new_version' makes "
+                "'<folder>_v2', '_v3' and so on. A bundle already there is never replaced.",
+                default="refuse",
+                enum=_ON_EXISTING,
+            ),
+            "readme": ConfigField(
+                type="boolean",
+                description="Set true to write README.txt from the 'readme' port's 'text' column, one line per row.",
+                default=False,
+            ),
+            "zip": ConfigField(
+                type="boolean",
+                description="Set true to also write '<folder>.zip' holding the folder's files, checked by reading it back.",
+                default=False,
+            ),
+            "permissions": ConfigField(
+                type="string",
+                description="'owner_only' lets only the account that ran the flow open the folder and zip. "
+                "Linux and macOS only.",
+                enum=_PERMISSIONS,
+            ),
+            "allow_empty": ConfigField(
+                type="boolean",
+                description="Set true to make a bundle when 'files' lists no file. Left out, that stops the run.",
+                default=False,
+            ),
+        }
+
+    def help(self) -> ToolHelp:
+        return ToolHelp(
+            detailed_description=(
+                "Use package_files to put a run's deliverables into one folder, ready to send: each file "
+                "copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its "
+                "'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', and "
+                "'must_contain', text its name must hold. Wire the 'written' receipts of the steps that "
+                "wrote the files into it, joined with union, so this step runs after them."
+            ),
+            examples=(_bundle_example(),),
+            notes=(
+                "Every file is checked before anything is copied: it is there and is a file; a workbook, "
+                "document or zip opens as one; a PDF starts and ends as one; its name holds its "
+                "'must_contain' text, which catches a file left from another period; and no two files "
+                "land on one name, capitals ignored.",
+                "A row whose 'status' is 'skipped', as a writer's receipt says of a file it did not "
+                "write, is left out.",
+                "A bundle already there is never replaced. on_existing: new_version makes the next free "
+                "'<folder>_v2', '_v3' and so on instead of stopping.",
+                "The folder is built beside its place and moved there in one step, so a refusal or a "
+                "failure leaves no half-built bundle.",
+                "Files are copied byte for byte. The 'bundled' port lists each file in the bundle, "
+                "README.txt included, with its size and a SHA-256 checksum, for assert_rows to check.",
+                "zip: true writes '<folder>.zip' beside the folder, read back and compared with the files "
+                "before the step ends. The same files always give the same zip.",
+                "permissions: owner_only is refused on Windows, which has no such setting; run the flow "
+                "on Linux or macOS.",
+                "An empty 'files' port stops the run unless allow_empty: true, because an empty bundle "
+                "looks like a quiet month even when a step upstream failed.",
+            ),
+            field_help={
+                "folder": "Put the period in the name, such as 'out/bundles/Monthly_${rules.period}', so each "
+                "run makes its own.",
+                "readme": "The 'readme' port has a 'text' column. Build the lines in the flow.",
+            },
+        )
+
+    def validate_config(self, config: Mapping[str, Any]) -> None:
+        """Refuse owner-only permissions on Windows, a folder with no parent, and one already there to refuse."""
+        if config.get("permissions") == "owner_only" and os.name == "nt":
+            raise ConfigError(
+                "package_files cannot set 'permissions: owner_only' on Windows, which has no owner-only setting "
+                "for a folder; run the flow on Linux or macOS, or leave 'permissions' out"
+            )
+        folder = Path(config["folder"])
+        if not folder.parent.is_dir():
+            raise ConfigError(
+                f"package_files cannot make '{folder}': the folder '{folder.parent}' it goes in does not exist. "
+                f"Create it first, or change config field 'folder'"
+            )
+        if config["on_existing"] == "refuse":
+            for target in (folder, _zip_of(folder)) if config["zip"] else (folder,):
+                if target.exists():
+                    raise ConfigError(
+                        f"package_files refuses to replace '{target}', a bundle already there and perhaps already "
+                        f"sent. Name a new 'folder', or set on_existing: new_version"
+                    )
+
+    def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
+        """Check every file and every name before anything is copied."""
+        _planned(inputs, config)
+
+    def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
+        planned = _planned(inputs, config)
+        folder = _free_folder(Path(config["folder"]), config)
+        building = Path(tempfile.mkdtemp(prefix=f".{folder.name}.", dir=folder.parent))
+        try:
+            # A temporary folder is made for its owner only; the bundle gets the usual permissions unless asked.
+            building.chmod(0o777 & ~_umask())
+            rows = []
+            for source, inside in planned:
+                target = building / inside
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                rows.append((str(source), inside))
+            if config["readme"]:
+                lines = inputs["readme"]["text"].fill_null("").to_list()
+                (building / README).write_text("\n".join(lines) + "\n", encoding="utf8")
+                rows.append((None, README))
+            if config.get("permissions") == "owner_only":
+                _owner_only(building)
+            building.rename(folder)
+        except BaseException:
+            shutil.rmtree(building, ignore_errors=True)
+            raise
+        if config["zip"]:
+            _write_zip(folder, _zip_of(folder), [inside for _, inside in rows], config.get("permissions") == "owner_only")
+        receipt = [(source, inside, *_measure(folder / inside)) for source, inside in rows]
+        return Ports({"bundled": pl.DataFrame(receipt, schema=_RECEIPT, orient="row")})
+
+
+def _zip_of(folder: Path) -> Path:
+    return folder.with_name(folder.name + ".zip")
+
+
+def _free_folder(folder: Path, config: Mapping[str, Any]) -> Path:
+    """The folder to make: the one named, or with new_version the first '_vN' free for it and its zip."""
+    def taken(candidate: Path) -> bool:
+        return candidate.exists() or (config["zip"] and _zip_of(candidate).exists())
+
+    if not taken(folder):
+        return folder
+    if config["on_existing"] == "refuse":
+        raise ConfigError(f"package_files refuses to replace '{folder}', a bundle already there")
+    version = 2
+    while taken(folder.with_name(f"{folder.name}_v{version}")):
+        version += 1
+    return folder.with_name(f"{folder.name}_v{version}")
+
+
+def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[Path, str]]:
+    """Each file to bundle and where it goes inside the bundle, every check made. Nothing is written."""
+    files = inputs["files"]
+    require_columns(files, ["path"], "files", "files")
+    for name in ("path", "folder", "name", "must_contain", "status"):
+        if name in files.columns and files.schema[name] != pl.String:
+            raise ConfigError(f"package_files needs column {name!r} on port 'files' to hold text; it holds {files.schema[name]}")
+    if "status" in files.columns:
+        odd = files.filter(~pl.col("status").is_in([WRITTEN, SKIPPED]) | pl.col("status").is_null())
+        if odd.height:
+            raise DataError(
+                f"package_files was given a 'status' of {odd['status'][0]!r} on port 'files'; a writer's receipt says "
+                f"'{WRITTEN}' or '{SKIPPED}'",
+                offending=odd,
+                total=files.height,
+            )
+        files = files.filter(pl.col("status") == WRITTEN)
+    if config["readme"]:
+        readme = inputs["readme"]
+        require_columns(readme, ["text"], "readme", "readme")
+        if readme.schema["text"] != pl.String:
+            raise ConfigError(f"package_files needs column 'text' on port 'readme' to hold text; it holds {readme.schema['text']}")
+    if files.height == 0 and not config["allow_empty"]:
+        raise DataError(
+            "package_files was given no file to bundle, and an empty bundle looks like a quiet month even when a "
+            "step upstream failed; set allow_empty: true if that is normal",
+            offending=None,
+            total=0,
+        )
+    blank = files.filter(pl.col("path").is_null() | (pl.col("path").str.strip_chars() == ""))
+    if blank.height:
+        raise DataError("package_files was given a row with no 'path' on port 'files'", offending=blank, total=files.height)
+
+    planned: list[tuple[Path, str]] = []
+    seen: dict[str, str] = {README.casefold(): README} if config["readme"] else {}
+    for row in files.iter_rows(named=True):
+        source = Path(row["path"])
+        inside = _inside(row, source)
+        _refuse_unusable(source, inside, row, files)
+        key = inside.casefold()
+        if key in seen:
+            raise DataError(
+                f"package_files would put two files at '{inside}' in the bundle ('{seen[key]}' and '{source}'); "
+                f"give one another 'name' or 'folder'",
+                offending=files.filter(pl.col("path") == row["path"]),
+                total=files.height,
+            )
+        seen[key] = str(source)
+        planned.append((source, inside))
+    return planned
+
+
+def _inside(row: Mapping[str, Any], source: Path) -> str:
+    """Where a file goes inside the bundle: its 'folder' and its 'name', or its own name."""
+    name = row.get("name") or source.name
+    folder = row.get("folder") or ""
+    inside = str(PurePosixPath(folder) / name) if folder else name
+    parts = PurePosixPath(inside).parts
+    if (
+        PurePosixPath(inside).is_absolute()
+        or any(part in ("", ".", "..") for part in parts)
+        or any(_UNSAFE.search(part) or part != part.strip() for part in parts)
+    ):
+        raise DataError(
+            f"package_files cannot place a file at '{inside}' in the bundle: a 'folder' or 'name' may not climb out "
+            f"of it, start from the root, or hold a character a computer refuses in a file name",
+            offending=pl.DataFrame({"path": [str(source)], "inside": [inside]}),
+            total=1,
+        )
+    return inside
+
+
+def _refuse_unusable(source: Path, inside: str, row: Mapping[str, Any], files: pl.DataFrame) -> None:
+    """Refuse a file that is not there, is damaged, or lacks the text its name must hold."""
+    offending = files.filter(pl.col("path") == row["path"])
+
+    def refuse(reason: str) -> None:
+        raise DataError(f"package_files refuses '{source}': {reason}", offending=offending, total=files.height)
+
+    if not source.is_file():
+        refuse("there is no file there. Was the step that writes it run, and did it write it there?")
+    must = row.get("must_contain")
+    if must and must not in PurePosixPath(inside).name:
+        refuse(f"its name '{PurePosixPath(inside).name}' does not hold '{must}', so it may be a file left from another run")
+    suffix = source.suffix.lower()
+    if suffix in _ZIP_BASED:
+        try:
+            with zipfile.ZipFile(source) as opened:
+                if opened.testzip() is not None or (suffix != ".zip" and "[Content_Types].xml" not in opened.namelist()):
+                    refuse("it does not open as the file its ending says it is; it may be damaged or half-written")
+        except zipfile.BadZipFile:
+            refuse("it does not open as the file its ending says it is; it may be damaged or half-written")
+    if suffix == ".pdf":
+        data = source.read_bytes()
+        if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-1024:]:
+            refuse("it does not start and end as a PDF does; it may be damaged or half-written")
+
+
+def _umask() -> int:
+    """The permissions the system takes away from a new file or folder, read without changing them."""
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+def _owner_only(folder: Path) -> None:
+    """Let only the account that ran the flow open the folder and its files."""
+    folder.chmod(0o700)
+    for path in folder.rglob("*"):
+        path.chmod(0o700 if path.is_dir() else 0o600)
+
+
+def _write_zip(folder: Path, target: Path, inside: list[str], owner_only: bool) -> None:
+    """Write the zip, the same files always giving the same bytes, then read it back and compare."""
+    building = target.with_name(f".{target.name}.partial")
+    try:
+        with zipfile.ZipFile(building, "w", zipfile.ZIP_DEFLATED) as out:
+            for name in sorted(inside):
+                part = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+                part.compress_type = zipfile.ZIP_DEFLATED
+                part.external_attr = 0o600 << 16
+                out.writestr(part, (folder / name).read_bytes())
+        with zipfile.ZipFile(building) as check:
+            if check.testzip() is not None or sorted(check.namelist()) != sorted(inside):
+                raise DataError(f"package_files wrote '{target.name}' but it does not read back whole", offending=None, total=len(inside))
+            for name in inside:
+                if check.read(name) != (folder / name).read_bytes():
+                    raise DataError(f"package_files wrote '{target.name}' but '{name}' reads back different", offending=None, total=len(inside))
+        if owner_only:
+            building.chmod(0o600)
+        building.rename(target)
+    except BaseException:
+        building.unlink(missing_ok=True)
+        raise
+
+
+def _measure(path: Path) -> tuple[int, str]:
+    data = path.read_bytes()
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+_BUNDLE_FOLDER: Final[str] = f"{SCRATCH_TOKEN}/Monthly_2026-11"
+
+
+def _bundle_setup() -> Any:
+    from contextlib import contextmanager
+
+    @contextmanager
+    def made() -> Any:
+        scratch_path(f"{SCRATCH_TOKEN}/payments_2026-11.csv").write_text("partner,amount\nA,10\n", encoding="utf8")
+        scratch_path(f"{SCRATCH_TOKEN}/summary_2026-11.csv").write_text("total\n10\n", encoding="utf8")
+        yield
+
+    return made()
+
+
+def _bundle_example() -> WorkedExample:
+    files = pl.DataFrame(
+        {
+            "path": [f"{SCRATCH_TOKEN}/payments_2026-11.csv", f"{SCRATCH_TOKEN}/summary_2026-11.csv", f"{SCRATCH_TOKEN}/old.csv"],
+            "status": [WRITTEN, WRITTEN, SKIPPED],
+            "folder": ["Partner files", None, None],
+            "must_contain": ["2026-11", "2026-11", None],
+        }
+    )
+    readme = pl.DataFrame({"text": ["Monthly bundle for 2026-11.", "Partner files holds one file per partner."]})
+    bundled = pl.DataFrame(
+        [
+            (f"{SCRATCH_TOKEN}/payments_2026-11.csv", "Partner files/payments_2026-11.csv", 20, hashlib.sha256(b"partner,amount\nA,10\n").hexdigest()),
+            (f"{SCRATCH_TOKEN}/summary_2026-11.csv", "summary_2026-11.csv", 9, hashlib.sha256(b"total\n10\n").hexdigest()),
+            (None, README, 70, hashlib.sha256(b"Monthly bundle for 2026-11.\nPartner files holds one file per partner.\n").hexdigest()),
+        ],
+        schema=_RECEIPT,
+        orient="row",
+    )
+    return WorkedExample(
+        scenario="bundle the month's files into one folder with a README",
+        configuration={"folder": _BUNDLE_FOLDER, "readme": True},
+        explanation="The payments file goes into a 'Partner files' folder and the summary at the top, and README.txt "
+        "holds the two lines of 'readme'. The row a writer skipped is left out. Both names hold '2026-11', so "
+        "neither is a file from another month. 'bundled' lists the three files with their sizes and checksums.",
+        inputs=Ports({"files": files, "readme": readme}),
+        outputs=Ports({"bundled": bundled}),
+        check_row_order=True,
+        setup=_bundle_setup,
+    )
+
+
+REGISTRY.register(PackageFiles())

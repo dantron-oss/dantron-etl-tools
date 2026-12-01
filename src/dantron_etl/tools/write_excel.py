@@ -57,6 +57,7 @@ from ._workbook_examples import (
     template_example,
 )
 from ._workbook_file import empty_tab, opened_once, refuse_names_in_use, save_stable
+from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
 from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
@@ -83,7 +84,7 @@ class WriteExcel:
     category = "output"
     # Empty: the ports come from 'sheets', through input_ports_for.
     input_ports = ()
-    output_ports = ()
+    output_ports = (WRITTEN_PORT,)
 
     def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
         """Every port the sheet entries name, in the order written: each entry's, its band's, and its blocks' and their bands'.
@@ -307,6 +308,12 @@ class WriteExcel:
                 "the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook.",
                 required=False,
                 default=None,
+            ),
+            "skip_file_when_empty": ConfigField(
+                type="string",
+                description="A port of this step: when it has no rows for a workbook, that workbook is not "
+                "written, and the receipt says it was skipped. Left out, every workbook is written.",
+                non_empty=True,
             ),
             CLEAR_MATCHING_FILES: ConfigField(
                 type="boolean",
@@ -597,6 +604,12 @@ class WriteExcel:
                     f"table is named after its tab."
                 )
         validate_table_names([entry for entry in config["sheets"] if entry.get(SHEET_NAME_FROM) is None])
+        skip = config.get("skip_file_when_empty")
+        if skip is not None and skip not in _table_ports(config):
+            raise ConfigError(
+                f"write_excel was given 'skip_file_when_empty' {skip!r}, which is not a port whose rows make a table "
+                f"in this step; the ports are: {', '.join(_table_ports(config))}"
+            )
 
         column = config.get(FILE_NAME_FROM)
         check_path("write_excel", path, column)
@@ -654,6 +667,8 @@ class WriteExcel:
             _refuse_what_no_cell_holds(spec, frame)
 
         for book in books:
+            if _skipped(config, book):
+                continue
             _refuse_empty_tabs(config, book)
             for tab in book.tabs:
                 tables = _placed(tab)
@@ -674,9 +689,8 @@ class WriteExcel:
             _formulas_of(book)
 
         if config.get(FILE_NAME_FROM) is not None:
-            check_folder(
-                "write_excel", config["path"], [Path(book.path) for book in books], config["overwrite"], config[CLEAR_MATCHING_FILES]
-            )
+            written = [Path(book.path) for book in books if not _skipped(config, book)]
+            check_folder("write_excel", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         """Open each workbook once, write every tab, and save it once.
@@ -694,9 +708,17 @@ class WriteExcel:
                     empty_tab(book, sheet, replace=config["overwrite"])
             if config[CLEAR_MATCHING_FILES]:
                 clear(config["path"])
+        files: list[tuple[str, str]] = []
         for planned in books:
+            if _skipped(config, planned):
+                # Not written this run, so last run's file must not stand in for it.
+                if config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
+                    Path(planned.path).unlink()
+                files.append((planned.path, SKIPPED))
+                continue
             _write_workbook(config, planned, inputs)
-        return Ports()
+            files.append((planned.path, WRITTEN))
+        return Ports({WRITTEN_PORT: receipt(files)})
 
 
 def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
@@ -969,6 +991,21 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
         save_stable(workbook, book.path, template=config["template"], saved_values=saved_values)
+
+
+def _skipped(config: Mapping[str, Any], book: Book) -> bool:
+    """Whether this workbook is not written: 'skip_file_when_empty' names a port with no rows in it."""
+    port = config.get("skip_file_when_empty")
+    if port is None:
+        return False
+    rows = 0
+    for tab in book.tabs:
+        if tab.entry["port"] == port:
+            rows += tab.frame.height
+        for block, frame in zip(tab.entry.get("blocks") or (), tab.blocks, strict=True):
+            if block["port"] == port:
+                rows += frame.height
+    return rows == 0
 
 
 def _left_out(tab: Tab) -> bool:

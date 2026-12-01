@@ -82,6 +82,7 @@ _SHAPES = {
         '<path d="M4 12c0 1.4 2.7 2.5 6 2.5M19 13v8M16 18l3 3 3-3"/>'
     ),
     "send": '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
+    "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5"/>',
 }
 
 # The icon for each kind of tool, used for a tool with no icon of its own.
@@ -127,6 +128,7 @@ _BY_TOOL = {
     "regex_extract_groups": "pattern",
     "assert_rows": "check",
     "publish_tables": "send",
+    "package_files": "package",
     "write_csv": "file_down",
     "write_excel": "workbook",
     "write_table": "database_down",

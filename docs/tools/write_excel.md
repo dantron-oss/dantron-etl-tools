@@ -10,7 +10,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 
 - **Reads:** `figures`, `detail`
   (a step reads the ports its own settings name; these are the example's)
-- **Gives:** nothing
+- **Gives:** `written`
 
 ## Settings
 
@@ -241,6 +241,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
+| `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
 More on some settings:
@@ -368,6 +369,12 @@ Rows in:
 
 Rows out:
 
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/pack.xlsx | written |
+
 This step reads the two ports named in 'sheets', 'figures' and 'detail', and writes each to its own tab in that order. The Figures tab has one format rule, so every decimal column shows as money: 'amount' reads 10.25, and the cell keeps every digit. The Detail tab has no rules, so the workbook's own formatting applies.
 
 ## Example 2
@@ -394,6 +401,12 @@ Rows in:
 | r2 | -5.5 |
 
 Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/quarter.xlsx | written |
 
 The template already has a Notes tab. The Figures tab is written into a copy of the template, saved to 'path', so Notes comes through unchanged and the template itself is untouched for the next run.
 
@@ -445,6 +458,12 @@ Rows in:
 | The second paragraph. |
 
 Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/laid_out.xlsx | written |
 
 The Figures tab becomes a table called 'Figures', with filter dropdowns on bold headings, and each column fits its heading or its longest figure as shown. The Notes tab has one column 100 characters wide, a bold 14-point heading as its title, and wrapped paragraphs. The values and number formats are the same as without these settings.
 
@@ -502,6 +521,12 @@ Rows in:
 
 Rows out:
 
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/payments.xlsx | written |
+
 The headings are bold on a pale blue fill with a thin border, the period heading yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is boxed with a thin border. The Total row is bold with a line above it, and the negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they are not written: the tab has three columns. The values and formats are as without the styles.
 
 ## Example 5
@@ -556,6 +581,12 @@ Rows in:
 | Each tab is described below. | null |
 
 Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/statement_pack.xlsx | written |
 
 READ ME comes first: a heading and a paragraph, one per row of 'readme'. The Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows without the 'partner' column.
 
@@ -622,6 +653,12 @@ Rows in:
 
 Rows out:
 
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/journal.xlsx | written |
+
 The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit and amount headings, which are on row 7. The totals table follows one blank row under the lines, in their column, with bold headings.
 
 ## Example 7
@@ -656,6 +693,12 @@ Rows in:
 
 Rows out:
 
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/fees.xlsx | written |
+
 Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of plain numbers. The flow still works out every fee; the step checks each formula gives the same figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are not written.
 
 ## Example 8
@@ -686,6 +729,13 @@ Rows in:
 | North | 15.5 |
 
 Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/sales_North.xlsx | written |
+| {scratch}/sales_South.xlsx | written |
 
 Two regions give two workbooks, sales_North.xlsx and sales_South.xlsx, each with one tab named Sales holding that region's rows in the order they came. The 'region' column names the file and is not written into it.
 

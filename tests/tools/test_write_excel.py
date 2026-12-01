@@ -18,9 +18,10 @@ as well answers the question two ways, and the library refuses it. ``sheets`` is
 carries no default, because derivation reads the configuration as an author wrote it, before any
 blank is filled in -- a port list behind a default would be invisible to the loader.
 
-**It is terminal.** A workbook writer has nothing honest to hand on: handing back some or all of
-eleven inputs would be a fan-out this tool invented, and handing back a receipt would be shape
-without information. So it produces no ports at all.
+**It hands on a receipt, not the rows.** Handing back some or all of eleven inputs would be a fan-out
+this tool invented. It once produced no ports at all; since 0.14 its one port, `written`, names each
+workbook and whether it was written or skipped, so a step that bundles the files can be wired after it
+(owner's ruling, 2026-12-01).
 
 **Writing into a template leaves every other tab alone.** This is the point of the tool. A
 delivered pack is a curated workbook -- pivots, charts, formats, notes somebody wrote -- with a few
@@ -93,13 +94,14 @@ def _rows(marker: str) -> pl.DataFrame:
 
 
 def _write(frames: Mapping[str, pl.DataFrame], config: Mapping[str, Any]) -> None:
-    """Put ``frames`` through the boundary, and check the tool really is terminal.
+    """Put ``frames`` through the boundary, and check the tool hands on only its receipt.
 
     The assertion belongs in the helper rather than in one test, because every call here would
-    otherwise quietly accept a tool that grew an output port later.
+    otherwise quietly accept a tool that grew another output port later.
     """
     result = run_tool(WriteExcel(), Ports(dict(frames)), dict(config))
-    assert result.names == (), "a terminal sink produces no ports at all"
+    assert result.names == ("written",), "a workbook writer hands on its receipt and nothing else"
+    assert set(result["written"]["status"].to_list()) <= {"written", "skipped"}
 
 
 def _read_back(path: Path, sheet: str) -> pl.DataFrame:
@@ -1514,7 +1516,7 @@ class TestWriteExcelInTheCatalog:
         """
         template = WriteExcel().config_template()
 
-        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files"}
+        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty"}
         assert template["path"].type == "string"
         assert template["path"].required is True
         assert template["path"].non_empty is True, "an empty path is a value, and not one to act on"
@@ -1562,7 +1564,7 @@ class TestWriteExcelInTheCatalog:
         assert tool.name == "write_excel"
         assert tool.category == "output"
         assert tool.category in CATEGORIES
-        assert tuple(tool.output_ports) == (), "a workbook writer has nothing honest to hand on"
+        assert tuple(tool.output_ports) == ("written",), "a workbook writer hands on its receipt"
 
         help_ = tool.help()
         assert len(help_.examples) >= 2, "one plain pack, and one written into a template"
@@ -1570,7 +1572,7 @@ class TestWriteExcelInTheCatalog:
             assert str(example.configuration["path"]).startswith("{scratch}/"), (
                 f"a reader has to be able to copy this straight off the page: {example.configuration['path']}"
             )
-            assert example.outputs.names == (), "a terminal tool's example documents no output"
+            assert example.outputs.names == ("written",), "an example documents the receipt"
         assert any("template" in example.configuration for example in help_.examples), (
             "the case the tool exists for has to be the case it demonstrates"
         )
