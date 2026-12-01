@@ -63,6 +63,9 @@ from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
 from ._workbook_tabs import (
     TEXT_STYLES,
+    text_styles,
+    validate_fields_columns,
+    validate_fields_entry,
     validate_notes_columns,
     validate_notes_entry,
     write_planned_tab,
@@ -70,6 +73,7 @@ from ._workbook_tabs import (
 from ._workbook_style import (
     style_fields,
     tab_look_fields,
+    validate_style,
     validate_tab_look,
     validate_tab_look_columns,
     written_columns,
@@ -132,8 +136,15 @@ class WriteExcel:
                         "kind": ConfigField(
                             type="string",
                             description="'table' (left out) writes the rows under their headings. 'notes' "
-                            "writes a cover tab: one paragraph per row, from columns 'text' and 'style'.",
-                            enum=("table", "notes"),
+                            "writes a cover tab: one paragraph per row, from columns 'text' and 'style'. 'fields' "
+                            "writes a list of labels and values, each value its own type: columns 'label', and "
+                            "'text', 'number' or 'date', with an optional 'format'.",
+                            enum=("table", "notes", "fields"),
+                        ),
+                        "label_style": ConfigField(
+                            type="string",
+                            description="With 'kind: fields': the style of the labels, such as label. Left out, body.",
+                            enum=tuple(TEXT_STYLES),
                         ),
                         "title": ConfigField(
                             type="array",
@@ -146,7 +157,7 @@ class WriteExcel:
                                     "text": ConfigField(type="string", description="The text. Empty for a blank row.", required=True),
                                     "style": ConfigField(
                                         type="string",
-                                        description="h1, h2, body, note or warn. Left out, body.",
+                                        description="h1, h2, body, note, warn or label. Left out, body.",
                                         enum=tuple(TEXT_STYLES),
                                     ),
                                 },
@@ -293,6 +304,18 @@ class WriteExcel:
                         ),
                         **tab_look_fields(),
                         **formula_fields(),
+                        "wrap_paragraphs": ConfigField(
+                            type="boolean",
+                            description="On a notes tab: set false to leave each paragraph on one line rather than "
+                            "wrapped and sat at the top of its row.",
+                        ),
+                        "blank_headings": ConfigField(
+                            type="array",
+                            description="Columns whose heading cell is left empty, such as a column of rates under a "
+                            "label that already says what they are.",
+                            non_empty=True,
+                            items=ConfigField(type="string", description="One column.", non_empty=True),
+                        ),
                     }, tuple(TEXT_STYLES)),
                 ),
             ),
@@ -314,6 +337,12 @@ class WriteExcel:
                 "the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook.",
                 required=False,
                 default=None,
+            ),
+            "text_styles": ConfigField(
+                type="object",
+                description="Changes to the named text styles of title rows, notes and labels, for this workbook: "
+                "such as {note: {font_colour: '#404040'}, h2: {size: 11}}.",
+                fields={name: ConfigField(type="object", description=f"Changes to {name}.", fields=style_fields()) for name in TEXT_STYLES},
             ),
             "skip_file_when_empty": ConfigField(
                 type="string",
@@ -513,6 +542,28 @@ class WriteExcel:
                 "A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule "
                 "without one: whole numbers on a count row, percentages on a rate row.",
                 "A column that only steers a formula ('negate_when', 'sum_from') is not written.",
+                "'sum_from' matches columns of different names with 'match_this' and 'match_other', "
+                "paired in order: this table's 'account' against the lines' 'Debit'.",
+                "'blank_headings' leaves the heading cell of the columns it lists empty, as over a column "
+                "a label already describes. A spreadsheet table needs every heading, so the two are refused "
+                "together.",
+                "A notes tab takes blocks too: a block 'gap_after_previous' rows down sits under the "
+                "paragraphs, and moves down when there are more of them.",
+                "A block 'gap_after_previous' rows down starts in the column of the table before it, or in "
+                "its own 'column'. Its 'title' rows sit above it, so a label follows the table above it "
+                "however long that table grows.",
+                "A width is the characters a column shows. The width stored carries the spreadsheet's few "
+                "pixels of padding, as xlsxwriter and pandas store it: 14 is stored as 14.71.",
+                "'text_styles' changes the named styles for the whole workbook, such as {note: {font_colour: "
+                "'#404040'}, h2: {size: 11}}; what it does not set stays as the default. 'label' is a bold "
+                "preset for labels in cells and fields lists.",
+                "'kind: fields' writes a list of labels and values, each value its own type: the port's "
+                "'label' column, and on each row exactly one of 'text', 'number' or 'date', shown in that "
+                "row's 'format' if one is given. 'label_style' styles the labels. A ref may name one of its "
+                "values: {port: parameters, where: {label: Share rate}, column: number}.",
+                "'wrap_paragraphs: false' leaves a notes tab's paragraphs each on one line.",
+                "'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle "
+                "total under a summary: =SUM('Summary'!$B$10:$G$10).",
                 "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
                 "under the title rows.",
                 "'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or "
@@ -614,6 +665,8 @@ class WriteExcel:
         for entry in config["sheets"]:
             if entry.get("kind") == "notes":
                 validate_notes_entry(entry)
+            elif entry.get("kind") == "fields":
+                validate_fields_entry(entry)
             else:
                 validate_format_rules(entry)
                 validate_layout(entry)
@@ -633,6 +686,27 @@ class WriteExcel:
                     f"table is named after its tab."
                 )
         validate_table_names([entry for entry in config["sheets"] if entry.get(SHEET_NAME_FROM) is None])
+        for name, change in (config.get("text_styles") or {}).items():
+            if change is not None:
+                validate_style("(the whole workbook)", f"the text style {name!r}", change)
+        for spec in _table_specs(config):
+            blank = spec.get("blank_headings") or ()
+            if blank and spec.get("table") is not None:
+                raise ConfigError(
+                    f"write_excel was given 'blank_headings' with 'table' on tab {spec['sheet']!r}; a spreadsheet table "
+                    f"needs a heading on every column."
+                )
+            across = {
+                rule.get("column") or name
+                for rule in spec.get("formulas") or () if rule.get("across") is not None
+                for name in (rule.get("columns") or [rule.get("column")])
+            }
+            clash = sorted(set(blank) & across)
+            if clash:
+                raise ConfigError(
+                    f"write_excel was given 'blank_headings' {clash} on tab {spec['sheet']!r}, which 'across' formulas match "
+                    f"by their heading; a blank heading would match nothing."
+                )
         skip = config.get("skip_file_when_empty")
         if skip is not None and skip not in _table_ports(config):
             raise ConfigError(
@@ -757,11 +831,20 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
         if spec.get("kind") == "notes":
             validate_notes_columns(spec, frame)
             continue
+        if spec.get("kind") == "fields":
+            validate_fields_columns(spec, frame)
+            continue
         validate_tab_look_columns(spec, frame)
         written = written_columns(spec, frame)
         validate_formatted_columns(spec, written)
         validate_layout_columns(spec, written)
         validate_formula_columns(spec, written)
+        stray = [name for name in spec.get("blank_headings") or () if name not in written.columns]
+        if stray:
+            raise ConfigError(
+                f"write_excel was given 'blank_headings' {stray} on tab {spec['sheet']!r}, which port {spec['port']!r} does not "
+                f"write; it writes: {', '.join(written.columns)}"
+            )
         if spec.get("header_band") is not None:
             validate_band(spec, written, inputs[spec["header_band"]["port"]])
     return plan(config, {port: inputs[port] for port in _ports(config)})
@@ -808,9 +891,18 @@ def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, li
     """
     placements: list[tuple[Mapping[str, Any], Placement]] = []
     for tab in book.tabs:
-        if _left_out(tab) or tab.entry.get("kind") == "notes":
+        if _left_out(tab):
             continue
         for table in _placed(tab):
+            if table.notes:
+                continue
+            if table.fields:
+                from openpyxl.utils import get_column_letter
+
+                # A fields list holds no formula, but a ref may name one of its values, in its second column.
+                letters = {name: get_column_letter(table.left + (name != "label")) for name in table.frame.columns}
+                placements.append((table.spec, Placement(tab.sheet, table.top, table.left, table.frame, table.frame, letters)))
+                continue
             written = written_columns(table.spec, table.frame)
             placements.append((table.spec, Placement(tab.sheet, table.top, table.left, written, table.frame)))
     counts: dict[str, int] = {}
@@ -1018,7 +1110,7 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
                 # Left out entirely, so a template tab of that name does not linger with old figures.
                 workbook.remove(worksheet)
                 continue
-            write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs)
+            write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs, text_styles(config))
             for formula in formulas.get(tab.sheet, ()):
                 cell = worksheet.cell(row=formula.row, column=formula.column)
                 cell.value = f"={formula.text}"

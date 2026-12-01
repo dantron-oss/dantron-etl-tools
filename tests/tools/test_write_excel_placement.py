@@ -22,6 +22,7 @@ import polars as pl
 import pytest
 
 from dantron_etl.authoring import ConfigError, DataError, Ports, run_tool
+from dantron_etl.tools._workbook_layout import stored_width
 from dantron_etl.tools.write_excel import WriteExcel
 
 
@@ -119,7 +120,7 @@ class TestBlocks:
     def test_widest_wins_where_two_tables_share_a_column(self, tmp_path: Path) -> None:
         config = journal(tmp_path / "a.xlsx", widths=[{"column": "account", "width": 30}], blocks=[{"port": "rates", "gap_after_previous": 1, "widths": [{"column": "fee", "width": 12}]}])
         write({"lines": LINES, "rates": RATES}, config)
-        assert tab(tmp_path / "a.xlsx").column_dimensions["A"].width == 30
+        assert tab(tmp_path / "a.xlsx").column_dimensions["A"].width == stored_width(30)
 
     @pytest.mark.parametrize(
         ("block", "says"),
@@ -140,12 +141,9 @@ class TestBlocks:
         config = journal(tmp_path / "a.xlsx", blocks=[{"port": "rates", "at": "G1", "formats": [{"column": "amount", "format": "0"}]}])
         assert "'rates' does not carry" in refusal(ConfigError, {"lines": LINES, "rates": RATES}, config)
 
-    @pytest.mark.parametrize(
-        ("entry", "says"), [({"kind": "notes"}, "notes tab"), ({"sheet": "J *", "sheet_name_from": "account"}, "blocks go on a table tab")]
-    )
-    def test_blocks_on_a_notes_tab_or_one_tab_per_value_are_refused(self, tmp_path: Path, entry: dict[str, Any], says: str) -> None:
-        config = {"path": str(tmp_path / "a.xlsx"), "sheets": [{"port": "lines", "sheet": "J", **entry, "blocks": [{"port": "rates", "at": "G1"}]}]}
-        assert says in refusal(ConfigError, {"lines": LINES, "rates": RATES}, config)
+    def test_blocks_on_one_tab_per_value_are_refused(self, tmp_path: Path) -> None:
+        config = {"path": str(tmp_path / "a.xlsx"), "sheets": [{"port": "lines", "sheet": "J *", "sheet_name_from": "account", "blocks": [{"port": "rates", "at": "G1"}]}]}
+        assert "blocks go on a tab of its own" in refusal(ConfigError, {"lines": LINES, "rates": RATES}, config)
 
     def test_blocks_split_per_file(self, tmp_path: Path) -> None:
         lines = LINES.with_columns(pl.Series("region", ["North", "South"]))

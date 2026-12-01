@@ -23,6 +23,7 @@ from ..authoring import ConfigError, ConfigField, DataError
 TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table", "header",
     "header_styles", "body", "row_styles", "cell_styles", "header_band", "formulas", "formula_tolerance",
+    "blank_headings",
 )
 _CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 _GAP_LIMIT: Final[int] = 1000
@@ -56,7 +57,7 @@ def with_placement(fields: dict[str, ConfigField], text_styles: Sequence[str]) -
                 fields={
                     "at": ConfigField(type="string", description="The cell, such as 'G3'.", required=True, non_empty=True),
                     "text": ConfigField(type="string", description="The text.", required=True),
-                    "style": ConfigField(type="string", description="h1, h2, body, note or warn. Left out, body.", enum=tuple(text_styles)),
+                    "style": ConfigField(type="string", description="h1, h2, body, note, warn or label. Left out, body.", enum=tuple(text_styles)),
                 },
             ),
         ),
@@ -69,11 +70,22 @@ def with_placement(fields: dict[str, ConfigField], text_styles: Sequence[str]) -
                 description="One more table: its port, where it goes, and how it looks.",
                 fields={
                     "port": ConfigField(type="string", description="The input port whose rows make this table.", required=True, non_empty=True),
-                    "at": ConfigField(type="string", description="The cell its headings start at, such as 'G4'.", non_empty=True),
+                    "at": ConfigField(type="string", description="The cell the block starts at, such as 'G4': its title, or its headings.", non_empty=True),
                     "gap_after_previous": ConfigField(
                         type="integer",
                         description="How many blank rows to leave under the table before it; it starts in "
-                        "that table's column.",
+                        "that table's column, or in 'column'.",
+                    ),
+                    "column": ConfigField(
+                        type="string",
+                        description="With 'gap_after_previous': the column the block starts in, such as 'B'. Left "
+                        "out, the column of the table before it.",
+                        non_empty=True,
+                    ),
+                    "title": ConfigField(
+                        type="array",
+                        description="Rows of text above the block, such as a label, in its first column.",
+                        items=fields["title"].items,
                     ),
                     **table_fields,
                 },
@@ -90,10 +102,21 @@ class Placed:
     frame: pl.DataFrame
     top: int
     left: int
+    #: Rows of a block's own title, above its band and headings.
+    title_rows: int = 0
+    #: A notes tab's paragraphs: rows 1 to n of column A, with no headings ('top' is 0).
+    notes: bool = False
+    #: A fields list: label and value rows from 'top' + 1, two columns, with no headings.
+    fields: bool = False
 
     @property
     def band_rows(self) -> int:
         return 1 if self.spec.get("header_band") is not None else 0
+
+    @property
+    def start(self) -> int:
+        """The first row the table takes: its title, its band, or its headings."""
+        return self.top - self.band_rows - self.title_rows
 
 
 # ---------------------------------------------------------------------------
@@ -130,10 +153,9 @@ def validate_placement(entry: Mapping[str, Any]) -> None:
     for index, cell in enumerate(entry.get("cells") or ()):
         cell_at(cell["at"], f"'cells' entry {index + 1} on tab {sheet!r}")
     blocks = entry.get("blocks") or ()
-    if blocks and (entry.get("kind") == "notes" or entry.get("sheet_name_from") is not None):
+    if blocks and entry.get("sheet_name_from") is not None:
         raise ConfigError(
-            f"write_excel was given 'blocks' on tab {sheet!r}, which is "
-            f"{'a notes tab' if entry.get('kind') == 'notes' else 'one tab per value'}; blocks go on a table tab of its own."
+            f"write_excel was given 'blocks' on tab {sheet!r}, which is one tab per value; blocks go on a tab of its own."
         )
     for index, block in enumerate(blocks):
         where = f"'blocks' entry {index + 1} (port {block['port']!r}) on tab {sheet!r}"
@@ -145,6 +167,10 @@ def validate_placement(entry: Mapping[str, Any]) -> None:
             )
         if block.get("at") is not None:
             cell_at(block["at"], where)
+            if block.get("column") is not None:
+                raise ConfigError(f"write_excel was given 'column' with 'at' in {where}; 'at' already names the column.")
+        if block.get("column") is not None:
+            cell_at(f"{block['column']}1", f"'column' of {where}")
         gap = block.get("gap_after_previous")
         if gap is not None and not 0 <= gap <= _GAP_LIMIT:
             raise ConfigError(f"write_excel was given 'gap_after_previous' {gap} in {where}; it must be 0 to {_GAP_LIMIT} rows.")
@@ -161,30 +187,42 @@ def place_tables(entry: Mapping[str, Any], first: pl.DataFrame, blocks: Sequence
     `width_of(spec, frame)` is how many columns a table writes. A block 'gap_after_previous' rows
     under the table before it starts in that table's column, under its last row.
     """
-    if entry.get("at") is not None:
-        top, left = cell_at(entry["at"], "")
+    if entry.get("kind") == "notes":
+        # The paragraphs take rows 1 to n of column A; blocks follow them.
+        placed = [Placed(entry, first, 0, 1, notes=True)]
+    elif entry.get("kind") == "fields":
+        # No headings: the first label is at 'at', or under the title rows.
+        start, left = cell_at(entry["at"], "") if entry.get("at") is not None else (len(entry.get("title") or ()) + 1, 1)
+        placed = [Placed(entry, first, start - 1, left, fields=True)]
     else:
-        top, left = len(entry.get("title") or ()) + 1, 1
-    placed = [_placed(entry, first, top, left)]
+        if entry.get("at") is not None:
+            top, left = cell_at(entry["at"], "")
+        else:
+            top, left = len(entry.get("title") or ()) + 1, 1
+        placed = [_placed(entry, first, top, left, 0)]
     for block, frame in zip(entry.get("blocks") or (), blocks, strict=True):
         spec = block_spec(entry, block)
+        title_rows = len(block.get("title") or ())
         if block.get("at") is not None:
-            top, left = cell_at(block["at"], "")
-            placed.append(_placed(spec, frame, top, left))
+            start, left = cell_at(block["at"], "")
+            placed.append(_placed(spec, frame, start, left, title_rows))
             continue
         before = placed[-1]
-        placed.append(_placed(spec, frame, bottom_of(before) + 1 + block["gap_after_previous"], before.left))
+        left = cell_at(f"{block['column']}1", "")[1] if block.get("column") is not None else before.left
+        placed.append(_placed(spec, frame, bottom_of(before) + 1 + block["gap_after_previous"], left, title_rows))
     return placed
 
 
-def _placed(spec: Mapping[str, Any], frame: pl.DataFrame, top: int, left: int) -> Placed:
-    """A table whose band, if it has one, starts at `top`, so its headings are one row lower."""
+def _placed(spec: Mapping[str, Any], frame: pl.DataFrame, start: int, left: int, title_rows: int) -> Placed:
+    """A table starting at row `start`: its own title rows, then its band if it has one, then its headings."""
     band = 1 if spec.get("header_band") is not None else 0
-    return Placed(spec, frame, top + band, left)
+    return Placed(spec, frame, start + title_rows + band, left, title_rows)
 
 
 def bottom_of(table: Placed) -> int:
     """The last row a table takes: its last data row, or the one empty row a spreadsheet table keeps."""
+    if table.notes or table.fields:
+        return table.top + table.frame.height
     rows = max(table.frame.height, 1 if table.spec.get("table") is not None else 0)
     return table.top + rows
 
@@ -199,10 +237,11 @@ def refuse_overlaps(path: str, sheet: str, entry: Mapping[str, Any], tables: Seq
         row, column = cell_at(cell["at"], "")
         boxes.append((f"the fixed cell {cell['at']}", row, row, column, column))
     for table in tables:
-        width = width_of(table.spec, table.frame)
-        boxes.append(
-            (f"the table from port {table.spec['port']!r}", table.top - table.band_rows, bottom_of(table), table.left, table.left + width - 1)
-        )
+        width = 1 if table.notes else 2 if table.fields else width_of(table.spec, table.frame)
+        what = "the paragraphs" if table.notes else "the fields" if table.fields else f"the table from port {table.spec['port']!r}"
+        # Paragraphs and fields have no heading row: they begin on the row after 'top'.
+        first = table.top + 1 if table.notes or table.fields else table.start
+        boxes.append((what, first, bottom_of(table), table.left, table.left + width - 1))
     for index, (name, top, bottom, left, right) in enumerate(boxes):
         for other, other_top, other_bottom, other_left, other_right in boxes[index + 1 :]:
             if top <= other_bottom and other_top <= bottom and left <= other_right and other_left <= right:

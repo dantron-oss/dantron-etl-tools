@@ -95,9 +95,21 @@ def formula_fields() -> dict[str, ConfigField]:
                             "match": ConfigField(
                                 type="array",
                                 description="The columns to match, named the same on both tables.",
-                                required=True,
                                 non_empty=True,
                                 items=ConfigField(type="string", description="One column to match.", non_empty=True),
+                            ),
+                            "match_this": ConfigField(
+                                type="array",
+                                description="Instead of 'match': this table's columns, matched in order with 'match_other'.",
+                                non_empty=True,
+                                items=ConfigField(type="string", description="One column of this table.", non_empty=True),
+                            ),
+                            "match_other": ConfigField(
+                                type="array",
+                                description="The other table's columns, matched in order with 'match_this', such as "
+                                "['Debit'] for this table's ['account'].",
+                                non_empty=True,
+                                items=ConfigField(type="string", description="One column of the other table.", non_empty=True),
                             ),
                         },
                     ),
@@ -128,8 +140,11 @@ def formula_fields() -> dict[str, ConfigField]:
                     ),
                     "row_total": ConfigField(
                         type="object",
-                        description="The sum of other columns on the same row, such as a total across quarters.",
+                        description="The sum of other columns on the same row, such as a total across quarters; "
+                        "or, with 'port' and 'where', across one row of another table.",
                         fields={
+                            "port": ConfigField(type="string", description="Another table, whose row is added up.", non_empty=True),
+                            "where": ConfigField(type="object", description="With 'port': column and value pairs picking its one row."),
                             "columns": ConfigField(
                                 type="array",
                                 description="The columns to add up.",
@@ -224,10 +239,14 @@ class Placement:
     left: int
     written: pl.DataFrame
     frame: pl.DataFrame
+    #: Each column's letter, where it is not its place in `written`, as in a fields list.
+    letters: Mapping[str, str] | None = None
 
     def letter(self, column: str) -> str:
         from openpyxl.utils import get_column_letter
 
+        if self.letters is not None:
+            return self.letters[column]
         return get_column_letter(self.left + self.written.columns.index(column))
 
     def row(self, index: int) -> int:
@@ -299,6 +318,11 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
             stated = [name for name in ("columns", "type") if rule["row_total"].get(name) is not None]
             if len(stated) != 1:
                 raise ConfigError(f"write_excel was given 'row_total' in {where} with {'both' if stated else 'neither'} of 'columns' and 'type'; give one.")
+            elsewhere = rule["row_total"].get("port"), rule["row_total"].get("where")
+            if (elsewhere[0] is None) != (elsewhere[1] is None):
+                raise ConfigError(f"write_excel was given 'row_total' in {where}: 'port' and 'where' go together.")
+            if elsewhere[0] is not None and elsewhere[0] not in table_ports:
+                raise ConfigError(f"write_excel was given 'row_total' port {elsewhere[0]!r} in {where}, which is not a table this step writes.")
         if kind == "value":
             try:
                 _, used, _ = parse_tree(rule["value"])
@@ -322,6 +346,15 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
                     raise ConfigError(f"write_excel was given a ref {ref['name']!r} to port {ref['port']!r} in {where}, which is not a table this step writes.")
                 if not ref["where"]:
                     raise ConfigError(f"write_excel was given a ref {ref['name']!r} in {where} with an empty 'where'; name the column and value that pick its row.")
+        if kind == "sum_from":
+            source = rule["sum_from"]
+            pairs = source.get("match_this") is not None, source.get("match_other") is not None
+            if (source.get("match") is not None) == any(pairs) or (any(pairs) and not all(pairs)):
+                raise ConfigError(
+                    f"write_excel was given 'sum_from' in {where}: give 'match', or both 'match_this' and 'match_other', never both forms."
+                )
+            if all(pairs) and len(source["match_this"]) != len(source["match_other"]):
+                raise ConfigError(f"write_excel was given 'match_this' and 'match_other' of different lengths in {where}; they pair in order.")
         if kind == "sum_from" and rule["sum_from"]["port"] not in table_ports:
             raise ConfigError(
                 f"write_excel was given 'sum_from' port {rule['sum_from']['port']!r} in {where}, which is not a table "
@@ -427,7 +460,7 @@ def validate_formula_columns(spec: Mapping[str, Any], written: pl.DataFrame) -> 
                 raise ConfigError(f"write_excel was given a formula for {rule['column']!r} on tab {sheet!r} that reads {rule['column']!r} itself.")
             named = {ref["name"] for ref in rule.get("refs") or ()}
             reads.extend(name for name in columns if name not in named)
-        if rule.get("row_total") is not None:
+        if rule.get("row_total") is not None and rule["row_total"].get("port") is None:
             reads.extend(_row_total_columns(rule, written))
         if rule.get("weight") is not None:
             reads.append(rule["weight"])
@@ -476,7 +509,7 @@ def formula_cells(
         elif rule.get("total") is not None:
             texts, results = _totals(table, rule, picked)
         elif rule.get("row_total") is not None:
-            texts, results = _row_totals(table, rule, picked)
+            texts, results = _row_totals(table, rule, picked, tables)
         elif rule.get("terms") is not None:
             texts, results = _terms(table, rule, picked, tables, frames)
         elif rule.get("across") is not None:
@@ -571,8 +604,14 @@ def _row_total_columns(rule: Mapping[str, Any], written: pl.DataFrame) -> list[s
     return [name for name in resolve_rules(written.schema, [{"type": chosen["type"]}]) if name != rule["column"]]
 
 
-def _row_totals(table: Placement, rule: Mapping[str, Any], picked: list[int]) -> tuple[list[str], pl.Series]:
-    """Each row's sum across its columns: =SUM(B9:E9) when they sit side by side, else each listed."""
+def _row_totals(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[str], pl.Series]:
+    """Each row's sum across its columns: =SUM(B9:E9) when they sit side by side, else each listed.
+
+    With 'port' and 'where', the sum is across one row of another table, the same on every row picked.
+    """
+    setting = rule["row_total"]
+    if setting.get("port") is not None:
+        return _other_row_total(table, rule, picked, tables)
     columns = _row_total_columns(rule, table.written)
     if not columns:
         raise ConfigError(f"write_excel was given a 'row_total' for {rule['column']!r} on tab {table.sheet!r} that adds up no column.")
@@ -591,6 +630,37 @@ def _row_totals(table: Placement, rule: Mapping[str, Any], picked: list[int]) ->
     rows = table.written[picked]
     results = rows.select(pl.sum_horizontal(pl.col(name).cast(pl.Float64) for name in columns).alias("__sum"))["__sum"]
     return texts, results
+
+
+def _other_row_total(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[str], pl.Series]:
+    """The sum across one row of another table, picked by 'where': =SUM('Summary'!$B$10:$G$10)."""
+    setting = rule["row_total"]
+    other = tables.get(setting["port"])
+    where = f"the 'row_total' for {rule['column']!r} on tab {table.sheet!r}"
+    if other is None:
+        raise ConfigError(f"write_excel was given {where} over port {setting['port']!r}, which is not one table in this workbook.")
+    columns = _row_total_columns({"row_total": setting, "column": None}, other.written)
+    for name in columns:
+        _numbers_column(other, name, where)
+    found = other.frame.with_row_index("__row").filter(pl.all_horizontal(pl.col(name) == value for name, value in setting["where"].items()))
+    if found.height != 1:
+        raise DataError(
+            f"write_excel was given {where}, whose 'where' {dict(setting['where'])} picks {found.height} rows of port {setting['port']!r}; "
+            f"it must pick exactly one",
+            offending=found.drop("__row"),
+            total=other.frame.height,
+        )
+    index = found["__row"][0]
+    quoted = "'" + other.sheet.replace("'", "''") + "'!"
+    row = other.row(index)
+    positions = sorted(other.written.columns.index(name) for name in columns)
+    if positions == list(range(positions[0], positions[0] + len(positions))):
+        first, last = other.written.columns[positions[0]], other.written.columns[positions[-1]]
+        text = f"SUM({quoted}${other.letter(first)}${row}:${other.letter(last)}${row})"
+    else:
+        text = f"SUM({','.join(f'{quoted}${other.letter(name)}${row}' for name in columns)})"
+    figure = other.written[index].select(pl.sum_horizontal(pl.col(name).cast(pl.Float64) for name in columns))[0, 0]
+    return [text] * len(picked), pl.Series([figure] * len(picked), dtype=pl.Float64)
 
 
 def _totals(table: Placement, rule: Mapping[str, Any], picked: list[int]) -> tuple[list[str], pl.Series]:
@@ -639,19 +709,23 @@ def _sums_from(table: Placement, rule: Mapping[str, Any], picked: list[int], tab
     other = tables.get(source["port"])
     if other is None:
         raise ConfigError(f"write_excel was given 'sum_from' port {source['port']!r} on tab {table.sheet!r}, which is not one table in this workbook.")
-    keys = list(source["match"])
-    for frame, side in ((table.written, f"tab {table.sheet!r}"), (other.written, f"port {source['port']!r}")):
-        missing = [name for name in [*keys, *([source["column"]] if frame is other.written else [])] if name not in frame.columns]
+    keys = list(source.get("match") or source["match_this"])
+    other_keys = list(source.get("match") or source["match_other"])
+    for frame, side, names in (
+        (table.written, f"tab {table.sheet!r}", keys),
+        (other.written, f"port {source['port']!r}", [*other_keys, source["column"]]),
+    ):
+        missing = [name for name in names if name not in frame.columns]
         if missing:
             raise ConfigError(f"write_excel was given 'sum_from' matching on {', '.join(map(repr, missing))}, which {side} does not write.")
     if not other.written.schema[source["column"]].is_numeric():
         raise ConfigError(f"write_excel was given 'sum_from' adding up {source['column']!r} of port {source['port']!r}, which is not numbers.")
-    for key in keys:
-        here, there = table.written.schema[key], other.written.schema[key]
+    for key, other_key in zip(keys, other_keys, strict=True):
+        here, there = table.written.schema[key], other.written.schema[other_key]
         if here != there or not (here == pl.String or here.is_integer() or here == pl.Date):
             raise ConfigError(
-                f"write_excel was given 'sum_from' matching {key!r}, which holds {here} here and {there} on port "
-                f"{source['port']!r}; match on text, whole numbers or dates of one type."
+                f"write_excel was given 'sum_from' matching {key!r} with {other_key!r}, which hold {here} here and {there} on "
+                f"port {source['port']!r}; match on text, whole numbers or dates of one type."
             )
     if other.written.height == 0:
         raise DataError(
@@ -677,7 +751,8 @@ def _sums_from(table: Placement, rule: Mapping[str, Any], picked: list[int], tab
     def folded(frame: pl.DataFrame) -> pl.DataFrame:
         return frame.with_columns(pl.col(key).str.to_lowercase() for key in keys if frame.schema[key] == pl.String)
 
-    sums = folded(other.written).group_by(keys).agg(pl.col(source["column"]).cast(pl.Float64).sum().alias("__sum"))
+    renamed = other.written.select([*(pl.col(there).alias(here) for here, there in zip(keys, other_keys, strict=True)), pl.col(source["column"])])
+    sums = folded(renamed).group_by(keys).agg(pl.col(source["column"]).cast(pl.Float64).sum().alias("__sum"))
     joined = folded(rows).join(sums, on=keys, how="left").sort("__row")
     results = joined["__sum"].fill_null(0.0)
     last = other.row(other.written.height - 1)
@@ -689,7 +764,7 @@ def _sums_from(table: Placement, rule: Mapping[str, Any], picked: list[int], tab
 
     texts = []
     for index in picked:
-        criteria = ",".join(f"{span(key)},{table.letter(key)}{table.row(index)}" for key in keys)
+        criteria = ",".join(f"{span(there)},{table.letter(here)}{table.row(index)}" for here, there in zip(keys, other_keys, strict=True))
         texts.append(f"SUMIFS({span(source['column'])},{criteria})")
     return texts, results
 

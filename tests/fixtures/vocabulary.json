@@ -2418,6 +2418,23 @@
                 "required": false,
                 "type": "boolean"
               },
+              "blank_headings": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
+                  "required": false,
+                  "type": "string"
+                },
+                "non_empty": true,
+                "required": false,
+                "type": "array"
+              },
               "blocks": {
                 "default": null,
                 "enum": null,
@@ -2443,6 +2460,23 @@
                       "non_empty": true,
                       "required": false,
                       "type": "string"
+                    },
+                    "blank_headings": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": {
+                        "default": null,
+                        "enum": null,
+                        "fields": null,
+                        "items": null,
+                        "non_empty": true,
+                        "required": false,
+                        "type": "string"
+                      },
+                      "non_empty": true,
+                      "required": false,
+                      "type": "array"
                     },
                     "body": {
                       "default": null,
@@ -2746,6 +2780,15 @@
                       "required": false,
                       "type": "array"
                     },
+                    "column": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": null,
+                      "non_empty": true,
+                      "required": false,
+                      "type": "string"
+                    },
                     "fit_max_width": {
                       "default": null,
                       "enum": null,
@@ -3036,6 +3079,15 @@
                                 "required": false,
                                 "type": "array"
                               },
+                              "port": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": null,
+                                "non_empty": true,
+                                "required": false,
+                                "type": "string"
+                              },
                               "type": {
                                 "default": null,
                                 "enum": [
@@ -3053,6 +3105,15 @@
                                 "non_empty": false,
                                 "required": false,
                                 "type": "string"
+                              },
+                              "where": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": null,
+                                "non_empty": false,
+                                "required": false,
+                                "type": "object"
                               }
                             },
                             "items": null,
@@ -3087,7 +3148,41 @@
                                   "type": "string"
                                 },
                                 "non_empty": true,
-                                "required": true,
+                                "required": false,
+                                "type": "array"
+                              },
+                              "match_other": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": {
+                                  "default": null,
+                                  "enum": null,
+                                  "fields": null,
+                                  "items": null,
+                                  "non_empty": true,
+                                  "required": false,
+                                  "type": "string"
+                                },
+                                "non_empty": true,
+                                "required": false,
+                                "type": "array"
+                              },
+                              "match_this": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": {
+                                  "default": null,
+                                  "enum": null,
+                                  "fields": null,
+                                  "items": null,
+                                  "non_empty": true,
+                                  "required": false,
+                                  "type": "string"
+                                },
+                                "non_empty": true,
+                                "required": false,
                                 "type": "array"
                               },
                               "port": {
@@ -3785,6 +3880,49 @@
                       "required": false,
                       "type": "object"
                     },
+                    "title": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": {
+                        "default": null,
+                        "enum": null,
+                        "fields": {
+                          "style": {
+                            "default": null,
+                            "enum": [
+                              "h1",
+                              "h2",
+                              "body",
+                              "note",
+                              "warn",
+                              "label"
+                            ],
+                            "fields": null,
+                            "items": null,
+                            "non_empty": false,
+                            "required": false,
+                            "type": "string"
+                          },
+                          "text": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": false,
+                            "required": true,
+                            "type": "string"
+                          }
+                        },
+                        "items": null,
+                        "non_empty": false,
+                        "required": false,
+                        "type": "object"
+                      },
+                      "non_empty": false,
+                      "required": false,
+                      "type": "array"
+                    },
                     "widths": {
                       "default": null,
                       "enum": null,
@@ -4220,7 +4358,8 @@
                         "h2",
                         "body",
                         "note",
-                        "warn"
+                        "warn",
+                        "label"
                       ],
                       "fields": null,
                       "items": null,
@@ -4574,6 +4713,15 @@
                           "required": false,
                           "type": "array"
                         },
+                        "port": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": null,
+                          "non_empty": true,
+                          "required": false,
+                          "type": "string"
+                        },
                         "type": {
                           "default": null,
                           "enum": [
@@ -4591,6 +4739,15 @@
                           "non_empty": false,
                           "required": false,
                           "type": "string"
+                        },
+                        "where": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": null,
+                          "non_empty": false,
+                          "required": false,
+                          "type": "object"
                         }
                       },
                       "items": null,
@@ -4625,7 +4782,41 @@
                             "type": "string"
                           },
                           "non_empty": true,
-                          "required": true,
+                          "required": false,
+                          "type": "array"
+                        },
+                        "match_other": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
+                          "non_empty": true,
+                          "required": false,
+                          "type": "array"
+                        },
+                        "match_this": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
+                          "non_empty": true,
+                          "required": false,
                           "type": "array"
                         },
                         "port": {
@@ -5153,7 +5344,24 @@
                 "default": null,
                 "enum": [
                   "table",
-                  "notes"
+                  "notes",
+                  "fields"
+                ],
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "string"
+              },
+              "label_style": {
+                "default": null,
+                "enum": [
+                  "h1",
+                  "h2",
+                  "body",
+                  "note",
+                  "warn",
+                  "label"
                 ],
                 "fields": null,
                 "items": null,
@@ -5386,7 +5594,8 @@
                         "h2",
                         "body",
                         "note",
-                        "warn"
+                        "warn",
+                        "label"
                       ],
                       "fields": null,
                       "items": null,
@@ -5511,6 +5720,15 @@
                 "non_empty": false,
                 "required": false,
                 "type": "array"
+              },
+              "wrap_paragraphs": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "boolean"
               }
             },
             "items": null,
@@ -5539,6 +5757,790 @@
           "non_empty": false,
           "required": false,
           "type": "string"
+        },
+        "text_styles": {
+          "default": null,
+          "enum": null,
+          "fields": {
+            "body": {
+              "default": null,
+              "enum": null,
+              "fields": {
+                "align": {
+                  "default": null,
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bold": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bottom_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "fill": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_colour": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "italic": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "size": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "number"
+                },
+                "top_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "valign": {
+                  "default": null,
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "wrap": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                }
+              },
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "object"
+            },
+            "h1": {
+              "default": null,
+              "enum": null,
+              "fields": {
+                "align": {
+                  "default": null,
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bold": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bottom_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "fill": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_colour": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "italic": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "size": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "number"
+                },
+                "top_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "valign": {
+                  "default": null,
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "wrap": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                }
+              },
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "object"
+            },
+            "h2": {
+              "default": null,
+              "enum": null,
+              "fields": {
+                "align": {
+                  "default": null,
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bold": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bottom_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "fill": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_colour": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "italic": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "size": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "number"
+                },
+                "top_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "valign": {
+                  "default": null,
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "wrap": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                }
+              },
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "object"
+            },
+            "label": {
+              "default": null,
+              "enum": null,
+              "fields": {
+                "align": {
+                  "default": null,
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bold": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bottom_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "fill": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_colour": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "italic": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "size": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "number"
+                },
+                "top_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "valign": {
+                  "default": null,
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "wrap": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                }
+              },
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "object"
+            },
+            "note": {
+              "default": null,
+              "enum": null,
+              "fields": {
+                "align": {
+                  "default": null,
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bold": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bottom_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "fill": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_colour": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "italic": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "size": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "number"
+                },
+                "top_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "valign": {
+                  "default": null,
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "wrap": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                }
+              },
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "object"
+            },
+            "warn": {
+              "default": null,
+              "enum": null,
+              "fields": {
+                "align": {
+                  "default": null,
+                  "enum": [
+                    "left",
+                    "center",
+                    "right"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bold": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "bottom_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "fill": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_colour": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "italic": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                },
+                "size": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "number"
+                },
+                "top_border": {
+                  "default": null,
+                  "enum": [
+                    "thin",
+                    "medium",
+                    "thick"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "valign": {
+                  "default": null,
+                  "enum": [
+                    "top",
+                    "center",
+                    "bottom"
+                  ],
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "wrap": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": false,
+                  "required": false,
+                  "type": "boolean"
+                }
+              },
+              "items": null,
+              "non_empty": false,
+              "required": false,
+              "type": "object"
+            }
+          },
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "object"
         }
       },
       "input_ports": "from config",

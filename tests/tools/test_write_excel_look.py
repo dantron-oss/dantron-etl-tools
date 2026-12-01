@@ -25,6 +25,7 @@ import polars as pl
 import pytest
 
 from dantron_etl.authoring import ConfigError, DataError, Ports, run_tool
+from dantron_etl.tools._workbook_layout import stored_width
 from dantron_etl.tools.write_excel import WriteExcel
 
 
@@ -213,9 +214,9 @@ class TestTabSettings:
         frame = pl.DataFrame({"note": ["x" * 200], "code": ["A"]})
         write({"p": frame}, one_tab(tmp_path / "a.xlsx", fit_widths=True, fit_max_width=20))
         write({"p": frame}, one_tab(tmp_path / "b.xlsx", fit_widths=True))
-        assert sheet(tmp_path / "a.xlsx").column_dimensions["A"].width == 20
-        assert sheet(tmp_path / "b.xlsx").column_dimensions["A"].width == 60
-        assert sheet(tmp_path / "a.xlsx").column_dimensions["B"].width < 20
+        assert sheet(tmp_path / "a.xlsx").column_dimensions["A"].width == stored_width(20)
+        assert sheet(tmp_path / "b.xlsx").column_dimensions["A"].width == stored_width(60)
+        assert sheet(tmp_path / "a.xlsx").column_dimensions["B"].width < stored_width(20)
 
 
 class TestOmitWhenEmpty:

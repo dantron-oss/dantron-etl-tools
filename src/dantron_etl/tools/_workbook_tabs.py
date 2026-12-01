@@ -26,12 +26,13 @@ TEXT_STYLES: Final[Mapping[str, Mapping[str, Any]]] = {
     "body": {},
     "note": {"italic": True, "font_colour": "#595959"},
     "warn": {"bold": True, "font_colour": "#9C0006"},
+    "label": {"bold": True},
 }
 #: How wide a notes tab's one column is, in characters.
 _NOTES_WIDTH: Final[float] = 100
 #: The settings a notes tab may take. Everything else is about a table, and a notes tab has none.
 NOTES_SETTINGS: Final[frozenset[str]] = frozenset(
-    {"port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines"}
+    {"port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells", "wrap_paragraphs"}
 )
 
 
@@ -40,31 +41,49 @@ def first_data_row(entry: Mapping[str, Any]) -> int:
     return len(entry.get("title") or ()) + 1
 
 
+def text_styles(config: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """The named text styles, with the workbook's own changes to them laid over the defaults."""
+    changes = config.get("text_styles") or {}
+    return {
+        name: {**style, **{key: value for key, value in (changes.get(name) or {}).items() if value is not None}}
+        for name, style in TEXT_STYLES.items()
+    }
+
+
 def write_planned_tab(
     worksheet: Any,
     entry: Mapping[str, Any],
     tables: Sequence[Placed],
     names: Mapping[str, str | None],
     frames: Mapping[str, pl.DataFrame],
+    styles: Mapping[str, Mapping[str, Any]] = TEXT_STYLES,
 ) -> None:
-    """Write one tab of a planned workbook: a notes tab, or title rows, fixed cells and tables.
+    """Write one tab of a planned workbook: notes paragraphs or title rows, fixed cells, and tables.
 
-    `tables` are placed already; `names` holds each table's spreadsheet-table name by port; `frames`
-    holds every port, for the header bands.
+    `tables` are placed already, a notes tab's paragraphs first; `names` holds each table's
+    spreadsheet-table name by port; `frames` holds every port, for the header bands; `styles` the
+    named text styles.
     """
     if entry.get("kind") == "notes":
-        _write_notes(worksheet, entry, tables[0].frame)
-        return
+        _write_notes(worksheet, entry, tables[0].frame, styles)
+        tables = tables[1:]
+    elif entry.get("kind") == "fields":
+        _write_fields(worksheet, entry, tables[0], styles)
+        tables = tables[1:]
     for row, line in enumerate(entry.get("title") or (), start=1):
-        apply_style(write_text(worksheet, row, 1, line["text"]), TEXT_STYLES[line.get("style") or "body"])
+        apply_style(write_text(worksheet, row, 1, line["text"]), styles[line.get("style") or "body"])
     for cell in entry.get("cells") or ():
         row, column = cell_at(cell["at"], "")
-        apply_style(write_text(worksheet, row, column, cell["text"]), TEXT_STYLES[cell.get("style") or "body"])
+        apply_style(write_text(worksheet, row, column, cell["text"]), styles[cell.get("style") or "body"])
     for table in tables:
         spec, frame = table.spec, table.frame
+        for offset, line in enumerate(spec.get("title") or () if table.title_rows else ()):
+            apply_style(write_text(worksheet, table.start + offset, table.left, line["text"]), styles[line.get("style") or "body"])
         written = written_columns(spec, frame)
         # Values and number formats first; then layout and styles, which must never change either.
         write_tab(worksheet, written, format_rules(spec), table.top, table.left)
+        for name in spec.get("blank_headings") or ():
+            worksheet.cell(row=table.top, column=table.left + written.columns.index(name)).value = None
         apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
         lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
         style_tab(worksheet, written, frame, spec, table.top, table.left)
@@ -72,21 +91,89 @@ def write_planned_tab(
             write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
 
 
-def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
+def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, styles: Mapping[str, Mapping[str, Any]]) -> None:
     """One paragraph per row in column A, wrapped, in the row's style; a missing text is a blank line."""
     from openpyxl.styles import Alignment
 
-    worksheet.column_dimensions["A"].width = _NOTES_WIDTH
+    from ._workbook_layout import stored_width
+
+    worksheet.column_dimensions["A"].width = stored_width(_NOTES_WIDTH)
     font = entry.get("font")
-    styles = frame["style"].to_list() if "style" in frame.columns else [None] * frame.height
-    for row, (text, style) in enumerate(zip(frame["text"].to_list(), styles, strict=True), start=1):
+    per_row = frame["style"].to_list() if "style" in frame.columns else [None] * frame.height
+    for row, (text, style) in enumerate(zip(frame["text"].to_list(), per_row, strict=True), start=1):
         cell = write_text(worksheet, row, 1, text)
         if font is not None:
             apply_style(cell, {"font_name": font.get("name"), "size": font.get("size")})
-        apply_style(cell, TEXT_STYLES[style or "body"])
-        cell.alignment = Alignment(wrap_text=True, vertical="top")
+        apply_style(cell, styles[style or "body"])
+        if entry.get("wrap_paragraphs") is not False:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
     if entry.get("gridlines") is False:
         worksheet.sheet_view.showGridLines = False
+
+
+FIELD_VALUES: Final[Mapping[str, str]] = {"text": "text", "number": "numbers", "date": "dates"}
+#: The settings a fields list may take.
+FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs"}) | {"title", "at", "label_style"}
+
+
+def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, styles: Mapping[str, Mapping[str, Any]]) -> None:
+    """One label and one value per row: the value from whichever of 'text', 'number', 'date' the row fills."""
+    frame = table.frame
+    values = [name for name in FIELD_VALUES if name in frame.columns]
+    formats = frame["format"].to_list() if "format" in frame.columns else [None] * frame.height
+    font = entry.get("font")
+    for index, row in enumerate(frame.iter_rows(named=True)):
+        at = table.top + 1 + index
+        label = write_text(worksheet, at, table.left, row["label"])
+        value_name = next(name for name in values if row[name] is not None)
+        value = row[value_name]
+        cell = write_text(worksheet, at, table.left + 1, value) if value_name == "text" else worksheet.cell(row=at, column=table.left + 1, value=value)
+        if font is not None:
+            for each in (label, cell):
+                apply_style(each, {"font_name": font.get("name"), "size": font.get("size")})
+        apply_style(label, styles[entry.get("label_style") or "body"])
+        code = formats[index] or ("yyyy-mm-dd" if value_name == "date" else None)
+        if code is not None:
+            cell.number_format = code
+    if entry.get("gridlines") is False:
+        worksheet.sheet_view.showGridLines = False
+
+
+def validate_fields_entry(entry: Mapping[str, Any]) -> None:
+    """Refuse a setting a fields list cannot use, naming it."""
+    stray = sorted(name for name, value in entry.items() if value is not None and name not in FIELDS_SETTINGS)
+    if stray:
+        raise ConfigError(
+            f"write_excel was given {', '.join(map(repr, stray))} on the fields list {entry['sheet']!r}; a fields list is "
+            f"labels and values, not a table, so it takes only {', '.join(sorted(FIELDS_SETTINGS - {'port', 'sheet', 'kind'}))}."
+        )
+
+
+def validate_fields_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
+    """Refuse a fields port without a text 'label', with no value column or a wrongly typed one, or
+    with a row holding no value or two."""
+    sheet, port = entry["sheet"], entry["port"]
+    if "label" not in frame.columns or frame.schema["label"] != pl.String:
+        raise ConfigError(f"write_excel needs a text column 'label' on port {port!r} for the fields list {sheet!r}; it carries: {', '.join(frame.columns)}")
+    values = [name for name in FIELD_VALUES if name in frame.columns]
+    stray = [name for name in frame.columns if name not in ("label", "format", *FIELD_VALUES)]
+    if not values or stray:
+        raise ConfigError(
+            f"write_excel needs port {port!r}, for the fields list {sheet!r}, to carry 'label', one or more of 'text', 'number' "
+            f"and 'date', and optionally 'format'; it carries: {', '.join(frame.columns)}"
+        )
+    checks = {"text": lambda d: d == pl.String, "number": lambda d: d.is_numeric(), "date": lambda d: d == pl.Date, "format": lambda d: d == pl.String}
+    for name in [*values, *(["format"] if "format" in frame.columns else [])]:
+        if not checks[name](frame.schema[name]):
+            raise ConfigError(f"write_excel needs column {name!r} on port {port!r} for the fields list {sheet!r} to hold {FIELD_VALUES.get(name, 'text')}; it holds {frame.schema[name]}")
+    filled = pl.sum_horizontal(pl.col(name).is_not_null().cast(pl.Int32) for name in values)
+    wrong = frame.filter(filled != 1)
+    if wrong.height:
+        raise DataError(
+            f"write_excel needs each row of the fields list {sheet!r} to fill exactly one of {', '.join(map(repr, values))}; some fill none or several",
+            offending=wrong,
+            total=frame.height,
+        )
 
 
 def validate_notes_entry(entry: Mapping[str, Any]) -> None:

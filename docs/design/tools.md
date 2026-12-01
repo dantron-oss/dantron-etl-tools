@@ -328,6 +328,12 @@ SUMIFS, some times a rate) is fixed by the library, so no formula text comes fro
 keeps the check against the flow's figure. A line's text is flattened, -(t1)-(t2-(t3)) written
 -t1-t2+t3: the same value, and the readers check the value and the SUMIFS inside, not the brackets.
 
+**A width is what the reader sees.** A spreadsheet stores a column's width with a few pixels of
+padding, so a column stored as 14 shows 13.29 characters. openpyxl writes the number it is given;
+xlsxwriter and pandas add the padding. Compared with a workbook pandas wrote, every column came out
+about five pixels narrower. A stated or fitted width now counts the characters shown, and the padding
+is added when it is stored: 14 is stored as 14.71, as those libraries store it.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 

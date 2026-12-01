@@ -7,6 +7,31 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-01
+
+What rebuilding real workbooks on 0.14.0 showed was still needed, and two fixes
+to column widths. Column widths in every workbook change slightly: see Fixed.
+
+### Added
+
+- **write_excel layout and formulas:** `blank_headings` leaves a column's
+  heading empty; `sum_from` pairs differently named columns with `match_this` and `match_other`;
+  a notes tab takes blocks under its paragraphs; a block placed `gap_after_previous` rows down
+  takes its own `column` and `title` rows, so a labelled block follows a table of any length; and
+  `text_styles` changes the named styles (h1, h2, body, note, warn) for a workbook.
+- **write_excel lists and totals:** `kind: fields` writes a list
+  of labels and values each of its own type and format, which a formula can reference; a `label`
+  text style; `wrap_paragraphs: false` on a notes tab; and `row_total` across one row of another
+  table, picked by `port` and `where`.
+
+### Fixed
+
+- **A width below 13 was written as 13.** Since 0.14.0, any stated or fitted width under 13
+  characters came out 13 wide. It is written as given.
+- **Column widths are the characters shown.** A width of 14 now shows 14 characters, stored as
+  14.71 as xlsxwriter and pandas store it. Before, every stated or fitted column showed about 0.7
+  of a character less than asked.
+
 ## [0.14.0] - 2026-12-01
 
 Pipelines can now produce their finished deliverables themselves: styled and laid-out workbooks
@@ -677,7 +702,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.11.3...v0.12.0
