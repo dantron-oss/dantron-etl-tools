@@ -29,16 +29,82 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Set this width on every column of this type. |
 | `sheets[].widths[].column` | string | optional |  | Set this width on this one column; it beats any rule about the column's type. |
 | `sheets[].widths[].width` | number | required |  | The width, in characters: more than 0, at most 255. |
-| `sheets[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide. |
+| `sheets[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide, or 'fit_max_width'. |
+| `sheets[].fit_max_width` | number | optional |  | With 'fit_widths': the widest a fitted column gets, in characters. Left out, 60. |
 | `sheets[].wrap` | array | optional |  | Columns whose text wraps onto several lines, one rule per entry, each for a type or one column. |
 | `sheets[].wrap[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Wrap every column of this type. |
 | `sheets[].wrap[].column` | string | optional |  | Wrap this one column. |
 | `sheets[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
 | `sheets[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
 | `sheets[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
-| `sheets[].header` | object | optional |  | How the headings look: bold, a font size, or both. |
-| `sheets[].header.bold` | boolean | optional |  | Whether the headings are bold. |
-| `sheets[].header.size` | number | optional |  | The headings' font size in points: at least 1, at most 409. |
+| `sheets[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
+| `sheets[].header.bold` | boolean | optional |  | Bold text. |
+| `sheets[].header.italic` | boolean | optional |  | Italic text. |
+| `sheets[].header.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].header.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].header.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].header.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].header.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].header.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].font` | object | optional |  | The font of every written cell on the tab, headings included. |
+| `sheets[].font.name` | string | optional |  | The font's name, such as 'Arial'. |
+| `sheets[].font.size` | number | optional |  | The size in points: at least 1, at most 409. |
+| `sheets[].body` | object | optional |  | A style for every data cell on the tab, such as {border: thin} for a boxed grid. A row or cell style beats it. |
+| `sheets[].body.bold` | boolean | optional |  | Bold text. |
+| `sheets[].body.italic` | boolean | optional |  | Italic text. |
+| `sheets[].body.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].body.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].body.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].body.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].body.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].body.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].header_styles` | array | optional |  | Heading styles for one column, or every column of a type. Each beats 'header' for its headings. |
+| `sheets[].header_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style the heading of every column of this type. |
+| `sheets[].header_styles[].column` | string | optional |  | Style this one column's heading. |
+| `sheets[].header_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].header_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].header_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].header_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].header_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].header_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].header_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].header_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].header_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].freeze` | string | optional |  | Keep the rows above and the columns left of this cell in view while scrolling, such as 'A2' for the heading row or 'B2' for the heading row and the first column. |
+| `sheets[].autofilter` | boolean | optional |  | Put filter dropdowns on the headings without making a table. |
+| `sheets[].gridlines` | boolean | optional |  | Set false to hide the grey lines between cells on this tab. |
+| `sheets[].row_styles` | array | optional |  | Styles for whole rows, each applied where a true/false column is true. |
+| `sheets[].row_styles[].when` | string | required |  | A true/false column. The style goes on rows where it is true. The column itself is not written to the tab. |
+| `sheets[].row_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].row_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].row_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].row_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].row_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].row_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].row_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].row_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].row_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].row_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].cell_styles` | array | optional |  | Styles for one column, or every column of a type, optionally only where a true/false column is true. |
+| `sheets[].cell_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style every column of this type. |
+| `sheets[].cell_styles[].column` | string | optional |  | Style this one column. |
+| `sheets[].cell_styles[].when` | string | optional |  | A true/false column. Left out, every row's cell is styled. The column itself is not written to the tab. |
+| `sheets[].cell_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].cell_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].cell_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].cell_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].cell_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].cell_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].cell_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].cell_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Needs exactly one sheet entry. Left out, one workbook. |
@@ -90,7 +156,25 @@ More on some settings:
 - A table has no colour style unless a built-in style is named.
 - A table on a port with no rows covers the headings and one empty row, the smallest table a spreadsheet accepts.
 - Two tables with the same name, ignoring case, are refused. So is a table name the template already uses on a tab this step does not replace. A replaced tab loses its old table.
-- 'header' makes the headings bold, a given size, or both. Anything it does not set keeps the cell's own font.
+- 'header' styles the heading row: bold, italic, size, font_colour, fill, border, top_border, bottom_border, align and wrap. Anything it does not set stays as it was. Colours are written '#RRGGBB', such as '#DDEBF7'.
+- 'font' sets the font name and size of every written cell, headings included. A size in 'header' beats it for the headings.
+- 'row_styles' styles whole rows where a true/false column is true, such as a total row: {when: is_total, bold: true, top_border: thin}. Make the column in the flow, such as with formula. Nothing is decided from a value or a column's name.
+- 'cell_styles' styles one column, or every column of a type, on every row or only where a true/false 'when' column is true.
+- A column named in 'when' only picks rows. It is not written to the tab.
+- 'body' styles every data cell on the tab, such as {border: thin} to box a grid. A row or cell style beats it for a property both set.
+- 'header_styles' styles the heading of one column, or of every column of a type, such as a yellow heading over added columns. It beats 'header' for those headings.
+- A null in a 'when' column is not true, so that row is not styled, as with filter.
+- A cell style beats a row style for a property both set, a column rule beats a type rule, and a rule with 'when' beats one without: black by default, red where negative.
+- Two rules on the same cells may set one property two ways when different columns pick them, such as a verdict green where 'is_pass' and red where 'is_fail'. A row where both are true stops the run, naming the rows, since it could take either. Two such rules picked by the same column are refused outright.
+- 'freeze' keeps the rows above and the columns left of a cell in view: 'A2' keeps the heading row, 'B2' the heading row and the first column.
+- 'autofilter' puts filter dropdowns on the headings without making a table. It cannot be used with 'table', which has its own.
+- 'gridlines: false' hides the grey lines between cells on the tab.
+- 'fit_max_width' changes the widest a fitted column gets, 60 when left out.
+- No style changes a value or a number format.
+- 'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, and removes a template tab of that name so last run's figures do not linger. Left out, an empty port stops the run, or writes headings only with 'allow_empty'.
+- A workbook needs a tab, so 'omit_when_empty' is refused on the only tab of a workbook with no template, and a run where every tab would be left out is stopped.
+- The same rows and settings always give the same file, byte for byte: the moment of saving is not recorded in it. A changed file always means changed content.
+- To add this month to last month's workbook, read last month's tab with read_excel, add this month's rows in the flow with union, and write the whole tab again. Never use last month's output as the template: whatever this run does not write would linger in it.
 - file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet entry names, laid out the same way. The column names the file and is not written.
 - Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
 - A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
@@ -214,6 +298,62 @@ Rows out:
 The Figures tab becomes a table called 'Figures', with filter dropdowns on bold headings, and each column fits its heading or its longest figure as shown. The Notes tab has one column 100 characters wide, a bold 14-point heading as its title, and wrapped paragraphs. The values and number formats are the same as without these settings.
 
 ## Example 4
+
+a payments tab styled as a finished deliverable, with its total row in bold
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/payments.xlsx'
+  sheets:
+  - port: payments
+    sheet: Payments
+    formats:
+    - column: amount
+      format: '#,##0.00'
+    font:
+      name: Arial
+      size: 10
+    header:
+      bold: true
+      fill: '#DDEBF7'
+      border: thin
+      align: center
+    header_styles:
+    - column: period
+      fill: '#FFFF00'
+    body:
+      border: thin
+    freeze: A2
+    autofilter: true
+    gridlines: false
+    fit_widths: true
+    fit_max_width: 40
+    row_styles:
+    - when: is_total
+      bold: true
+      top_border: thin
+    cell_styles:
+    - column: amount
+      when: is_negative
+      font_colour: '#9C0006'
+```
+
+Rows in:
+
+`payments`
+
+| partner | period | amount | is_total | is_negative |
+|---|---|---|---|---|
+| Partner A | 2026-11 | 1250.0 | false | false |
+| Partner B | 2026-11 | -40.0 | false | true |
+| Total | null | 1210.0 | true | false |
+
+Rows out:
+
+The headings are bold on a pale blue fill with a thin border, the period heading yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is boxed with a thin border. The Total row is bold with a line above it, and the negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they are not written: the tab has three columns. The values and formats are as without the styles.
+
+## Example 5
 
 write one workbook per region, each with the same tab
 

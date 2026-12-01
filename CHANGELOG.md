@@ -7,6 +7,27 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **write_excel styles a tab the way a finished deliverable looks.** On a sheet entry: `font`
+  for every cell; a fuller `header` (fill, border, colour, alignment, wrapping, beside bold and
+  size); `row_styles` to style whole rows where a true/false column is true, such as a bold total
+  row; `cell_styles` for one column or every column of a type, on every row or only where a
+  true/false column is true; `body` for every data cell, such as a thin box border;
+  `header_styles` for one column's heading; `freeze`, `autofilter` and `gridlines`; and `fit_max_width` to change
+  the 60-character cap of `fit_widths`. A column that only picks styled rows is not written. No
+  style changes a value or a number format.
+- **`omit_when_empty` leaves a tab out when its port has no rows.** It is off by default: an empty
+  port still stops the run, or writes headings with `allow_empty`. A template tab of that name is
+  removed rather than kept with old figures.
+
+### Changed
+
+- **write_excel writes the same bytes for the same rows.** The moment of saving is no longer
+  recorded in the file, so a rerun on unchanged data gives an identical workbook, and a changed
+  file always means changed content. A new workbook no longer records when it was created; one
+  built from a template keeps the template's date.
+
 ## [0.13.0] - 2026-11-30
 
 `join` can pair every row with every row, with `how: cross`. Existing pipelines run as before.

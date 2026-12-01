@@ -5,7 +5,6 @@ Layout runs after the cells are written and never changes a value or a number fo
 
 import re
 from collections.abc import Mapping, Sequence
-from copy import copy
 from typing import Any, Final
 
 import polars as pl
@@ -32,25 +31,10 @@ def lay_out_tab(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any]) -
     Each step sets a font, a width, an alignment or a table, never a value or a number format.
     `TestLayoutNeverTouchesAFigure` fails if that stops being true.
     """
-    header = entry.get("header")
-    if header is not None:
-        _style_headings(worksheet, frame.width, header)
     _set_widths(worksheet, frame, entry)
     _wrap_columns(worksheet, frame, entry.get("wrap") or ())
     if entry.get("table") is not None:
         _add_table(worksheet, frame, entry)
-
-
-def _style_headings(worksheet: Any, width: int, header: Mapping[str, Any]) -> None:
-    """Make the heading row bold, a stated size, or both. A setting not stated keeps the cell's font."""
-    for index in range(1, width + 1):
-        cell = worksheet.cell(row=1, column=index)
-        font = copy(cell.font)
-        if header.get("bold") is not None:
-            font.b = header["bold"]
-        if header.get("size") is not None:
-            font.sz = header["size"]
-        cell.font = font
 
 
 def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any]) -> None:
@@ -68,20 +52,22 @@ def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, f
     """The width 'fit_widths' gives each column.
 
     A column is as wide as its heading or its longest value as shown, whichever is longer. Then it
-    gets room either side, and it is never wider than the cap.
+    gets room either side, and it is never wider than the cap: 'fit_max_width', or 60.
 
     The heading is measured at its own font size, so a 14-point heading takes more room than an
     11-point one. On a table, each heading also needs room for its filter button.
     """
     formats = column_formats(frame.schema, format_rules(entry))
-    heading_size = (entry.get("header") or {}).get("size") or _DEFAULT_FONT_SIZE
-    button = _FILTER_BUTTON if entry.get("table") is not None else 0
+    body_size = (entry.get("font") or {}).get("size") or _DEFAULT_FONT_SIZE
+    heading_size = (entry.get("header") or {}).get("size") or body_size
+    button = _FILTER_BUTTON if entry.get("table") is not None or entry.get("autofilter") else 0
+    cap = entry.get("fit_max_width") or _FIT_CAP
 
     widths: dict[str, float] = {}
     for name in frame.columns:
         heading = len(name) * heading_size / _DEFAULT_FONT_SIZE + button
-        longest = max(heading, _longest_shown(frame[name], formats[name]))
-        widths[name] = min(longest + _FIT_PADDING, _FIT_CAP)
+        shown = _longest_shown(frame[name], formats[name]) * body_size / _DEFAULT_FONT_SIZE
+        widths[name] = min(max(heading, shown) + _FIT_PADDING, cap)
     return widths
 
 

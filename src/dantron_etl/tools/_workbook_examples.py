@@ -113,6 +113,55 @@ def laid_out_example() -> WorkedExample:
     )
 
 
+_STYLED_PATH: Final[str] = f"{SCRATCH_TOKEN}/payments.xlsx"
+
+
+def styled_tab_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a payments tab styled as a finished deliverable, with its total row in bold",
+        configuration={
+            "path": _STYLED_PATH,
+            "sheets": [
+                {
+                    "port": "payments",
+                    "sheet": "Payments",
+                    "formats": [{"column": "amount", "format": "#,##0.00"}],
+                    "font": {"name": "Arial", "size": 10},
+                    "header": {"bold": True, "fill": "#DDEBF7", "border": "thin", "align": "center"},
+                    "header_styles": [{"column": "period", "fill": "#FFFF00"}],
+                    "body": {"border": "thin"},
+                    "freeze": "A2",
+                    "autofilter": True,
+                    "gridlines": False,
+                    "fit_widths": True,
+                    "fit_max_width": 40,
+                    "row_styles": [{"when": "is_total", "bold": True, "top_border": "thin"}],
+                    "cell_styles": [{"column": "amount", "when": "is_negative", "font_colour": "#9C0006"}],
+                }
+            ],
+        },
+        explanation="The headings are bold on a pale blue fill with a thin border, the period heading "
+        "yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is "
+        "boxed with a thin border. The Total row is bold with a line above it, and the "
+        "negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they "
+        "are not written: the tab has three columns. The values and formats are as without the styles.",
+        inputs=Ports(
+            {
+                "payments": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B", "Total"],
+                        "period": ["2026-11", "2026-11", None],
+                        "amount": [1250.0, -40.0, 1210.0],
+                        "is_total": [False, False, True],
+                        "is_negative": [False, True, False],
+                    }
+                )
+            }
+        ),
+        outputs=Ports(),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 

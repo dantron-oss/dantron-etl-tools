@@ -1363,6 +1363,16 @@ class TestRefusalsAboutTheFrames:
 # ---------------------------------------------------------------------------
 
 
+# The workbook is saved once, into memory, and those bytes are written to 'path' with the save
+# time taken out, so a rerun gives the same file. The tab contents read back below prove the bytes
+# written to 'path' are that one saved book.
+_IN_MEMORY = "memory"
+
+
+def _saved_to(filename: Any) -> str:
+    return str(filename) if isinstance(filename, (str, Path)) else _IN_MEMORY
+
+
 class TestOneLoadAndOneSave:
     """The reason this is one tool rather than one step per tab, pinned rather than asserted in prose."""
 
@@ -1385,7 +1395,7 @@ class TestOneLoadAndOneSave:
         original = openpyxl.workbook.workbook.Workbook.save
 
         def counting_save(self: Any, filename: Any) -> Any:
-            saves.append(str(filename))
+            saves.append(_saved_to(filename))
             return original(self, filename)
 
         monkeypatch.setattr(openpyxl.workbook.workbook.Workbook, "save", counting_save)
@@ -1399,7 +1409,7 @@ class TestOneLoadAndOneSave:
             },
         )
 
-        assert saves == [str(target)], f"the pack was saved {len(saves)} time(s), and never to anywhere else"
+        assert saves == [_IN_MEMORY], f"the pack was saved {len(saves)} time(s), and never to anywhere else"
         assert _tab_names(target) == ["Notes", "Summary", *tabs]
 
     def test_a_pack_is_loaded_once_as_well_as_saved_once_and_the_delivered_tabs_are_the_ones_written(
@@ -1439,7 +1449,7 @@ class TestOneLoadAndOneSave:
             return original_load(filename, *args, **kwargs)
 
         def counting_save(self: Any, filename: Any) -> Any:
-            saves.append(str(filename))
+            saves.append(_saved_to(filename))
             return original_save(self, filename)
 
         monkeypatch.setattr(openpyxl, "load_workbook", counting_load)
@@ -1469,15 +1479,15 @@ class TestOneLoadAndOneSave:
 
         monkeypatch.undo()
 
-        assert from_a_template == ([str(template)], [str(target)]), (
+        assert from_a_template == ([str(template)], [_IN_MEMORY]), (
             f"a run from a template opened {len(from_a_template[0])} workbook(s) and saved "
             f"{len(from_a_template[1])}; it opens the template once and saves the pack once"
         )
-        assert from_nothing == ([], [str(plain)]), (
+        assert from_nothing == ([], [_IN_MEMORY]), (
             f"a run with no template and no pack yet opened {len(from_nothing[0])} workbook(s); "
             f"there is nothing to open"
         )
-        assert over_a_pack == ([], [str(plain)]), "with no template, the file already at 'path' is never opened"
+        assert over_a_pack == ([], [_IN_MEMORY]), "with no template, the file already at 'path' is never opened"
         assert _tab_names(target) == ["Notes", "Summary", *tabs]
         assert _read_back(target, "Third")["code"].to_list() == ["c", "c", "c"], (
             "the delivered pack is not the workbook the tabs were written into"
@@ -1518,7 +1528,11 @@ class TestWriteExcelInTheCatalog:
         assert entry is not None and entry.type == "object", "a sheet entry has a declared shape"
         assert entry.fields is not None
         # 'formats' is the third member, and its own shape is pinned where it is argued, below.
-        assert set(entry.fields) == {"port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "wrap", "table", "header"}
+        assert set(entry.fields) == {
+            "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
+            "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
+            "body", "header_styles",
+        }
         assert entry.fields["port"].required is True and entry.fields["port"].non_empty is True
         assert entry.fields["sheet"].required is True and entry.fields["sheet"].non_empty is True
         assert entry.fields["allow_empty"].type == "boolean" and entry.fields["allow_empty"].required is False
@@ -2480,7 +2494,11 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         entry = template["sheets"].items
 
         assert entry is not None and entry.fields is not None
-        assert set(entry.fields) == {"port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "wrap", "table", "header"}
+        assert set(entry.fields) == {
+            "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
+            "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
+            "body", "header_styles",
+        }
 
         formats = entry.fields["formats"]
         assert formats.type == "array"
