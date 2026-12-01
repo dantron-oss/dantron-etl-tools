@@ -2510,7 +2510,7 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         rule = formats.items
         assert rule is not None and rule.type == "object", "a rule has a declared shape"
         assert rule.fields is not None
-        assert set(rule.fields) == {"type", "column", "format"}
+        assert set(rule.fields) == {"type", "column", "format", "when"}
         assert rule.fields["type"].required is False, "exactly one of type and column is a cross-field rule"
         assert rule.fields["column"].required is False
         assert rule.fields["format"].required is True and rule.fields["format"].non_empty is True

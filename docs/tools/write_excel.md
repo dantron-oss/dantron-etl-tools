@@ -31,6 +31,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
 | `sheets[].formats[].column` | string | optional |  | Apply the format to this one column. It beats a rule about the column's type. |
 | `sheets[].formats[].format` | string | required |  | The spreadsheet's format code, such as '#,##0.00' for money or '0.0%' for a percentage. |
+| `sheets[].formats[].when` | string | optional |  | A true/false column: the format holds only on rows where it is true, and beats a rule without 'when' there. The column is not written. |
 | `sheets[].widths` | array | optional |  | Column widths, one rule per entry, each for a type or one column. Left out, no width is set. |
 | `sheets[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Set this width on every column of this type. |
 | `sheets[].widths[].column` | string | optional |  | Set this width on this one column; it beats any rule about the column's type. |
@@ -117,7 +118,10 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
 | `sheets[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
-| `sheets[].formulas[].column` | string | required |  | The column whose cells get the formula. |
+| `sheets[].formulas[].column` | string | optional |  | The column whose cells get the formula. |
+| `sheets[].formulas[].columns` | array | optional |  | Instead of 'column': several columns, each getting the formula in its own cells. |
+| `sheets[].formulas[].columns[]` | string | optional |  | One column. |
+| `sheets[].formulas[].column_type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Instead of 'column': every column of this type, such as Float64 for the columns a cross_tab made. |
 | `sheets[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
 | `sheets[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
 | `sheets[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
@@ -127,7 +131,37 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
 | `sheets[].formulas[].sum_from.match` | array | required |  | The columns to match, named the same on both tables. |
 | `sheets[].formulas[].sum_from.match[]` | string | optional |  | One column to match. |
-| `sheets[].formulas[].round` | integer | optional |  | With 'total' or 'sum_from': round the result to this many decimal places. |
+| `sheets[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
+| `sheets[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
+| `sheets[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
+| `sheets[].formulas[].refs[].same_column` | boolean | optional |  | The cell is in this table, in the column the formula is in, on the row 'where' picks: a figure from another row of the same column. |
+| `sheets[].formulas[].refs[].where` | object | required |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. |
+| `sheets[].formulas[].refs[].column` | string | optional |  | The column of that row. Left out with 'same_column'. |
+| `sheets[].formulas[].row_total` | object | optional |  | The sum of other columns on the same row, such as a total across quarters. |
+| `sheets[].formulas[].row_total.columns` | array | optional |  | The columns to add up. |
+| `sheets[].formulas[].row_total.columns[]` | string | optional |  | One column. |
+| `sheets[].formulas[].row_total.type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Add up every column of this type but the total itself, such as Float64 for the columns a cross_tab made. |
+| `sheets[].formulas[].terms` | object | optional |  | A sum of SUMIFS terms read from a port, one row per term, matched to this row by a column both carry: each term adds up a column of a table on a named tab over the rows its criteria pick, times a coefficient and, if named, a rate cell. |
+| `sheets[].formulas[].terms.port` | string | required |  | The port of the terms. |
+| `sheets[].formulas[].terms.match` | string | required |  | The column on both this table and the terms that ties a term to its row. |
+| `sheets[].formulas[].terms.tab` | string | required |  | The terms' column naming the tab of the table to add up. |
+| `sheets[].formulas[].terms.sum` | string | required |  | The terms' column naming the column to add up. |
+| `sheets[].formulas[].terms.coef` | string | optional |  | The terms' column of coefficients, such as 1 or -1. Left out, 1. |
+| `sheets[].formulas[].terms.criteria` | array | optional |  | The terms' columns that pick rows: each is named after a column of the table added up, and holds the value to match, or nothing when not used. |
+| `sheets[].formulas[].terms.criteria[]` | string | optional |  | One criteria column. |
+| `sheets[].formulas[].terms.rate` | string | optional |  | The terms' column naming a rate to multiply by, or nothing. |
+| `sheets[].formulas[].terms.rates` | object | optional |  | Where the rates are: a table written in the workbook, its name column and its value column. |
+| `sheets[].formulas[].terms.rates.port` | string | required |  | The rates table's port. |
+| `sheets[].formulas[].terms.rates.name` | string | required |  | Its column of rate names. |
+| `sheets[].formulas[].terms.rates.value` | string | required |  | Its column of rates. |
+| `sheets[].formulas[].terms.negate_when` | string | optional |  | A true/false column of this table: where it is true the whole sum is negated, =ROUND(-(...),2). It is not written. |
+| `sheets[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading. |
+| `sheets[].formulas[].across.port` | string | required |  | The other table's port. |
+| `sheets[].formulas[].across.heading_match` | string | required |  | Its column matched against each column heading. |
+| `sheets[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
+| `sheets[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
+| `sheets[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
+| `sheets[].formulas[].round` | integer | optional |  | With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places. |
 | `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].at` | string | optional |  | The cell the table's headings start at, such as 'A11'. Left out, A1, or the row under the title rows. |
 | `sheets[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
@@ -145,6 +179,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
 | `sheets[].blocks[].formats[].column` | string | optional |  | Apply the format to this one column. It beats a rule about the column's type. |
 | `sheets[].blocks[].formats[].format` | string | required |  | The spreadsheet's format code, such as '#,##0.00' for money or '0.0%' for a percentage. |
+| `sheets[].blocks[].formats[].when` | string | optional |  | A true/false column: the format holds only on rows where it is true, and beats a rule without 'when' there. The column is not written. |
 | `sheets[].blocks[].widths` | array | optional |  | Column widths, one rule per entry, each for a type or one column. Left out, no width is set. |
 | `sheets[].blocks[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Set this width on every column of this type. |
 | `sheets[].blocks[].widths[].column` | string | optional |  | Set this width on this one column; it beats any rule about the column's type. |
@@ -224,7 +259,10 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].blocks[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].blocks[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
-| `sheets[].blocks[].formulas[].column` | string | required |  | The column whose cells get the formula. |
+| `sheets[].blocks[].formulas[].column` | string | optional |  | The column whose cells get the formula. |
+| `sheets[].blocks[].formulas[].columns` | array | optional |  | Instead of 'column': several columns, each getting the formula in its own cells. |
+| `sheets[].blocks[].formulas[].columns[]` | string | optional |  | One column. |
+| `sheets[].blocks[].formulas[].column_type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Instead of 'column': every column of this type, such as Float64 for the columns a cross_tab made. |
 | `sheets[].blocks[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
 | `sheets[].blocks[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
 | `sheets[].blocks[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
@@ -234,7 +272,37 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
 | `sheets[].blocks[].formulas[].sum_from.match` | array | required |  | The columns to match, named the same on both tables. |
 | `sheets[].blocks[].formulas[].sum_from.match[]` | string | optional |  | One column to match. |
-| `sheets[].blocks[].formulas[].round` | integer | optional |  | With 'total' or 'sum_from': round the result to this many decimal places. |
+| `sheets[].blocks[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
+| `sheets[].blocks[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
+| `sheets[].blocks[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
+| `sheets[].blocks[].formulas[].refs[].same_column` | boolean | optional |  | The cell is in this table, in the column the formula is in, on the row 'where' picks: a figure from another row of the same column. |
+| `sheets[].blocks[].formulas[].refs[].where` | object | required |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. |
+| `sheets[].blocks[].formulas[].refs[].column` | string | optional |  | The column of that row. Left out with 'same_column'. |
+| `sheets[].blocks[].formulas[].row_total` | object | optional |  | The sum of other columns on the same row, such as a total across quarters. |
+| `sheets[].blocks[].formulas[].row_total.columns` | array | optional |  | The columns to add up. |
+| `sheets[].blocks[].formulas[].row_total.columns[]` | string | optional |  | One column. |
+| `sheets[].blocks[].formulas[].row_total.type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Add up every column of this type but the total itself, such as Float64 for the columns a cross_tab made. |
+| `sheets[].blocks[].formulas[].terms` | object | optional |  | A sum of SUMIFS terms read from a port, one row per term, matched to this row by a column both carry: each term adds up a column of a table on a named tab over the rows its criteria pick, times a coefficient and, if named, a rate cell. |
+| `sheets[].blocks[].formulas[].terms.port` | string | required |  | The port of the terms. |
+| `sheets[].blocks[].formulas[].terms.match` | string | required |  | The column on both this table and the terms that ties a term to its row. |
+| `sheets[].blocks[].formulas[].terms.tab` | string | required |  | The terms' column naming the tab of the table to add up. |
+| `sheets[].blocks[].formulas[].terms.sum` | string | required |  | The terms' column naming the column to add up. |
+| `sheets[].blocks[].formulas[].terms.coef` | string | optional |  | The terms' column of coefficients, such as 1 or -1. Left out, 1. |
+| `sheets[].blocks[].formulas[].terms.criteria` | array | optional |  | The terms' columns that pick rows: each is named after a column of the table added up, and holds the value to match, or nothing when not used. |
+| `sheets[].blocks[].formulas[].terms.criteria[]` | string | optional |  | One criteria column. |
+| `sheets[].blocks[].formulas[].terms.rate` | string | optional |  | The terms' column naming a rate to multiply by, or nothing. |
+| `sheets[].blocks[].formulas[].terms.rates` | object | optional |  | Where the rates are: a table written in the workbook, its name column and its value column. |
+| `sheets[].blocks[].formulas[].terms.rates.port` | string | required |  | The rates table's port. |
+| `sheets[].blocks[].formulas[].terms.rates.name` | string | required |  | Its column of rate names. |
+| `sheets[].blocks[].formulas[].terms.rates.value` | string | required |  | Its column of rates. |
+| `sheets[].blocks[].formulas[].terms.negate_when` | string | optional |  | A true/false column of this table: where it is true the whole sum is negated, =ROUND(-(...),2). It is not written. |
+| `sheets[].blocks[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading. |
+| `sheets[].blocks[].formulas[].across.port` | string | required |  | The other table's port. |
+| `sheets[].blocks[].formulas[].across.heading_match` | string | required |  | Its column matched against each column heading. |
+| `sheets[].blocks[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
+| `sheets[].blocks[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
+| `sheets[].blocks[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
+| `sheets[].blocks[].formulas[].round` | integer | optional |  | With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places. |
 | `sheets[].blocks[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
@@ -321,6 +389,13 @@ More on some settings:
 - A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least and greatest: what a spreadsheet works out the same way. A formula reading an empty cell is refused, since a spreadsheet counts it as 0 and the flow as missing.
 - 'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? ~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key with no match gives 0.
 - Formulas come only from the pipeline file. Text in the rows starting with '=' stays text.
+- A rule fills one 'column', several 'columns', or every column of a 'column_type', such as the quarter columns a cross_tab made.
+- 'refs' lets a 'value' name one cell of any table in the workbook: {name: rate, port: parameters, where: {name: fee_rate}, column: value} makes [rate] read ='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, such as {is_total: true}. With 'same_column: true' the cell is in this table, in the formula's own column, on the row 'where' picks.
+- 'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by side, each listed otherwise.
+- 'terms' builds a journal line from a port of terms, one row per term, tied to the line by 'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). 'negate_when' negates the whole sum on rows where it is true. The terms port is not split by file_name_from.
+- 'across' fills a table whose columns are periods: each cell adds up a column of another table over its rows whose 'heading_match' equals the cell's column heading, ignoring capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; 'sum_from' names, row by row, a column of this table holding it, and a row where that is empty keeps its plain value.
+- A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule without one: whole numbers on a count row, percentages on a rate row.
+- A column that only steers a formula ('negate_when', 'sum_from') is not written.
 - 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
 - 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.
 - 'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, h2, body, note or warn.

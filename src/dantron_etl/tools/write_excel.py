@@ -195,6 +195,12 @@ class WriteExcel:
                                         required=True,
                                         non_empty=True,
                                     ),
+                                    "when": ConfigField(
+                                        type="string",
+                                        description="A true/false column: the format holds only on rows where it "
+                                        "is true, and beats a rule without 'when' there. The column is not written.",
+                                        non_empty=True,
+                                    ),
                                 },
                             ),
                         ),
@@ -484,6 +490,29 @@ class WriteExcel:
                 "with no match gives 0.",
                 "Formulas come only from the pipeline file. Text in the rows starting with '=' stays "
                 "text.",
+                "A rule fills one 'column', several 'columns', or every column of a 'column_type', such as "
+                "the quarter columns a cross_tab made.",
+                "'refs' lets a 'value' name one cell of any table in the workbook: {name: rate, port: "
+                "parameters, where: {name: fee_rate}, column: value} makes [rate] read "
+                "='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, "
+                "such as {is_total: true}. With 'same_column: true' the cell is in this table, in the "
+                "formula's own column, on the row 'where' picks.",
+                "'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by "
+                "side, each listed otherwise.",
+                "'terms' builds a journal line from a port of terms, one row per term, tied to the line by "
+                "'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the "
+                "rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' "
+                "names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). "
+                "'negate_when' negates the whole sum on rows where it is true. The terms port is not "
+                "split by file_name_from.",
+                "'across' fills a table whose columns are periods: each cell adds up a column of another "
+                "table over its rows whose 'heading_match' equals the cell's column heading, ignoring "
+                "capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; "
+                "'sum_from' names, row by row, a column of this table holding it, and a row where that "
+                "is empty keeps its plain value.",
+                "A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule "
+                "without one: whole numbers on a count row, percentages on a rate row.",
+                "A column that only steers a formula ('negate_when', 'sum_from') is not written.",
                 "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
                 "under the title rows.",
                 "'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or "
@@ -686,7 +715,7 @@ class WriteExcel:
                             total=table.frame.height,
                         )
             _refuse_tables_of_one_name(book)
-            _formulas_of(book)
+            _formulas_of(book, inputs)
 
         if config.get(FILE_NAME_FROM) is not None:
             written = [Path(book.path) for book in books if not _skipped(config, book)]
@@ -742,9 +771,17 @@ def _ports_named(entry: Mapping[str, Any]) -> list[str]:
     """The ports one sheet entry reads: its own, its band's, and each block's and its band's. Malformed ones skipped."""
     named = []
     for part in (entry, *(block for block in entry.get("blocks") or () if isinstance(block, dict))):
-        for port in (part.get("port"), (part.get("header_band") or {}).get("port") if isinstance(part.get("header_band"), dict) else None):
+        band = (part.get("header_band") or {}).get("port") if isinstance(part.get("header_band"), dict) else None
+        terms = [
+            rule["terms"].get("port")
+            for rule in part.get("formulas") or ()
+            if isinstance(rule, dict) and isinstance(rule.get("terms"), dict)
+        ]
+        for port in (part.get("port"), band):
             if isinstance(port, str) and port:
                 named.append(port)
+        # Two rules may read one terms port; a table port read twice is refused by the config check.
+        named.extend(port for port in terms if isinstance(port, str) and port and port not in named)
     return named
 
 
@@ -763,7 +800,7 @@ def _table_ports(config: Mapping[str, Any]) -> list[str]:
     return [spec["port"] for spec in _table_specs(config) if spec.get("kind") != "notes"]
 
 
-def _formulas_of(book: Book) -> dict[str, list[Formula]]:
+def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, list[Formula]]:
     """Every formula cell in a workbook, by tab, each checked against the flow's figure.
 
     A table is found for 'sum_from' by its port; a port written to several tabs, one per value, names
@@ -789,7 +826,7 @@ def _formulas_of(book: Book) -> dict[str, list[Formula]]:
                     f"write_excel was given 'sum_from' port {source!r} on tab {placement.sheet!r}, which is written to "
                     f"{counts[source]} tabs of '{Path(book.path).name}', one per value; name a table written once."
                 )
-        cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables))
+        cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables, frames))
     return cells
 
 
@@ -970,7 +1007,7 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
 
 def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> None:
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path."""
-    formulas = _formulas_of(book)
+    formulas = _formulas_of(book, inputs)
     saved_values: dict[str, dict[str, float]] = {}
     with opened_once(book.path, config["template"]) as workbook:
         refuse_names_in_use(workbook, _named_tabs(book.tabs))

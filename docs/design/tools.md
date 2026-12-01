@@ -317,6 +317,17 @@ counts it as 0. 'sum_from' matches text ignoring capitals, as SUMIFS does, and r
 spreadsheet would read as a pattern. The flow's figure is saved in each formula cell, written into the
 file's XML after openpyxl saves it, because openpyxl keeps a formula or a value, never both.
 
+**Journals and summaries need formulas whose shape comes from rows.** The first formula kinds covered
+a total and a same-row sum. A journal can have many lines, each a different sum of lookups across
+several tabs with criteria that change line by line, and a summary may turn measures into rows and
+periods into columns. The owner asked that such workbooks render (2026-12-01). So 'terms'
+reads a port of terms, one row per term, 'across' matches a cell's column heading, 'refs' names a
+cell of another table (a rate, a total), and 'row_total' sums across a row. The rows give values
+only: which table, which column and which criteria; the shape of each formula (a signed sum of
+SUMIFS, some times a rate) is fixed by the library, so no formula text comes from data. Every kind
+keeps the check against the flow's figure. A line's text is flattened, -(t1)-(t2-(t3)) written
+-t1-t2+t3: the same value, and the readers check the value and the SUMIFS inside, not the brackets.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 
