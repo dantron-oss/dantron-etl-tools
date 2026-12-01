@@ -22,6 +22,12 @@ things; each such release says how to upgrade.
   first, before the template's; `sheet_name_from` writes one tab per value of a column; and
   `file_name_from` now works with several sheet entries, each workbook getting every tab with
   that value's rows. `valign` sets where text sits up and down a cell.
+- **write_excel writes formulas that show how a figure is reached.** `formulas` on a table puts
+  a spreadsheet formula in a column's cells: `value: "round([gross] * [rate], 2)"` becomes
+  `=ROUND(B5*C5,2)`; `total: sum` totals the rows above; `sum_from` adds up matching rows of
+  another table (SUMIFS). The flow still works out every figure: each formula is checked against
+  it, and a formula giving another figure stops the run. The figure is saved in the cell too, so
+  read_excel sees it.
 - **write_excel places tables where a layout needs them.** `at` puts a table at a cell; `blocks`
   adds more tables to a tab, each from its own port, at a cell or a few rows under the one before,
   with settings of its own; `cells` writes a fixed label; `header_band` merges a band, such as a

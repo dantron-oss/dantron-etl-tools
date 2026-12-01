@@ -303,6 +303,20 @@ reaches next month. Every title row, fixed cell, band and table is a box on the 
 sharing a cell stop the run before anything is written. Row counts decide some of these, so it is
 checked when the rows arrive.
 
+**Formulas are written by the library and checked against the flow.** A reader wants to click a
+figure and see how it was reached, so a workbook carries formulas, not only values. But a formula
+is worked out again by the spreadsheet, and if it disagrees with the flow the workbook shows a
+different figure from the run. So the owner ruled (2026-12-01): formulas are written in the
+expression language, which the library turns into the spreadsheet's formula and works out itself on
+the rows written; a formula giving another figure stops the run. Free-text spreadsheet formulas
+were turned down: checking them needs a spreadsheet engine, and a typed formula can call any
+function, including ones that reach the internet. Only what a spreadsheet works out the same way is
+allowed: numbers, columns, + - * /, round (the language's round already follows the spreadsheet's,
+to 15 significant digits), abs, least and greatest. An empty cell is refused because a spreadsheet
+counts it as 0. 'sum_from' matches text ignoring capitals, as SUMIFS does, and refuses keys a
+spreadsheet would read as a pattern. The flow's figure is saved in each formula cell, written into the
+file's XML after openpyxl saves it, because openpyxl keeps a formula or a value, never both.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 

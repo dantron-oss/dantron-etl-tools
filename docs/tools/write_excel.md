@@ -116,6 +116,19 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
+| `sheets[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
+| `sheets[].formulas[].column` | string | required |  | The column whose cells get the formula. |
+| `sheets[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
+| `sheets[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
+| `sheets[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
+| `sheets[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
+| `sheets[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
+| `sheets[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
+| `sheets[].formulas[].sum_from.match` | array | required |  | The columns to match, named the same on both tables. |
+| `sheets[].formulas[].sum_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].formulas[].round` | integer | optional |  | With 'total' or 'sum_from': round the result to this many decimal places. |
+| `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].at` | string | optional |  | The cell the table's headings start at, such as 'A11'. Left out, A1, or the row under the title rows. |
 | `sheets[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].header_band.port` | string | required |  | The port naming each column's band. |
@@ -210,6 +223,19 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `sheets[].blocks[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].blocks[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
+| `sheets[].blocks[].formulas[].column` | string | required |  | The column whose cells get the formula. |
+| `sheets[].blocks[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
+| `sheets[].blocks[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
+| `sheets[].blocks[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
+| `sheets[].blocks[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
+| `sheets[].blocks[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].blocks[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
+| `sheets[].blocks[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
+| `sheets[].blocks[].formulas[].sum_from.match` | array | required |  | The columns to match, named the same on both tables. |
+| `sheets[].blocks[].formulas[].sum_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].blocks[].formulas[].round` | integer | optional |  | With 'total' or 'sum_from': round the result to this many decimal places. |
+| `sheets[].blocks[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
@@ -287,6 +313,13 @@ More on some settings:
 - 'first: true' puts a tab before every other, template tabs included.
 - 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
 - A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
+- 'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a reader sees where a figure comes from. The flow still works out every figure.
+- A formula rule is one of three kinds. 'value' is a formula over the same row in the expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of another table in the workbook over its rows whose 'match' columns equal this row's: =SUMIFS(...).
+- Each formula is worked out on the rows written, as a spreadsheet would, and the step is refused, naming the row, when it gives another figure than the flow's, by more than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's figure even after a spreadsheet recalculates it.
+- The flow's figure is also saved in each formula cell, so a program that reads the file before a spreadsheet opens it, read_excel included, sees the figure.
+- A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least and greatest: what a spreadsheet works out the same way. A formula reading an empty cell is refused, since a spreadsheet counts it as 0 and the flow as missing.
+- 'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? ~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key with no match gives 0.
+- Formulas come only from the pipeline file. Text in the rows starting with '=' stays text.
 - 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
 - 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.
 - 'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, h2, body, note or warn.
@@ -592,6 +625,40 @@ Rows out:
 The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit and amount headings, which are on row 7. The totals table follows one blank row under the lines, in their column, with bold headings.
 
 ## Example 7
+
+show how each fee and the total are reached, with formulas a reader can click on
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/fees.xlsx'
+  sheets:
+  - port: fees
+    sheet: Fees
+    formulas:
+    - column: fee
+      when: is_line
+      value: round([gross] * [rate], 2)
+    - column: fee
+      when: is_total
+      total: sum
+```
+
+Rows in:
+
+`fees`
+
+| partner | gross | rate | fee | is_line | is_total |
+|---|---|---|---|---|---|
+| Partner A | 4200.0 | 0.3 | 1260.0 | true | false |
+| Partner B | 1000.0 | 0.25 | 250.0 | true | false |
+| Total | null | null | 1510.0 | false | true |
+
+Rows out:
+
+Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of plain numbers. The flow still works out every fee; the step checks each formula gives the same figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are not written.
+
+## Example 8
 
 write one workbook per region, each with the same tab
 

@@ -294,7 +294,7 @@ def _refuse_clashing_styles(sheet: str, field: str, rules: Sequence[tuple[Any, M
 def when_columns(entry: Mapping[str, Any]) -> tuple[str, ...]:
     """The true/false columns the style rules read, in the order first named. None of them is written."""
     names: list[str] = []
-    for field in ("row_styles", "cell_styles"):
+    for field in ("row_styles", "cell_styles", "formulas"):
         for rule in entry.get(field) or ():
             when = rule.get("when")
             if when is not None and when not in names:

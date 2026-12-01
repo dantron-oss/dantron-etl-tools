@@ -49,6 +49,7 @@ from ._workbook_checks import (
 from ._workbook_examples import (
     laid_out_example,
     one_workbook_per_value_example,
+    formulas_example,
     pack_with_cover_example,
     placed_tables_example,
     plain_write_example,
@@ -56,6 +57,7 @@ from ._workbook_examples import (
     template_example,
 )
 from ._workbook_file import empty_tab, opened_once, refuse_names_in_use, save_stable
+from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
 from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
 from ._workbook_tabs import (
@@ -283,6 +285,7 @@ class WriteExcel:
                             fields=style_fields(),
                         ),
                         **tab_look_fields(),
+                        **formula_fields(),
                     }, tuple(TEXT_STYLES)),
                 ),
             ),
@@ -329,6 +332,7 @@ class WriteExcel:
                 styled_tab_example(),
                 pack_with_cover_example(),
                 placed_tables_example(),
+                formulas_example(),
                 one_workbook_per_value_example(),
             ),
             notes=(
@@ -451,6 +455,28 @@ class WriteExcel:
                 "A value that cannot name a tab is refused before anything is written: a blank, a "
                 "character a tab name cannot hold, a name over 31 characters, or two names that "
                 "differ only in capitals, which a workbook takes as one.",
+                "'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a "
+                "reader sees where a figure comes from. The flow still works out every figure.",
+                "A formula rule is one of three kinds. 'value' is a formula over the same row in the "
+                "expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' "
+                "sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to "
+                "the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of "
+                "another table in the workbook over its rows whose 'match' columns equal this row's: "
+                "=SUMIFS(...).",
+                "Each formula is worked out on the rows written, as a spreadsheet would, and the step "
+                "is refused, naming the row, when it gives another figure than the flow's, by more "
+                "than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's "
+                "figure even after a spreadsheet recalculates it.",
+                "The flow's figure is also saved in each formula cell, so a program that reads the "
+                "file before a spreadsheet opens it, read_excel included, sees the figure.",
+                "A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least "
+                "and greatest: what a spreadsheet works out the same way. A formula reading an empty "
+                "cell is refused, since a spreadsheet counts it as 0 and the flow as missing.",
+                "'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? "
+                "~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key "
+                "with no match gives 0.",
+                "Formulas come only from the pipeline file. Text in the rows starting with '=' stays "
+                "text.",
                 "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
                 "under the title rows.",
                 "'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or "
@@ -557,11 +583,13 @@ class WriteExcel:
                 validate_layout(entry)
             validate_tab_look(entry, only_tab=only_tab)
             validate_placement(entry)
+            validate_formula_rules(entry, _table_ports(config))
             for block in entry.get("blocks") or ():
                 spec = block_spec(entry, block)
                 validate_format_rules(spec)
                 validate_layout(spec)
                 validate_tab_look(spec, only_tab=False)
+                validate_formula_rules(spec, _table_ports(config))
             if entry.get(SHEET_NAME_FROM) is not None and (entry.get("table") or {}).get("name") is not None:
                 raise ConfigError(
                     f"write_excel was given a table 'name' on tab {entry['sheet']!r}, which is one tab per value of "
@@ -643,6 +671,7 @@ class WriteExcel:
                             total=table.frame.height,
                         )
             _refuse_tables_of_one_name(book)
+            _formulas_of(book)
 
         if config.get(FILE_NAME_FROM) is not None:
             check_folder(
@@ -681,6 +710,7 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
         written = written_columns(spec, frame)
         validate_formatted_columns(spec, written)
         validate_layout_columns(spec, written)
+        validate_formula_columns(spec, written)
         if spec.get("header_band") is not None:
             validate_band(spec, written, inputs[spec["header_band"]["port"]])
     return plan(config, {port: inputs[port] for port in _ports(config)})
@@ -704,6 +734,41 @@ def _ports(config: Mapping[str, Any]) -> list[str]:
 def _table_specs(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """The settings of every table the step writes: each sheet entry, then each of its blocks."""
     return [spec for entry in config["sheets"] for spec in (entry, *(block_spec(entry, block) for block in entry.get("blocks") or ()))]
+
+
+def _table_ports(config: Mapping[str, Any]) -> list[str]:
+    """The ports whose rows make a table, which a formula's 'sum_from' may name."""
+    return [spec["port"] for spec in _table_specs(config) if spec.get("kind") != "notes"]
+
+
+def _formulas_of(book: Book) -> dict[str, list[Formula]]:
+    """Every formula cell in a workbook, by tab, each checked against the flow's figure.
+
+    A table is found for 'sum_from' by its port; a port written to several tabs, one per value, names
+    no one table, and is refused there.
+    """
+    placements: list[tuple[Mapping[str, Any], Placement]] = []
+    for tab in book.tabs:
+        if _left_out(tab) or tab.entry.get("kind") == "notes":
+            continue
+        for table in _placed(tab):
+            written = written_columns(table.spec, table.frame)
+            placements.append((table.spec, Placement(tab.sheet, table.top, table.left, written, table.frame)))
+    counts: dict[str, int] = {}
+    for spec, _ in placements:
+        counts[spec["port"]] = counts.get(spec["port"], 0) + 1
+    tables = {spec["port"]: placement for spec, placement in placements if counts[spec["port"]] == 1}
+    cells: dict[str, list[Formula]] = {}
+    for spec, placement in placements:
+        for rule in spec.get("formulas") or ():
+            source = (rule.get("sum_from") or {}).get("port")
+            if source is not None and counts.get(source, 0) > 1:
+                raise ConfigError(
+                    f"write_excel was given 'sum_from' port {source!r} on tab {placement.sheet!r}, which is written to "
+                    f"{counts[source]} tabs of '{Path(book.path).name}', one per value; name a table written once."
+                )
+        cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables))
+    return cells
 
 
 def _width(spec: Mapping[str, Any], frame: pl.DataFrame) -> int:
@@ -883,6 +948,8 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
 
 def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> None:
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path."""
+    formulas = _formulas_of(book)
+    saved_values: dict[str, dict[str, float]] = {}
     with opened_once(book.path, config["template"]) as workbook:
         refuse_names_in_use(workbook, _named_tabs(book.tabs))
         firsts = []
@@ -893,11 +960,15 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
                 workbook.remove(worksheet)
                 continue
             write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs)
+            for formula in formulas.get(tab.sheet, ()):
+                cell = worksheet.cell(row=formula.row, column=formula.column)
+                cell.value = f"={formula.text}"
+                saved_values.setdefault(tab.sheet, {})[cell.coordinate] = formula.figure
             if tab.entry.get("first"):
                 firsts.append(worksheet)
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
-        save_stable(workbook, book.path, template=config["template"])
+        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values)
 
 
 def _left_out(tab: Tab) -> bool:
