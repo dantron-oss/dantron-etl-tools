@@ -618,6 +618,15 @@
                 "required": true,
                 "type": "string"
               },
+              "places": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "integer"
+              },
               "replace": {
                 "default": null,
                 "enum": null,

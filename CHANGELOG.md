@@ -12,6 +12,15 @@ things; each such release says how to upgrade.
 - **cross_tab `names`** makes exactly the listed columns, in that order, such as a quarter's three
   months. A month with no rows still gets its column, all null, so a later step that reads it by name
   works every period. A value not listed stops the run, naming it.
+- **formula `places`** writes a column as an exact Decimal with those places, so a typed-in `0.00`
+  stacks under a Decimal column without a cast_columns step. A value that does not fit without
+  rounding stops the run.
+
+### Fixed
+
+- **A writer's receipt names each file as the step was given it.** On Windows, a file per value was
+  reported with every `/` turned into `\`, and package_files' `source` likewise, so the same flow
+  gave different receipts on different computers.
 
 ## [0.15.0] - 2026-12-01
 
