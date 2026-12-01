@@ -116,6 +116,102 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
+| `sheets[].at` | string | optional |  | The cell the table's headings start at, such as 'A11'. Left out, A1, or the row under the title rows. |
+| `sheets[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
+| `sheets[].header_band.port` | string | required |  | The port naming each column's band. |
+| `sheets[].cells` | array | optional |  | Fixed text at a cell, such as a label over a block. |
+| `sheets[].cells[].at` | string | required |  | The cell, such as 'G3'. |
+| `sheets[].cells[].text` | string | required |  | The text. |
+| `sheets[].cells[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn` | h1, h2, body, note or warn. Left out, body. |
+| `sheets[].blocks` | array | optional |  | More tables on the tab, each from its own port, at a cell or below the table before it, with table settings of its own. |
+| `sheets[].blocks[].port` | string | required |  | The input port whose rows make this table. |
+| `sheets[].blocks[].at` | string | optional |  | The cell its headings start at, such as 'G4'. |
+| `sheets[].blocks[].gap_after_previous` | integer | optional |  | How many blank rows to leave under the table before it; it starts in that table's column. |
+| `sheets[].blocks[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
+| `sheets[].blocks[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
+| `sheets[].blocks[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
+| `sheets[].blocks[].formats[].column` | string | optional |  | Apply the format to this one column. It beats a rule about the column's type. |
+| `sheets[].blocks[].formats[].format` | string | required |  | The spreadsheet's format code, such as '#,##0.00' for money or '0.0%' for a percentage. |
+| `sheets[].blocks[].widths` | array | optional |  | Column widths, one rule per entry, each for a type or one column. Left out, no width is set. |
+| `sheets[].blocks[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Set this width on every column of this type. |
+| `sheets[].blocks[].widths[].column` | string | optional |  | Set this width on this one column; it beats any rule about the column's type. |
+| `sheets[].blocks[].widths[].width` | number | required |  | The width, in characters: more than 0, at most 255. |
+| `sheets[].blocks[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide, or 'fit_max_width'. |
+| `sheets[].blocks[].fit_max_width` | number | optional |  | With 'fit_widths': the widest a fitted column gets, in characters. Left out, 60. |
+| `sheets[].blocks[].wrap` | array | optional |  | Columns whose text wraps onto several lines, one rule per entry, each for a type or one column. |
+| `sheets[].blocks[].wrap[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Wrap every column of this type. |
+| `sheets[].blocks[].wrap[].column` | string | optional |  | Wrap this one column. |
+| `sheets[].blocks[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
+| `sheets[].blocks[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
+| `sheets[].blocks[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
+| `sheets[].blocks[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
+| `sheets[].blocks[].header.bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].header.italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].header.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].header.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].header.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].header.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].header.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].header.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].header_styles` | array | optional |  | Heading styles for one column, or every column of a type. Each beats 'header' for its headings. |
+| `sheets[].blocks[].header_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style the heading of every column of this type. |
+| `sheets[].blocks[].header_styles[].column` | string | optional |  | Style this one column's heading. |
+| `sheets[].blocks[].header_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].header_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].header_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].header_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].header_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].header_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].header_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].header_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].header_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].header_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].header_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].body` | object | optional |  | A style for every data cell on the tab, such as {border: thin} for a boxed grid. A row or cell style beats it. |
+| `sheets[].blocks[].body.bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].body.italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].body.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].body.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].body.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].body.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].body.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].body.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].body.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].row_styles` | array | optional |  | Styles for whole rows, each applied where a true/false column is true. |
+| `sheets[].blocks[].row_styles[].when` | string | required |  | A true/false column. The style goes on rows where it is true. The column itself is not written to the tab. |
+| `sheets[].blocks[].row_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].row_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].row_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].row_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].row_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].row_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].row_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].row_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].row_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].row_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].row_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].cell_styles` | array | optional |  | Styles for one column, or every column of a type, optionally only where a true/false column is true. |
+| `sheets[].blocks[].cell_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style every column of this type. |
+| `sheets[].blocks[].cell_styles[].column` | string | optional |  | Style this one column. |
+| `sheets[].blocks[].cell_styles[].when` | string | optional |  | A true/false column. Left out, every row's cell is styled. The column itself is not written to the tab. |
+| `sheets[].blocks[].cell_styles[].bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].cell_styles[].italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].cell_styles[].size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].cell_styles[].font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].cell_styles[].fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].cell_styles[].border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].cell_styles[].top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].cell_styles[].bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
+| `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
@@ -191,6 +287,11 @@ More on some settings:
 - 'first: true' puts a tab before every other, template tabs included.
 - 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
 - A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
+- 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
+- 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.
+- 'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, h2, body, note or warn.
+- 'header_band' names a port whose 'column' and 'band' columns put a band over some headings, such as a year over its months: each band is written once, merged over its run of neighbouring columns, in a row above the headings, which move down one. The band port is not split by file_name_from.
+- Two things that would take the same cell (title rows, fixed cells, tables and their bands) are refused before anything is written, naming both. Where two tables share a column, the column takes the wider width.
 - file_name_from writes one workbook per value of a text column, such as one per region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value 'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every sheet entry's port must carry the column, and each workbook gets every tab with that value's rows. The column names the file and is not written.
 - A port with no rows for a value gives that workbook's tab no rows, which needs allow_empty, or omit_when_empty to leave the tab out of that workbook.
 - Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
@@ -426,6 +527,71 @@ Rows out:
 READ ME comes first: a heading and a paragraph, one per row of 'readme'. The Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows without the 'partner' column.
 
 ## Example 6
+
+a journal tab: a label and a rates table at the top right, the lines below, a total under them
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/journal.xlsx'
+  sheets:
+  - port: lines
+    sheet: Journal
+    title:
+    - text: Monthly journal
+      style: h1
+    at: A6
+    header_band:
+      port: bands
+    cells:
+    - at: E2
+      text: Fee rates
+      style: h2
+    blocks:
+    - port: rates
+      at: E3
+      formats:
+      - column: rate
+        format: 0.0%
+    - port: totals
+      gap_after_previous: 1
+      header:
+        bold: true
+```
+
+Rows in:
+
+`lines`
+
+| account | debit | amount |
+|---|---|---|
+| 4000 | D | 100.0 |
+| 4100 | D | 50.25 |
+
+`bands`
+
+| column | band |
+|---|---|
+| debit | Debit side |
+| amount | Debit side |
+
+`rates`
+
+| fee | rate |
+|---|---|
+| Card | 0.029 |
+
+`totals`
+
+| account | amount |
+|---|---|
+| All | 150.25 |
+
+Rows out:
+
+The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit and amount headings, which are on row 7. The totals table follows one blank row under the lines, in their column, with bold headings.
+
+## Example 7
 
 write one workbook per region, each with the same tab
 

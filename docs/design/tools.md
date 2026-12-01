@@ -290,6 +290,19 @@ h2, body, note, warn) rather than a free style, so every pack's titles look alik
 its paragraphs from a port, so a cover page can say what the run did, and refuses every table
 setting, since it has no table. Text starting with `=` stays text in both.
 
+**Blocks carry their own table settings.** The first sketch let a block inherit the tab's formats
+and styles. Then a rule naming a column one table has and another lacks is either refused for the
+table that lacks it, which blocks a sensible configuration, or skipped there, which is the quiet
+kind of failure this library refuses. So a block states its own formats, header and styles, checked
+against its own port; only the font is the tab's. Where tables share a sheet column, the wider width
+wins, so neither shows '####'. A sheet entry's own port stays its first table, so every tab still has
+one port that answers for it, and its emptiness rules are the ones that leave a tab out.
+
+**Overlaps are refused, not drawn over.** A block placed at a cell can land on rows a growing table
+reaches next month. Every title row, fixed cell, band and table is a box on the tab, and two boxes
+sharing a cell stop the run before anything is written. Row counts decide some of these, so it is
+checked when the rows arrive.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 

@@ -7,7 +7,7 @@ styles. Title rows, when given, sit above the headings, which move down to make 
 Why: docs/design/tools.md#write_excel
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 import polars as pl
@@ -15,6 +15,7 @@ import polars as pl
 from ..authoring import ConfigError, DataError
 from ._workbook_cells import write_tab, write_text
 from ._workbook_layout import lay_out_tab
+from ._workbook_place import Placed, cell_at, write_band
 from ._workbook_rules import format_rules
 from ._workbook_style import apply_style, style_tab, written_columns
 
@@ -39,19 +40,35 @@ def first_data_row(entry: Mapping[str, Any]) -> int:
     return len(entry.get("title") or ()) + 1
 
 
-def write_planned_tab(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, table: str | None) -> None:
-    """Write one tab of a planned workbook: a notes tab, or title rows and a table."""
+def write_planned_tab(
+    worksheet: Any,
+    entry: Mapping[str, Any],
+    tables: Sequence[Placed],
+    names: Mapping[str, str | None],
+    frames: Mapping[str, pl.DataFrame],
+) -> None:
+    """Write one tab of a planned workbook: a notes tab, or title rows, fixed cells and tables.
+
+    `tables` are placed already; `names` holds each table's spreadsheet-table name by port; `frames`
+    holds every port, for the header bands.
+    """
     if entry.get("kind") == "notes":
-        _write_notes(worksheet, entry, frame)
+        _write_notes(worksheet, entry, tables[0].frame)
         return
     for row, line in enumerate(entry.get("title") or (), start=1):
         apply_style(write_text(worksheet, row, 1, line["text"]), TEXT_STYLES[line.get("style") or "body"])
-    top = first_data_row(entry)
-    written = written_columns(entry, frame)
-    # Values and number formats first; then layout and styles, which must never change either.
-    write_tab(worksheet, written, format_rules(entry), top)
-    lay_out_tab(worksheet, written, entry, top, table=table)
-    style_tab(worksheet, written, frame, entry, top)
+    for cell in entry.get("cells") or ():
+        row, column = cell_at(cell["at"], "")
+        apply_style(write_text(worksheet, row, column, cell["text"]), TEXT_STYLES[cell.get("style") or "body"])
+    for table in tables:
+        spec, frame = table.spec, table.frame
+        written = written_columns(spec, frame)
+        # Values and number formats first; then layout and styles, which must never change either.
+        write_tab(worksheet, written, format_rules(spec), table.top, table.left)
+        lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
+        style_tab(worksheet, written, frame, spec, table.top, table.left)
+        if spec.get("header_band") is not None:
+            write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
 
 
 def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame) -> None:

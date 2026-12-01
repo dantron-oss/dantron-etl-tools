@@ -1531,7 +1531,7 @@ class TestWriteExcelInTheCatalog:
         assert set(entry.fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks",
         }
         assert entry.fields["port"].required is True and entry.fields["port"].non_empty is True
         assert entry.fields["sheet"].required is True and entry.fields["sheet"].non_empty is True
@@ -2497,7 +2497,7 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         assert set(entry.fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks",
         }
 
         formats = entry.fields["formats"]

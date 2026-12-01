@@ -50,15 +50,16 @@ from ._workbook_examples import (
     laid_out_example,
     one_workbook_per_value_example,
     pack_with_cover_example,
+    placed_tables_example,
     plain_write_example,
     styled_tab_example,
     template_example,
 )
 from ._workbook_file import empty_tab, opened_once, refuse_names_in_use, save_stable
+from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
 from ._workbook_tabs import (
     TEXT_STYLES,
-    first_data_row,
     validate_notes_columns,
     validate_notes_entry,
     write_planned_tab,
@@ -83,7 +84,7 @@ class WriteExcel:
     output_ports = ()
 
     def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
-        """One input port per sheet entry, in the order written.
+        """Every port the sheet entries name, in the order written: each entry's, its band's, and its blocks' and their bands'.
 
         This sees the configuration before it is checked, so it skips anything malformed. The config check
         that follows refuses it by name.
@@ -91,11 +92,7 @@ class WriteExcel:
         entries = config.get("sheets")
         if not isinstance(entries, list):
             return ()
-        return tuple(
-            entry["port"]
-            for entry in entries
-            if isinstance(entry, dict) and isinstance(entry.get("port"), str) and entry["port"]
-        )
+        return tuple(port for entry in entries if isinstance(entry, dict) for port in _ports_named(entry))
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
@@ -115,7 +112,7 @@ class WriteExcel:
                 items=ConfigField(
                     type="object",
                     description="One tab: the port its rows come from, the tab name, and its layout.",
-                    fields={
+                    fields=with_placement({
                         "port": ConfigField(
                             type="string",
                             description="The input port whose rows go on this tab, such as 'summary'.",
@@ -286,7 +283,7 @@ class WriteExcel:
                             fields=style_fields(),
                         ),
                         **tab_look_fields(),
-                    },
+                    }, tuple(TEXT_STYLES)),
                 ),
             ),
             "template": ConfigField(
@@ -331,6 +328,7 @@ class WriteExcel:
                 laid_out_example(),
                 styled_tab_example(),
                 pack_with_cover_example(),
+                placed_tables_example(),
                 one_workbook_per_value_example(),
             ),
             notes=(
@@ -453,6 +451,21 @@ class WriteExcel:
                 "A value that cannot name a tab is refused before anything is written: a blank, a "
                 "character a tab name cannot hold, a name over 31 characters, or two names that "
                 "differ only in capitals, which a workbook takes as one.",
+                "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
+                "under the title rows.",
+                "'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or "
+                "'gap_after_previous' blank rows under the table before it, in that table's column. "
+                "Each block takes its own table settings (formats, header, styles, table and so on); "
+                "the tab's 'font' reaches every table.",
+                "'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, "
+                "h2, body, note or warn.",
+                "'header_band' names a port whose 'column' and 'band' columns put a band over some "
+                "headings, such as a year over its months: each band is written once, merged over "
+                "its run of neighbouring columns, in a row above the headings, which move down one. "
+                "The band port is not split by file_name_from.",
+                "Two things that would take the same cell (title rows, fixed cells, tables and their "
+                "bands) are refused before anything is written, naming both. Where two tables share "
+                "a column, the column takes the wider width.",
                 "file_name_from writes one workbook per value of a text column, such as one per "
                 "region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
                 "'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every sheet entry's port must carry the "
@@ -521,7 +534,13 @@ class WriteExcel:
                     f"for one of the two tabs."
                 )
             tabs[sheet.casefold()] = port
-            ports.add(port)
+            for named in _ports_named(entry):
+                if named in ports:
+                    raise ConfigError(
+                        f"write_excel was told to read the port {named!r} twice; a port carries one frame, so the "
+                        f"same rows would be written twice. Name a different port for one of them."
+                    )
+                ports.add(named)
 
         first = [entry["sheet"] for entry in config["sheets"] if entry.get("first")]
         if len(first) > 1:
@@ -537,6 +556,12 @@ class WriteExcel:
                 validate_format_rules(entry)
                 validate_layout(entry)
             validate_tab_look(entry, only_tab=only_tab)
+            validate_placement(entry)
+            for block in entry.get("blocks") or ():
+                spec = block_spec(entry, block)
+                validate_format_rules(spec)
+                validate_layout(spec)
+                validate_tab_look(spec, only_tab=False)
             if entry.get(SHEET_NAME_FROM) is not None and (entry.get("table") or {}).get("name") is not None:
                 raise ConfigError(
                     f"write_excel was given a table 'name' on tab {entry['sheet']!r}, which is one tab per value of "
@@ -596,23 +621,27 @@ class WriteExcel:
                 offending=None,
                 total=0,
             )
-        for entry in config["sheets"]:
-            frame = _as_written(config, entry, inputs[entry["port"]])
-            _refuse_what_no_cell_holds(entry, frame)
+        for spec in _table_specs(config):
+            frame = _as_written(config, spec, inputs[spec["port"]])
+            _refuse_what_no_cell_holds(spec, frame)
 
         for book in books:
             _refuse_empty_tabs(config, book)
             for tab in book.tabs:
-                # The headings take the first data row's place, and each title row one more.
-                limit = MAX_DATA_ROWS - (first_data_row(tab.entry) - 1)
-                if tab.frame.height > limit:
-                    raise DataError(
-                        f"write_excel refuses the {tab.frame.height:,} row(s) bound for tab {tab.sheet!r} of "
-                        f"'{Path(book.path).name}'; under its headings and title rows a tab holds {limit:,} row(s) "
-                        f"(a worksheet holds at most {MAX_SHEET_ROWS:,} rows in total). No workbook was written",
-                        offending=tab.frame.head(0),
-                        total=tab.frame.height,
-                    )
+                tables = _placed(tab)
+                refuse_overlaps(book.path, tab.sheet, tab.entry, tables, _width)
+                for table in tables:
+                    # The headings take a data row's place, and so does each row above them.
+                    limit = MAX_DATA_ROWS - (table.top - 1)
+                    if table.frame.height > limit:
+                        raise DataError(
+                            f"write_excel refuses the {table.frame.height:,} row(s) from port {table.spec['port']!r}, "
+                            f"bound for tab {tab.sheet!r} of '{Path(book.path).name}'; under its headings at row "
+                            f"{table.top} a tab holds {limit:,} row(s) (a worksheet holds at most "
+                            f"{MAX_SHEET_ROWS:,} rows in total). No workbook was written",
+                            offending=table.frame.head(0),
+                            total=table.frame.height,
+                        )
             _refuse_tables_of_one_name(book)
 
         if config.get(FILE_NAME_FROM) is not None:
@@ -627,7 +656,7 @@ class WriteExcel:
         workbook can answer it, and it comes before the save, so a refused run leaves nothing behind.
         With file_name_from it is asked of the template before any file is removed or written.
         """
-        books = plan(config, {entry["port"]: inputs[entry["port"]] for entry in config["sheets"]})
+        books = plan(config, {port: inputs[port] for port in _ports(config)})
         if config.get(FILE_NAME_FROM) is not None:
             with opened_once(config["path"], config["template"]) as book:
                 every_tab = [tab for planned in books for tab in planned.tabs]
@@ -637,22 +666,54 @@ class WriteExcel:
             if config[CLEAR_MATCHING_FILES]:
                 clear(config["path"])
         for planned in books:
-            _write_workbook(config, planned)
+            _write_workbook(config, planned, inputs)
         return Ports()
 
 
 def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
-    """Check each port's columns against its sheet entry, then plan the workbooks."""
-    for entry in config["sheets"]:
-        frame = _as_written(config, entry, inputs[entry["port"]], keep_when=True)
-        if entry.get("kind") == "notes":
-            validate_notes_columns(entry, frame)
+    """Check each table's columns against its settings, and each band against its table, then plan the workbooks."""
+    for spec in _table_specs(config):
+        frame = _as_written(config, spec, inputs[spec["port"]], keep_when=True)
+        if spec.get("kind") == "notes":
+            validate_notes_columns(spec, frame)
             continue
-        validate_tab_look_columns(entry, frame)
-        written = written_columns(entry, frame)
-        validate_formatted_columns(entry, written)
-        validate_layout_columns(entry, written)
-    return plan(config, {entry["port"]: inputs[entry["port"]] for entry in config["sheets"]})
+        validate_tab_look_columns(spec, frame)
+        written = written_columns(spec, frame)
+        validate_formatted_columns(spec, written)
+        validate_layout_columns(spec, written)
+        if spec.get("header_band") is not None:
+            validate_band(spec, written, inputs[spec["header_band"]["port"]])
+    return plan(config, {port: inputs[port] for port in _ports(config)})
+
+
+def _ports_named(entry: Mapping[str, Any]) -> list[str]:
+    """The ports one sheet entry reads: its own, its band's, and each block's and its band's. Malformed ones skipped."""
+    named = []
+    for part in (entry, *(block for block in entry.get("blocks") or () if isinstance(block, dict))):
+        for port in (part.get("port"), (part.get("header_band") or {}).get("port") if isinstance(part.get("header_band"), dict) else None):
+            if isinstance(port, str) and port:
+                named.append(port)
+    return named
+
+
+def _ports(config: Mapping[str, Any]) -> list[str]:
+    """Every port the step reads."""
+    return [port for entry in config["sheets"] for port in _ports_named(entry)]
+
+
+def _table_specs(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The settings of every table the step writes: each sheet entry, then each of its blocks."""
+    return [spec for entry in config["sheets"] for spec in (entry, *(block_spec(entry, block) for block in entry.get("blocks") or ()))]
+
+
+def _width(spec: Mapping[str, Any], frame: pl.DataFrame) -> int:
+    """How many columns a table writes: its port's, less the ones that only pick styled rows."""
+    return written_columns(spec, frame).width
+
+
+def _placed(tab: Tab) -> list[Any]:
+    """Every table on a tab, with the cell its headings start at."""
+    return place_tables(tab.entry, tab.frame, tab.blocks, _width)
 
 
 def _as_written(config: Mapping[str, Any], entry: Mapping[str, Any], frame: pl.DataFrame, keep_when: bool = False) -> pl.DataFrame:
@@ -687,6 +748,18 @@ def _refuse_empty_tabs(config: Mapping[str, Any], book: Book) -> None:
                     offending=tab.frame,
                     total=0,
                 )
+    for tab in book.tabs:
+        if _left_out(tab):
+            continue
+        for block, frame in zip(tab.entry.get("blocks") or (), tab.blocks, strict=True):
+            if frame.height == 0 and not block.get("allow_empty"):
+                raise DataError(
+                    f"write_excel refuses port {block['port']!r}, a block on tab {tab.sheet!r} of '{name}': it has no "
+                    f"rows, and an empty table looks like a quiet month even when something upstream failed; set "
+                    f"allow_empty: true on that block if it may be empty",
+                    offending=frame,
+                    total=0,
+                )
     if config["template"] is None and all(_left_out(tab) for tab in book.tabs):
         raise DataError(
             f"write_excel would write '{name}' with no tabs, because every port bound for it is empty and its tabs "
@@ -715,8 +788,24 @@ def _refuse_tables_of_one_name(book: Book) -> None:
 
 
 def _named_tabs(tabs: Sequence[Tab]) -> list[tuple[str, str | None]]:
-    """Each tab's name, and the name of its table, or None for a tab with no table."""
-    return [(tab.sheet, table_name(tab.entry, tab.sheet) if tab.entry.get("table") is not None else None) for tab in tabs]
+    """Each tab's name with the name of each of its tables; a tab with no table appears once, with None."""
+    named: list[tuple[str, str | None]] = []
+    for tab in tabs:
+        names = [name for name in _table_names(tab).values() if name is not None]
+        named.extend((tab.sheet, name) for name in names) if names else named.append((tab.sheet, None))
+    return named
+
+
+def _table_names(tab: Tab) -> dict[str, str | None]:
+    """Each table's name on a tab, by its port, or None where the table is not a spreadsheet table.
+
+    The first table is named after the tab; a block after the tab and its port, unless a name is given.
+    """
+    names = {tab.entry["port"]: table_name(tab.entry, tab.sheet) if tab.entry.get("table") is not None else None}
+    for block in tab.entry.get("blocks") or ():
+        spec = block_spec(tab.entry, block)
+        names[block["port"]] = table_name(spec, f"{tab.sheet} {block['port']}") if block.get("table") is not None else None
+    return names
 
 
 def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
@@ -792,7 +881,7 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
             )
 
 
-def _write_workbook(config: Mapping[str, Any], book: Book) -> None:
+def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> None:
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path."""
     with opened_once(book.path, config["template"]) as workbook:
         refuse_names_in_use(workbook, _named_tabs(book.tabs))
@@ -803,8 +892,7 @@ def _write_workbook(config: Mapping[str, Any], book: Book) -> None:
                 # Left out entirely, so a template tab of that name does not linger with old figures.
                 workbook.remove(worksheet)
                 continue
-            table = table_name(tab.entry, tab.sheet) if tab.entry.get("table") is not None else None
-            write_planned_tab(worksheet, tab.entry, tab.frame, table)
+            write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs)
             if tab.entry.get("first"):
                 firsts.append(worksheet)
         for position, worksheet in enumerate(firsts):
