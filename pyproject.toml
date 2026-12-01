@@ -54,6 +54,7 @@ postgres = [
 # ruff is pinned exactly because lint is the gate and a new ruff brings new default rules.
 # Raise the pin on purpose, and fix what the new version finds in the same change.
 dev = [
+    "lxml>=5.0",
     "pypdf>=4.0",
     "pytest>=8.0.0",
     "ruff==0.14.0",

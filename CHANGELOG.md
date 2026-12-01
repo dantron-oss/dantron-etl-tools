@@ -13,6 +13,21 @@ things; each such release says how to upgrade.
   `when`; `percent`; `zero_text` and `empty_text` such as "-"; `cell_styles` for one column of the
   rows picked; single rules with `line_above` and `line_below` on a row or a cell, at a
   `line_weight`; and column `widths` in inches.
+- **More write_excel formula kinds.** `lookup` takes a value, text or a number, from the one
+  matching row of another table (`=IFNA(INDEX(...,MATCH(...,0)),default)`); `average_from` is
+  `sum_from` averaged (`=AVERAGEIFS`); `count` is another table's row count (`=ROWS(...)`); and
+  `total: subtotal` writes `=SUBTOTAL(9,...)`. A formula may now give text, checked against the
+  flow's text and saved in the cell.
+
+### Fixed
+
+- **With lxml installed, formula cells were saved without their figure.** openpyxl writes through
+  lxml when it is installed, and writes an empty value differently there, so the figure was not put
+  in. A program reading the file before a spreadsheet recalculated it saw blanks. Both ways are now
+  filled, and a figure that cannot be saved stops the save instead of going missing.
+- **With lxml installed, a workbook written onto a template had unreadable properties.** The
+  template's date made was copied in a way only one of openpyxl's two writers accepts. Now only the
+  date is copied.
 
 ## [0.14.2] - 2026-12-01
 

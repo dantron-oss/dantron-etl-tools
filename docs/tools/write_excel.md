@@ -128,7 +128,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].column_type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Instead of 'column': every column of this type, such as Float64 for the columns a cross_tab made. |
 | `sheets[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
 | `sheets[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
-| `sheets[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
+| `sheets[].formulas[].total` | string | optional | `sum`, `weighted_average`, `subtotal` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
 | `sheets[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
 | `sheets[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
 | `sheets[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
@@ -139,6 +139,25 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].sum_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].formulas[].sum_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].formulas[].sum_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].formulas[].average_from` | object | optional |  | The average of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].formulas[].average_from.port` | string | required |  | The port of the other table. |
+| `sheets[].formulas[].average_from.column` | string | required |  | Its column to add up. |
+| `sheets[].formulas[].average_from.match` | array | optional |  | The columns to match, named the same on both tables. |
+| `sheets[].formulas[].average_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].formulas[].average_from.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
+| `sheets[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
+| `sheets[].formulas[].lookup.port` | string | required |  | The other table's port. |
+| `sheets[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
+| `sheets[].formulas[].lookup.match_this` | string | optional |  | Instead of 'match': this table's key column. |
+| `sheets[].formulas[].lookup.match_other` | string | optional |  | With 'match_this': the other table's key column. |
+| `sheets[].formulas[].lookup.column` | string | required |  | The other table's column to return. |
+| `sheets[].formulas[].lookup.default_number` | number | optional |  | The figure where no row matches, such as 0. |
+| `sheets[].formulas[].lookup.default_text` | string | optional |  | The text where no row matches. |
+| `sheets[].formulas[].count` | object | optional |  | How many rows another table in the workbook has: =ROWS(...). |
+| `sheets[].formulas[].count.port` | string | required |  | The table's port. |
 | `sheets[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
 | `sheets[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
 | `sheets[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
@@ -283,7 +302,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].column_type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Instead of 'column': every column of this type, such as Float64 for the columns a cross_tab made. |
 | `sheets[].blocks[].formulas[].when` | string | optional |  | A true/false column: the formula goes only on rows where it is true. Required with 'total'. The column is not written. |
 | `sheets[].blocks[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
-| `sheets[].blocks[].formulas[].total` | string | optional | `sum`, `weighted_average` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
+| `sheets[].blocks[].formulas[].total` | string | optional | `sum`, `weighted_average`, `subtotal` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
 | `sheets[].blocks[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
 | `sheets[].blocks[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
 | `sheets[].blocks[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
@@ -294,6 +313,25 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].sum_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].blocks[].formulas[].sum_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].blocks[].formulas[].sum_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].blocks[].formulas[].average_from` | object | optional |  | The average of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].blocks[].formulas[].average_from.port` | string | required |  | The port of the other table. |
+| `sheets[].blocks[].formulas[].average_from.column` | string | required |  | Its column to add up. |
+| `sheets[].blocks[].formulas[].average_from.match` | array | optional |  | The columns to match, named the same on both tables. |
+| `sheets[].blocks[].formulas[].average_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].blocks[].formulas[].average_from.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].blocks[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].blocks[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
+| `sheets[].blocks[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].blocks[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
+| `sheets[].blocks[].formulas[].lookup.port` | string | required |  | The other table's port. |
+| `sheets[].blocks[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
+| `sheets[].blocks[].formulas[].lookup.match_this` | string | optional |  | Instead of 'match': this table's key column. |
+| `sheets[].blocks[].formulas[].lookup.match_other` | string | optional |  | With 'match_this': the other table's key column. |
+| `sheets[].blocks[].formulas[].lookup.column` | string | required |  | The other table's column to return. |
+| `sheets[].blocks[].formulas[].lookup.default_number` | number | optional |  | The figure where no row matches, such as 0. |
+| `sheets[].blocks[].formulas[].lookup.default_text` | string | optional |  | The text where no row matches. |
+| `sheets[].blocks[].formulas[].count` | object | optional |  | How many rows another table in the workbook has: =ROWS(...). |
+| `sheets[].blocks[].formulas[].count.port` | string | required |  | The table's port. |
 | `sheets[].blocks[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
 | `sheets[].blocks[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
 | `sheets[].blocks[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
@@ -482,7 +520,7 @@ More on some settings:
 - 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
 - A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
 - 'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a reader sees where a figure comes from. The flow still works out every figure.
-- A formula rule is one of three kinds. 'value' is a formula over the same row in the expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of another table in the workbook over its rows whose 'match' columns equal this row's: =SUMIFS(...).
+- A formula rule is of one kind. The commonest: 'value' is a formula over the same row in the expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of another table in the workbook over its rows whose 'match' columns equal this row's: =SUMIFS(...).
 - Each formula is worked out on the rows written, as a spreadsheet would, and the step is refused, naming the row, when it gives another figure than the flow's, by more than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's figure even after a spreadsheet recalculates it.
 - The flow's figure is also saved in each formula cell, so a program that reads the file before a spreadsheet opens it, read_excel included, sees the figure.
 - A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least and greatest: what a spreadsheet works out the same way. A formula reading an empty cell is refused, since a spreadsheet counts it as 0 and the flow as missing.
@@ -505,6 +543,10 @@ More on some settings:
 - 'wrap_paragraphs: false' leaves a notes tab's paragraphs each on one line.
 - A title row may set its own 'column', such as a block's label one column right of the block. A blank heading has neither text nor the heading's look. A fields list takes 'label_width' and 'value_width'.
 - 'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle total under a summary: =SUM('Summary'!$B$10:$G$10).
+- 'lookup' takes a value from the one row of another table whose 'match' column equals this row's, ignoring capitals: =IFNA(INDEX(...,MATCH(A2,...,0)),default). It returns text or numbers. A key the other table holds twice is refused; a key it lacks gives 'default_number' or 'default_text', and without one is refused.
+- 'average_from' is 'sum_from' averaged: =AVERAGEIFS(...). A row nothing matches is refused, since a spreadsheet shows #DIV/0! there.
+- 'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when it has none.
+- 'total: subtotal' sums like 'sum' but is written =SUBTOTAL(9,...), which a filtered view takes over the shown rows only.
 - 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
 - 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.
 - 'cells' writes fixed text at a cell, such as a label over a block, in a style: h1, h2, body, note or warn.
