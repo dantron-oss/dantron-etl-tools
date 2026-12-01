@@ -160,7 +160,7 @@ Run, and shows what it prints. See [Actions](https://github.com/dantron-oss/dant
 output nothing uses, a rule with no value: each is refused when the file loads, before any data is
 read. `dantron-etl check <file>` does just that check.
 
-## The 35 tools
+## The 36 tools
 
 | category | tools |
 |---|---|
@@ -170,7 +170,7 @@ read. `dantron-etl check <file>` does just that check.
 | **combine** | `join`, `union` |
 | **text** | `normalize_text`, `regex_extract_groups` |
 | **assert** | `assert_rows` |
-| **output** | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_table` |
+| **output** | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 Each has a page in [docs/tools](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tools/README.md), and `dantron-etl help <tool>` prints the same
 in the terminal. Every tool's worked examples are run by the test suite.

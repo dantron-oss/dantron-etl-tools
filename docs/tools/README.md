@@ -2,7 +2,7 @@
 
 # The tools
 
-35 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
+36 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
 
 The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <tool>`.
 
@@ -74,4 +74,5 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 | [`publish_tables`](publish_tables.md) | Save several tables to a database together: all of them, or none if any fails. |
 | [`write_csv`](write_csv.md) | Write a table to a CSV file. |
 | [`write_excel`](write_excel.md) | Write tables to the tabs of one Excel workbook, optionally into a template. |
+| [`write_pdf`](write_pdf.md) | Draw documents such as invoices and statements as PDF files, one per value if asked. |
 | [`write_table`](write_table.md) | Save rows to one database table, replacing what is there or adding to it. |

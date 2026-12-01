@@ -22,6 +22,10 @@ things; each such release says how to upgrade.
   first, before the template's; `sheet_name_from` writes one tab per value of a column; and
   `file_name_from` now works with several sheet entries, each workbook getting every tab with
   that value's rows. `valign` sets where text sits up and down a cell.
+- **write_pdf draws invoices and statements.** A logo (or a name in its place) and letterhead
+  fields at the top, then tables and paragraphs from ports; one PDF per value with
+  `file_name_from`. Numbers are written as each `formats` rule states, a total row can be bold,
+  filled and boxed, and the same rows always give the same file. reportlab is now a dependency.
 - **package_files puts a run's deliverables into one folder, checked.** Each file is copied to
   its place in the bundle, with a README.txt and, if asked, a zip. Every file is checked before any
   is copied: there, not damaged, named with the text it must hold, no two on one name. A bundle
