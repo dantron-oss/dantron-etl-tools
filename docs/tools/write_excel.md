@@ -376,6 +376,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `keep_template_tabs` | array | optional |  | With 'template': the template tabs to keep. Every other template tab this step does not write is left out. Left out, every template tab stays. |
 | `keep_template_tabs[]` | string | optional |  | One template tab's name. |
+| `pivots` | object | optional |  | With 'template': what to do with a pivot table that reads a tab this step writes. |
+| `pivots.refresh_on_open` | boolean | optional |  | Set true to point each such pivot at the rows written and have the spreadsheet work it out again when it opens the file. Needed whenever a pivot reads a tab this step writes. |
+| `pivots.clear_filters` | boolean | optional |  | Set true to show every item in those pivots, clearing the template's filters, such as a page filter set to one product. |
 | `template_values_only` | boolean | default `false` |  | With 'template': set true to write each formula on a template tab that stays as the result the template last saved, a plain value. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
@@ -469,6 +472,8 @@ More on some settings:
 - permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - The template is only read. A 'path' naming the same file as the template is refused.
 - 'keep_template_tabs' lists the template tabs to keep; any other template tab the step does not write is left out, so a template can hold tabs a month does not need.
+- A pivot table in the template that reads a tab this step writes is refused unless pivots: {refresh_on_open: true}, since it would go on showing the template's figures. With it, the pivot reads the rows written, its old figures are cleared, and a spreadsheet works it out again when it opens the file. Every column the pivot uses must be written. 'clear_filters: true' also shows every item, clearing the template's filters.
+- A program that reads the file before a spreadsheet has opened it sees the pivot's cells empty.
 - 'template_values_only: true' writes each formula on a template tab that stays as the result the template last saved, a plain value that every program reads alike. A formula with no saved result, from a template never saved in a spreadsheet, or with an error such as #N/A, is refused, naming the cell.
 - The file already at 'path' is never read. Each run builds the workbook again from the template, or from nothing, so a tab the flow stops writing does not linger.
 - A file already at 'path', or a template tab that a sheet entry names, is refused unless 'overwrite' is true.

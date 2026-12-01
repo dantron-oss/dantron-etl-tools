@@ -7,6 +7,19 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **write_excel `pivots: {refresh_on_open, clear_filters}`.** A pivot table in the template that
+  reads a tab the step writes is pointed at the rows written, its old figures are cleared from its
+  cells, and a spreadsheet works it out again when it opens the file. `clear_filters` shows every
+  item, clearing the template's filters. Every column the pivot uses must be written.
+
+### Changed
+
+- **A template's pivot table that reads a tab the step rewrites is now refused without
+  `pivots: {refresh_on_open: true}`.** Before, it went on showing the template's figures until
+  someone refreshed it by hand. Add the setting to keep such a flow running.
+
 ### Fixed
 
 - **package_files wrote its README with Windows line endings on Windows**, so the same bundle had
