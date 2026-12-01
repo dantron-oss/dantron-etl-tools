@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-01
+
+A new tool, list_files (37 tools now). Fixed columns in cross_tab, exact Decimal formula columns,
+owner-only files from every writer, more write_excel layout and template settings, and receipts
+that read the same on Windows.
+
 ### Added
 
 - **cross_tab `names`** makes exactly the listed columns, in that order, such as a quarter's three
@@ -776,7 +782,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...v0.14.1
