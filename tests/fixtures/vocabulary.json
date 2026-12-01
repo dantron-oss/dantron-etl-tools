@@ -2419,6 +2419,23 @@
           "required": false,
           "type": "string"
         },
+        "keep_template_tabs": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "overwrite": {
           "default": false,
           "enum": null,
@@ -6238,6 +6255,15 @@
           "non_empty": false,
           "required": false,
           "type": "string"
+        },
+        "template_values_only": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "text_styles": {
           "default": null,

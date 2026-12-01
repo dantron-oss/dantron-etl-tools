@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, Final
 
-from ..authoring import ConfigError
+from ..authoring import ConfigError, DataError
 from ._file_access import write_file
 
 
@@ -41,6 +41,57 @@ def opened_once(path: str, template: str | None) -> Iterator[Any]:
         yield book
     finally:
         book.close()
+
+
+def template_tabs(template: str) -> list[str]:
+    """The template's tab names, in order, read without loading its cells."""
+    import openpyxl
+
+    book = openpyxl.load_workbook(template, read_only=True)
+    try:
+        return list(book.sheetnames)
+    finally:
+        book.close()
+
+
+def kept_tabs(template_names: Sequence[str], keep: Sequence[str] | None, written: set[str]) -> list[str]:
+    """The template tabs that stay as they are: not written by the step, and listed in `keep` if it is given."""
+    return [name for name in template_names if name not in written and (keep is None or name in keep)]
+
+
+def stored_results(template: str, tabs: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Each formula cell on `tabs` of the template, with the result a spreadsheet last saved in it.
+
+    A formula with no saved result (the template was never opened and saved in a spreadsheet), or
+    whose result is an error such as #N/A, is refused, naming the tab and cell: writing it as a value
+    would freeze a blank or an error into the file.
+    """
+    import openpyxl
+
+    formulas = openpyxl.load_workbook(template)
+    results = openpyxl.load_workbook(template, data_only=True)
+    try:
+        found: dict[str, dict[str, Any]] = {}
+        for tab in tabs:
+            for row in formulas[tab].iter_rows():
+                for cell in row:
+                    if cell.data_type != "f":
+                        continue
+                    saved = results[tab][cell.coordinate]
+                    if saved.value is None or saved.data_type == "e":
+                        what = "no saved result" if saved.value is None else f"the error {saved.value}"
+                        raise DataError(
+                            f"write_excel was given 'template_values_only', but cell {cell.coordinate} on template tab "
+                            f"{tab!r} holds a formula with {what}; open the template in a spreadsheet, check that cell, "
+                            f"and save it, so each formula keeps its result",
+                            offending=None,
+                            total=0,
+                        )
+                    found.setdefault(tab, {})[cell.coordinate] = saved.value
+        return found
+    finally:
+        formulas.close()
+        results.close()
 
 
 # Every part of the saved file carries this time, the earliest a zip file can record.

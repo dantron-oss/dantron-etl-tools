@@ -24,6 +24,10 @@ things; each such release says how to upgrade.
   for them, so a notes tab with long paragraphs is written with those row heights.
 - **select_columns `drop_when_empty`** leaves out the named columns that are empty on every row,
   such as a summary's optional columns that appear only when used.
+- **write_excel on a template:** `keep_template_tabs` keeps only the listed template tabs, leaving
+  out the others the step does not write; `template_values_only: true` writes each formula on a
+  template tab that stays as the result the template last saved. A formula with no saved result, or
+  with an error, is refused before any file is written.
 
 ### Fixed
 

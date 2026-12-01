@@ -374,6 +374,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].headings` | boolean | optional |  | Set false to write the rows with no heading row, such as lines that continue the table above with 'gap_after_previous: 0'. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
+| `keep_template_tabs` | array | optional |  | With 'template': the template tabs to keep. Every other template tab this step does not write is left out. Left out, every template tab stays. |
+| `keep_template_tabs[]` | string | optional |  | One template tab's name. |
+| `template_values_only` | boolean | default `false` |  | With 'template': set true to write each formula on a template tab that stays as the result the template last saved, a plain value. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each workbook. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
@@ -465,6 +468,8 @@ More on some settings:
 
 - permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - The template is only read. A 'path' naming the same file as the template is refused.
+- 'keep_template_tabs' lists the template tabs to keep; any other template tab the step does not write is left out, so a template can hold tabs a month does not need.
+- 'template_values_only: true' writes each formula on a template tab that stays as the result the template last saved, a plain value that every program reads alike. A formula with no saved result, from a template never saved in a spreadsheet, or with an error such as #N/A, is refused, naming the cell.
 - The file already at 'path' is never read. Each run builds the workbook again from the template, or from nothing, so a tab the flow stops writing does not linger.
 - A file already at 'path', or a template tab that a sheet entry names, is refused unless 'overwrite' is true.
 - A template tab that is replaced keeps its place among the other tabs.
