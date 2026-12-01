@@ -233,11 +233,11 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-36 tools, by category:
+37 tools, by category:
 
 | category | tools |
 |---|---|
-| `input` | `list_to_rows`, `read_csv`, `read_excel`, `read_table` |
+| `input` | `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_table` |
 | `preparation` | `cast_columns`, `filter`, `limit_rows`, `match_one_to_many`, `match_one_to_one`, `record_id`, `remove_duplicates`, `rename_columns`, `select_columns`, `sort` |
 | `transform` | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
 | `combine` | `join`, `union` |
@@ -269,6 +269,9 @@ Capabilities that each replace a shape you would otherwise build badly:
   `text: "${rules.names}"` or a list rule in `values`. It starts a table with no input, one row per
   item; nothing typed gives zero rows with the column still there. Not a split on another table's
   rows, which shows one name as many rows beside columns that have nothing to do with it.
+- **Which files are in a folder** (every partner's statement made, this month's bundle complete) —
+  `list_files`, one row per file a pattern matches, with its path, size and time changed. No file
+  is read. Not a script that lists the folder, whose answer no step can check.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or

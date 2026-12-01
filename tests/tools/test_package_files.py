@@ -60,7 +60,7 @@ def refusal(error: type[Exception], root: Path, frame: pl.DataFrame, **config: A
 
 
 def contents(folder: Path) -> list[str]:
-    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
 
 
 class TestTheBundle:

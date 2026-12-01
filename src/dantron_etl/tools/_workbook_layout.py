@@ -86,7 +86,7 @@ def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, f
     blank = set(entry.get("blank_headings") or ())
     widths: dict[str, float] = {}
     for name in frame.columns:
-        heading = 0 if name in blank else len(name) * heading_size / _DEFAULT_FONT_SIZE + button
+        heading = 0 if name in blank or entry.get("headings") is False else len(name) * heading_size / _DEFAULT_FONT_SIZE + button
         shown = _longest_shown(frame[name], formats[name]) * body_size / _DEFAULT_FONT_SIZE
         widths[name] = min(max(heading, shown) + _FIT_PADDING, cap)
     return widths

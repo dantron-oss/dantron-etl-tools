@@ -9,10 +9,10 @@ import re
 import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Final
 
-from ..authoring import ConfigError
+from ..authoring import ConfigError, DataError
+from ._file_access import write_file
 
 
 @contextmanager
@@ -43,6 +43,57 @@ def opened_once(path: str, template: str | None) -> Iterator[Any]:
         book.close()
 
 
+def template_tabs(template: str) -> list[str]:
+    """The template's tab names, in order, read without loading its cells."""
+    import openpyxl
+
+    book = openpyxl.load_workbook(template, read_only=True)
+    try:
+        return list(book.sheetnames)
+    finally:
+        book.close()
+
+
+def kept_tabs(template_names: Sequence[str], keep: Sequence[str] | None, written: set[str]) -> list[str]:
+    """The template tabs that stay as they are: not written by the step, and listed in `keep` if it is given."""
+    return [name for name in template_names if name not in written and (keep is None or name in keep)]
+
+
+def stored_results(template: str, tabs: Sequence[str]) -> dict[str, dict[str, Any]]:
+    """Each formula cell on `tabs` of the template, with the result a spreadsheet last saved in it.
+
+    A formula with no saved result (the template was never opened and saved in a spreadsheet), or
+    whose result is an error such as #N/A, is refused, naming the tab and cell: writing it as a value
+    would freeze a blank or an error into the file.
+    """
+    import openpyxl
+
+    formulas = openpyxl.load_workbook(template)
+    results = openpyxl.load_workbook(template, data_only=True)
+    try:
+        found: dict[str, dict[str, Any]] = {}
+        for tab in tabs:
+            for row in formulas[tab].iter_rows():
+                for cell in row:
+                    if cell.data_type != "f":
+                        continue
+                    saved = results[tab][cell.coordinate]
+                    if saved.value is None or saved.data_type == "e":
+                        what = "no saved result" if saved.value is None else f"the error {saved.value}"
+                        raise DataError(
+                            f"write_excel was given 'template_values_only', but cell {cell.coordinate} on template tab "
+                            f"{tab!r} holds a formula with {what}; open the template in a spreadsheet, check that cell, "
+                            f"and save it, so each formula keeps its result",
+                            offending=None,
+                            total=0,
+                        )
+                    found.setdefault(tab, {})[cell.coordinate] = saved.value
+        return found
+    finally:
+        formulas.close()
+        results.close()
+
+
 # Every part of the saved file carries this time, the earliest a zip file can record.
 _FIXED_TIME: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
 _CORE_PROPERTIES: Final[str] = "docProps/core.xml"
@@ -50,7 +101,9 @@ _MODIFIED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:modified\b[^>]*>[^<
 _CREATED: Final[re.Pattern[bytes]] = re.compile(rb"(<dcterms:created\b[^>]*>)([^<]*)(</dcterms:created>)")
 
 
-def save_stable(book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, Any]] | None = None) -> None:
+def save_stable(
+    book: Any, path: str, *, template: str | None, saved_values: Mapping[str, Mapping[str, Any]] | None = None, access: Mapping[str, Any] | None = None
+) -> None:
     """Save `book` to `path` so the same rows and settings always give the same bytes.
 
     openpyxl stamps the save time into the workbook and onto every part of the zip file. Both are
@@ -78,7 +131,7 @@ def save_stable(book: Any, path: str, *, template: str | None, saved_values: Map
             part.compress_type = zipfile.ZIP_DEFLATED
             part.external_attr = 0o600 << 16
             out.writestr(part, data)
-    Path(path).write_bytes(stable.getvalue())
+    write_file(path, stable.getvalue(), access or {})
 
 
 def _sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:

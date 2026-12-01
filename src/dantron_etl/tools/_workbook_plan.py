@@ -16,7 +16,7 @@ from typing import Any, Final
 import polars as pl
 
 from ..authoring import ConfigError, DataError, require_columns
-from ._per_value import FILE_NAME_FROM, name_key, split, target
+from ._per_value import FILE_NAME_FROM, name_key, named, split
 from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
 
 SHEET_NAME_FROM: Final[str] = "sheet_name_from"
@@ -97,7 +97,7 @@ def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], col
         for port in table_ports(config):
             found = [part for part_value, _, part in split_ports[port] if part_value == value]
             rows[port] = found[0] if found else frames[port].drop(column).head(0)
-        books.append((str(target(path, value)), rows))
+        books.append((named(path, value), rows))
     return books
 
 

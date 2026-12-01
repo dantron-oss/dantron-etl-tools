@@ -34,6 +34,7 @@ from ._spreadsheet import (
     past_cell_digits,
     unsupported_dtype_reason,
 )
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
 from ._files import refuse_to_overwrite, require_output_folder
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits
 from ._workbook_checks import (
@@ -56,7 +57,7 @@ from ._workbook_examples import (
     styled_tab_example,
     template_example,
 )
-from ._workbook_file import empty_tab, opened_once, refuse_names_in_use, save_stable
+from ._workbook_file import empty_tab, kept_tabs, opened_once, refuse_names_in_use, save_stable, stored_results, template_tabs
 from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
 from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
@@ -309,6 +310,11 @@ class WriteExcel:
                                 ),
                             },
                         ),
+                        "headings": ConfigField(
+                            type="boolean",
+                            description="Set false to write the rows with no heading row, such as lines that "
+                            "continue the table above with 'gap_after_previous: 0'.",
+                        ),
                         "header": ConfigField(
                             type="object",
                             description="How the headings look: bold, a size, a colour, a fill, a "
@@ -333,6 +339,19 @@ class WriteExcel:
                     }, tuple(TEXT_STYLES)),
                 ),
             ),
+            "keep_template_tabs": ConfigField(
+                type="array",
+                description="With 'template': the template tabs to keep. Every other template tab this step "
+                "does not write is left out. Left out, every template tab stays.",
+                non_empty=True,
+                items=ConfigField(type="string", description="One template tab's name.", non_empty=True),
+            ),
+            "template_values_only": ConfigField(
+                type="boolean",
+                description="With 'template': set true to write each formula on a template tab that stays as "
+                "the result the template last saved, a plain value.",
+                default=False,
+            ),
             "template": ConfigField(
                 type="string",
                 description="A workbook to start from. It is only read. Left out, the workbook starts empty.",
@@ -345,6 +364,7 @@ class WriteExcel:
                 "tab that a sheet entry names.",
                 default=False,
             ),
+            PERMISSIONS: permissions_field("each workbook"),
             FILE_NAME_FROM: ConfigField(
                 type="string",
                 description="Write one workbook per value of this column: each value takes the place of "
@@ -392,7 +412,14 @@ class WriteExcel:
                 one_workbook_per_value_example(),
             ),
             notes=(
+                OWNER_ONLY_NOTE,
                 "The template is only read. A 'path' naming the same file as the template is refused.",
+                "'keep_template_tabs' lists the template tabs to keep; any other template tab the step does "
+                "not write is left out, so a template can hold tabs a month does not need.",
+                "'template_values_only: true' writes each formula on a template tab that stays as the "
+                "result the template last saved, a plain value that every program reads alike. A formula "
+                "with no saved result, from a template never saved in a spreadsheet, or with an error "
+                "such as #N/A, is refused, naming the cell.",
                 "The file already at 'path' is never read. Each run builds the workbook again from "
                 "the template, or from nothing, so a tab the flow stops writing does not linger.",
                 "A file already at 'path', or a template tab that a sheet entry names, is refused "
@@ -485,6 +512,16 @@ class WriteExcel:
                 "'autofilter' puts filter dropdowns on the headings without making a table. It cannot "
                 "be used with 'table', which has its own.",
                 "'gridlines: false' hides the grey lines between cells on the tab.",
+                "'tab_colour' colours the tab's name, as '#1F4E79'. 'row_height' sets every written row on "
+                "the tab to that many points.",
+                "On a notes tab, a paragraph that wraps onto several lines gets a row tall enough for them, "
+                "so it does not open one line tall. The lines are counted by characters, so a spreadsheet "
+                "may break one a little sooner or later. 'row_height' is then the least a row is given.",
+                "'headings: false' writes a table's rows with no heading row: they start at 'at', or on the "
+                "row a heading would take. A block with 'gap_after_previous: 0' and 'headings: false' "
+                "continues the table above on its next row. A spreadsheet table, a filter, heading styles, "
+                "a band, 'blank_headings' and 'across' formulas need the heading row, so each is refused "
+                "with it.",
                 "'fit_max_width' changes the widest a fitted column gets, 60 when left out.",
                 "No style changes a value or a number format.",
                 "'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, "
@@ -641,9 +678,11 @@ class WriteExcel:
         """Refuse what the configuration and the disk can show is wrong, before any workbook opens.
 
         That is: a path that is not .xlsx, a bad tab name, a tab or port named twice, a bad format or layout
-        rule, a missing template or one equal to `path`, and a file already at `path` without `overwrite`.
+        rule, a missing template or one equal to `path`, a file already at `path` without `overwrite`, and
+        owner-only permissions on Windows.
         A port named twice is also refused by the loader; it is checked here too for a tool run on its own.
         """
+        refuse_owner_only_on_windows("write_excel", config)
         path = config["path"]
         require_xlsx_path("write_excel", path)
 
@@ -745,6 +784,7 @@ class WriteExcel:
         check_path("write_excel", path, column)
         require_output_folder("write_excel", path)
         template = config["template"]
+        _refuse_template_settings(config)
         if column is not None:
             if template is not None and fits(path, template):
                 raise ConfigError(
@@ -796,9 +836,15 @@ class WriteExcel:
             frame = _as_written(config, spec, inputs[spec["port"]])
             _refuse_what_no_cell_holds(spec, frame)
 
+        checked: set[frozenset[str]] = set()
         for book in books:
             if _skipped(config, book):
                 continue
+            written = frozenset(tab.sheet for tab in book.tabs)
+            if config["template_values_only"] and written not in checked:
+                # Refused here, before any workbook is written, not part way through the run.
+                stored_results(config["template"], kept_tabs(template_tabs(config["template"]), config.get("keep_template_tabs"), set(written)))
+                checked.add(written)
             _refuse_empty_tabs(config, book)
             for tab in book.tabs:
                 tables = _placed(tab)
@@ -1129,6 +1175,7 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
     formulas = _formulas_of(book, inputs)
     saved_values: dict[str, dict[str, Any]] = {}
     with opened_once(book.path, config["template"]) as workbook:
+        template_names = list(workbook.sheetnames) if config["template"] is not None else []
         refuse_names_in_use(workbook, _named_tabs(book.tabs))
         firsts = []
         for tab in book.tabs:
@@ -1144,9 +1191,37 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
                 saved_values.setdefault(tab.sheet, {})[cell.coordinate] = formula.figure
             if tab.entry.get("first"):
                 firsts.append(worksheet)
+        written = {tab.sheet for tab in book.tabs}
+        kept = kept_tabs(template_names, config.get("keep_template_tabs"), written)
+        for name in template_names:
+            if name not in written and name not in kept:
+                workbook.remove(workbook[name])
+        if config["template_values_only"]:
+            for name, results in stored_results(config["template"], kept).items():
+                for coordinate, value in results.items():
+                    workbook[name][coordinate].value = value
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
-        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values)
+        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
+
+
+def _refuse_template_settings(config: Mapping[str, Any]) -> None:
+    """Refuse template settings with no template, and a tab to keep that the template does not have."""
+    template, keep = config["template"], config.get("keep_template_tabs")
+    if template is None:
+        for name in ("keep_template_tabs", "template_values_only"):
+            if config.get(name):
+                raise ConfigError(f"write_excel was given {name!r} with no 'template'; it is about the template's tabs, so name one or remove it")
+        return
+    if keep is None or not Path(template).exists():
+        return
+    names = template_tabs(template)
+    missing = [name for name in keep if name not in names]
+    if missing:
+        raise ConfigError(
+            f"write_excel was given 'keep_template_tabs' {missing[0]!r}, which the template '{Path(template).name}' does not "
+            f"have; its tabs are: {', '.join(names)}"
+        )
 
 
 def _skipped(config: Mapping[str, Any], book: Book) -> bool:

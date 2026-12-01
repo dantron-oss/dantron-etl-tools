@@ -23,8 +23,10 @@ from ..authoring import ConfigError, ConfigField, DataError
 TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table", "header",
     "header_styles", "body", "row_styles", "cell_styles", "header_band", "formulas", "formula_tolerance",
-    "blank_headings",
+    "blank_headings", "headings",
 )
+#: What a table with 'headings: false' cannot have, since each one is about its heading row.
+_NEEDS_HEADINGS: Final[tuple[str, ...]] = ("table", "autofilter", "header", "header_styles", "header_band", "blank_headings")
 _CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 _GAP_LIMIT: Final[int] = 1000
 
@@ -114,9 +116,14 @@ class Placed:
         return 1 if self.spec.get("header_band") is not None else 0
 
     @property
+    def heading_rows(self) -> int:
+        """1, or 0 for a table with 'headings: false', whose rows start where its headings would be."""
+        return 0 if self.spec.get("headings") is False else 1
+
+    @property
     def start(self) -> int:
-        """The first row the table takes: its title, its band, or its headings."""
-        return self.top - self.band_rows - self.title_rows
+        """The first row the table takes: its title, its band, its headings, or its first row."""
+        return self.top + 1 - self.heading_rows - self.band_rows - self.title_rows
 
 
 # ---------------------------------------------------------------------------
@@ -158,6 +165,17 @@ def validate_placement(entry: Mapping[str, Any]) -> None:
             if line.get("column") is not None:
                 cell_at(f"{line['column']}1", f"a title row's 'column' on tab {sheet!r}")
     blocks = entry.get("blocks") or ()
+    for index, part in enumerate([entry, *blocks]):
+        if part.get("headings") is not False:
+            continue
+        where = f"tab {sheet!r}" if index == 0 else f"'blocks' entry {index} (port {part['port']!r}) on tab {sheet!r}"
+        clash = [name for name in _NEEDS_HEADINGS if part.get(name) not in (None, False)]
+        clash += ["an 'across' formula"] if any(rule.get("across") is not None for rule in part.get("formulas") or ()) else []
+        if clash:
+            raise ConfigError(
+                f"write_excel was given 'headings: false' with {clash[0] if clash[0].startswith('an ') else repr(clash[0])} on {where}; "
+                f"that needs the heading row, which 'headings: false' leaves out."
+            )
     if blocks and entry.get("sheet_name_from") is not None:
         raise ConfigError(
             f"write_excel was given 'blocks' on tab {sheet!r}, which is one tab per value; blocks go on a tab of its own."
@@ -221,7 +239,9 @@ def place_tables(entry: Mapping[str, Any], first: pl.DataFrame, blocks: Sequence
 def _placed(spec: Mapping[str, Any], frame: pl.DataFrame, start: int, left: int, title_rows: int) -> Placed:
     """A table starting at row `start`: its own title rows, then its band if it has one, then its headings."""
     band = 1 if spec.get("header_band") is not None else 0
-    return Placed(spec, frame, start + title_rows + band, left, title_rows)
+    # 'top' is the heading row; with 'headings: false' it is the row above the first, never written.
+    headings = 0 if spec.get("headings") is False else 1
+    return Placed(spec, frame, start + title_rows + band + headings - 1, left, title_rows)
 
 
 def bottom_of(table: Placed) -> int:

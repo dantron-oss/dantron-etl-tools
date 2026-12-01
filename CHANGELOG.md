@@ -7,6 +7,43 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-01
+
+A new tool, list_files (37 tools now). Fixed columns in cross_tab, exact Decimal formula columns,
+owner-only files from every writer, more write_excel layout and template settings, and receipts
+that read the same on Windows.
+
+### Added
+
+- **cross_tab `names`** makes exactly the listed columns, in that order, such as a quarter's three
+  months. A month with no rows still gets its column, all null, so a later step that reads it by name
+  works every period. A value not listed stops the run, naming it.
+- **formula `places`** writes a column as an exact Decimal with those places, so a typed-in `0.00`
+  stacks under a Decimal column without a cast_columns step. A value that does not fit without
+  rounding stops the run.
+- **`permissions: owner_only` on write_excel, write_csv and write_pdf**, as on package_files: only
+  the account that ran the flow can open each file, from the moment it is made, including a file
+  overwritten that others could read before. Refused on Windows.
+- **write_excel layout:** `headings: false` writes a table or block with no heading row, so lines
+  can continue the table above with `gap_after_previous: 0`; `tab_colour`; and `row_height` for
+  every row of a tab. A notes paragraph that wraps onto several lines now gets a row tall enough
+  for them, so a notes tab with long paragraphs is written with those row heights.
+- **select_columns `drop_when_empty`** leaves out the named columns that are empty on every row,
+  such as a summary's optional columns that appear only when used.
+- **write_excel on a template:** `keep_template_tabs` keeps only the listed template tabs, leaving
+  out the others the step does not write; `template_values_only: true` writes each formula on a
+  template tab that stays as the result the template last saved. A formula with no saved result, or
+  with an error, is refused before any file is written.
+- **A new tool, `list_files`**, makes a table of the files a pattern matches: path, name, folder,
+  size and when each last changed, without reading them. A pattern that matches nothing stops the
+  run unless `allow_empty: true`.
+
+### Fixed
+
+- **A writer's receipt names each file as the step was given it.** On Windows, a file per value was
+  reported with every `/` turned into `\`, and package_files' `source` likewise, so the same flow
+  gave different receipts on different computers.
+
 ## [0.15.0] - 2026-12-01
 
 A period grid in write_pdf, four more formula kinds in write_excel, and a fix for formula cells
@@ -745,7 +782,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0
 [0.14.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.1...v0.14.2
 [0.14.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.0...v0.14.1

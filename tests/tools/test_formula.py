@@ -419,7 +419,7 @@ class TestFormulaTemplateAndCatalog:
         element = template["columns"].items
         assert element is not None, "an untyped array would leave every entry unchecked"
         assert element.type == "object"
-        assert set(element.fields or {}) == {"name", "value", "replace"}
+        assert set(element.fields or {}) == {"name", "value", "replace", "places"}
         assert (element.fields or {})["name"].required is True
         assert (element.fields or {})["value"].required is True
         assert (element.fields or {})["value"].type == "expression"

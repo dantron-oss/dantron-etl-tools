@@ -222,7 +222,7 @@ class TestSelectColumnsRefusals:
         """
         template = SelectColumns().config_template()
 
-        assert set(template) == {"columns", "action"}
+        assert set(template) == {"columns", "action", "drop_when_empty"}
         assert template["columns"].type == "array"
         assert template["columns"].required is True
         assert template["columns"].items is not None, "an array with no declared element type checks nothing"

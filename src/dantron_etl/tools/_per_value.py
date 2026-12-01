@@ -58,7 +58,13 @@ def check_path(tool: str, path: str, column: str | None) -> None:
 
 def target(path: str, value: str) -> Path:
     """The file one value is written to: ``path`` with the value in place of its ``*``."""
-    return Path(path).with_name(Path(path).name.replace("*", value))
+    return Path(named(path, value))
+
+
+def named(path: str, value: str) -> str:
+    """``path`` as the step was given it, with the value in place of its one ``*``, which is in the file
+    name. Spelled as given, not as the computer spells it, so a receipt reads the same on every system."""
+    return path.replace("*", value)
 
 
 def split(tool: str, frame: pl.DataFrame, column: str, path: str, port: str) -> list[tuple[str, Path, pl.DataFrame]]:
