@@ -50,10 +50,19 @@ from ._workbook_examples import (
     laid_out_example,
     one_workbook_per_value_example,
     plain_write_example,
+    styled_tab_example,
     template_example,
 )
-from ._workbook_file import empty_tab, opened_once, refuse_names_in_use
+from ._workbook_file import empty_tab, opened_once, refuse_names_in_use, save_stable
 from ._workbook_layout import lay_out_tab
+from ._workbook_style import (
+    style_fields,
+    style_tab,
+    tab_look_fields,
+    validate_tab_look,
+    validate_tab_look_columns,
+    written_columns,
+)
 from ._workbook_rules import format_rules
 
 
@@ -181,8 +190,13 @@ class WriteExcel:
                         "fit_widths": ConfigField(
                             type="boolean",
                             description="Set true to size each column to fit its heading and values, "
-                            "up to 60 characters wide.",
+                            "up to 60 characters wide, or 'fit_max_width'.",
                             required=False,
+                        ),
+                        "fit_max_width": ConfigField(
+                            type="number",
+                            description="With 'fit_widths': the widest a fitted column gets, in "
+                            "characters. Left out, 60.",
                         ),
                         "wrap": ConfigField(
                             type="array",
@@ -227,19 +241,12 @@ class WriteExcel:
                         ),
                         "header": ConfigField(
                             type="object",
-                            description="How the headings look: bold, a font size, or both.",
+                            description="How the headings look: bold, a size, a colour, a fill, a "
+                            "border, the alignment, wrapping.",
                             required=False,
-                            fields={
-                                "bold": ConfigField(
-                                    type="boolean",
-                                    description="Whether the headings are bold.",
-                                ),
-                                "size": ConfigField(
-                                    type="number",
-                                    description="The headings' font size in points: at least 1, at most 409.",
-                                ),
-                            },
+                            fields=style_fields(),
                         ),
+                        **tab_look_fields(),
                     },
                 ),
             ),
@@ -279,7 +286,13 @@ class WriteExcel:
                 "charts, notes and formatting; the other tabs come through as they were. The "
                 "workbook is saved to 'path'. This step has no output ports: a flow ends here."
             ),
-            examples=(plain_write_example(), template_example(), laid_out_example(), one_workbook_per_value_example()),
+            examples=(
+                plain_write_example(),
+                template_example(),
+                laid_out_example(),
+                styled_tab_example(),
+                one_workbook_per_value_example(),
+            ),
             notes=(
                 "The template is only read. A 'path' naming the same file as the template is refused.",
                 "The file already at 'path' is never read. Each run builds the workbook again from "
@@ -347,8 +360,46 @@ class WriteExcel:
                 "Two tables with the same name, ignoring case, are refused. So is a table name the "
                 "template already uses on a tab this step does not replace. A replaced tab loses its "
                 "old table.",
-                "'header' makes the headings bold, a given size, or both. Anything it does not set "
-                "keeps the cell's own font.",
+                "'header' styles the heading row: bold, italic, size, font_colour, fill, border, "
+                "top_border, bottom_border, align and wrap. Anything it does not set stays as it was. "
+                "Colours are written '#RRGGBB', such as '#DDEBF7'.",
+                "'font' sets the font name and size of every written cell, headings included. A size "
+                "in 'header' beats it for the headings.",
+                "'row_styles' styles whole rows where a true/false column is true, such as a total "
+                "row: {when: is_total, bold: true, top_border: thin}. Make the column in the flow, "
+                "such as with formula. Nothing is decided from a value or a column's name.",
+                "'cell_styles' styles one column, or every column of a type, on every row or only "
+                "where a true/false 'when' column is true.",
+                "A column named in 'when' only picks rows. It is not written to the tab.",
+                "'body' styles every data cell on the tab, such as {border: thin} to box a grid. A row "
+                "or cell style beats it for a property both set.",
+                "'header_styles' styles the heading of one column, or of every column of a type, such "
+                "as a yellow heading over added columns. It beats 'header' for those headings.",
+                "A null in a 'when' column is not true, so that row is not styled, as with filter.",
+                "A cell style beats a row style for a property both set, a column rule beats a type "
+                "rule, and a rule with 'when' beats one without: black by default, red where negative.",
+                "Two rules on the same cells may set one property two ways when different columns "
+                "pick them, such as a verdict green where 'is_pass' and red where 'is_fail'. A row "
+                "where both are true stops the run, naming the rows, since it could take either. Two "
+                "such rules picked by the same column are refused outright.",
+                "'freeze' keeps the rows above and the columns left of a cell in view: 'A2' keeps the "
+                "heading row, 'B2' the heading row and the first column.",
+                "'autofilter' puts filter dropdowns on the headings without making a table. It cannot "
+                "be used with 'table', which has its own.",
+                "'gridlines: false' hides the grey lines between cells on the tab.",
+                "'fit_max_width' changes the widest a fitted column gets, 60 when left out.",
+                "No style changes a value or a number format.",
+                "'omit_when_empty: true' leaves the tab out of the workbook when its port has no rows, "
+                "and removes a template tab of that name so last run's figures do not linger. Left "
+                "out, an empty port stops the run, or writes headings only with 'allow_empty'.",
+                "A workbook needs a tab, so 'omit_when_empty' is refused on the only tab of a workbook "
+                "with no template, and a run where every tab would be left out is stopped.",
+                "The same rows and settings always give the same file, byte for byte: the moment of "
+                "saving is not recorded in it. A changed file always means changed content.",
+                "To add this month to last month's workbook, read last month's tab with read_excel, "
+                "add this month's rows in the flow with union, and write the whole tab again. Never "
+                "use last month's output as the template: whatever this run does not write would "
+                "linger in it.",
                 "file_name_from writes one workbook per value of a text column, such as one per "
                 "region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
                 "'Acme_2026-06' give 'out/Acme_2026-06.xlsx'. Every workbook has the one tab the sheet "
@@ -406,9 +457,11 @@ class WriteExcel:
             tabs[sheet] = port
             ports.add(port)
 
+        only_tab = len(config["sheets"]) == 1 and config["template"] is None
         for entry in config["sheets"]:
             validate_format_rules(entry)
             validate_layout(entry)
+            validate_tab_look(entry, only_tab=only_tab)
         validate_table_names(config["sheets"])
 
         column = config.get(FILE_NAME_FROM)
@@ -466,12 +519,25 @@ class WriteExcel:
             frames[entry["port"]] = frames[entry["port"]].drop(column)
 
         for entry in config["sheets"]:
+            validate_tab_look_columns(entry, frames[entry["port"]])
+            # The true/false columns that pick styled rows are not written, so the rules are checked without them.
+            frames[entry["port"]] = written_columns(entry, frames[entry["port"]])
             validate_formatted_columns(entry, frames[entry["port"]])
             validate_layout_columns(entry, frames[entry["port"]])
 
+        left_out = [entry for entry in config["sheets"] if _left_out(entry, frames[entry["port"]])]
+        if config["template"] is None and len(left_out) == len(config["sheets"]):
+            raise DataError(
+                f"write_excel would leave every tab out of '{config['path']}', because every port is empty "
+                f"and every tab has 'omit_when_empty'; a workbook needs at least one tab. Check why the ports "
+                f"are empty, or write one tab with 'allow_empty' instead",
+                offending=None,
+                total=0,
+            )
+
         for entry in config["sheets"]:
             frame = frames[entry["port"]]
-            if frame.height == 0 and not entry.get("allow_empty", False):
+            if frame.height == 0 and not entry.get("allow_empty", False) and not entry.get("omit_when_empty"):
                 raise DataError(
                     f"write_excel refuses port {entry['port']!r}, bound for tab {entry['sheet']!r}: it has "
                     f"no rows, and an empty tab looks like a quiet month even when something upstream "
@@ -605,10 +671,21 @@ def _write_workbook(path: str, config: Mapping[str, Any], frames: Mapping[str, p
         for entry in config["sheets"]:
             worksheet = empty_tab(book, entry["sheet"], replace=config["overwrite"])
             frame = frames[entry["port"]]
-            # Values and number formats first; then layout, which must never change either.
-            write_tab(worksheet, frame, format_rules(entry))
-            lay_out_tab(worksheet, frame, entry)
-        book.save(path)
+            if _left_out(entry, frame):
+                # Left out entirely, so a template tab of that name does not linger with old figures.
+                book.remove(worksheet)
+                continue
+            written = written_columns(entry, frame)
+            # Values and number formats first; then layout and styles, which must never change either.
+            write_tab(worksheet, written, format_rules(entry))
+            lay_out_tab(worksheet, written, entry)
+            style_tab(worksheet, written, frame, entry)
+        save_stable(book, path, template=config["template"])
+
+
+def _left_out(entry: Mapping[str, Any], frame: pl.DataFrame) -> bool:
+    """Whether this tab is left out of the workbook: its port is empty and it says 'omit_when_empty'."""
+    return frame.height == 0 and bool(entry.get("omit_when_empty"))
 
 
 def _entries(config: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:

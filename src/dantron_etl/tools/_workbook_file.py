@@ -4,9 +4,13 @@ The refusals that need the workbook open are here: a template tab named without 
 table name the workbook already uses.
 """
 
+import io
+import re
+import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 
 from ..authoring import ConfigError
 from ._workbook_checks import table_name
@@ -38,6 +42,49 @@ def opened_once(path: str, template: str | None) -> Iterator[Any]:
         yield book
     finally:
         book.close()
+
+
+# Every part of the saved file carries this time, the earliest a zip file can record.
+_FIXED_TIME: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
+_CORE_PROPERTIES: Final[str] = "docProps/core.xml"
+_MODIFIED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:modified\b[^>]*>[^<]*</dcterms:modified>")
+_CREATED: Final[re.Pattern[bytes]] = re.compile(rb"<dcterms:created\b[^>]*>[^<]*</dcterms:created>")
+
+
+def save_stable(book: Any, path: str, *, template: str | None) -> None:
+    """Save `book` to `path` so the same rows and settings always give the same bytes.
+
+    openpyxl stamps the save time into the workbook and onto every part of the zip file. Both are
+    taken out, so a rerun writes an identical file and a changed file always means changed content.
+    The moment the workbook was made is the template's own, or none for a new workbook.
+
+    Why: docs/design/tools.md#write_excel
+    """
+    created = _created_in(template)
+    buffer = io.BytesIO()
+    book.save(buffer)
+    stable = io.BytesIO()
+    with zipfile.ZipFile(buffer) as saved, zipfile.ZipFile(stable, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in saved.infolist():
+            data = saved.read(item.filename)
+            if item.filename == _CORE_PROPERTIES:
+                data = _CREATED.sub(lambda _: created, _MODIFIED.sub(b"", data))
+            part = zipfile.ZipInfo(item.filename, date_time=_FIXED_TIME)
+            part.compress_type = zipfile.ZIP_DEFLATED
+            part.external_attr = 0o600 << 16
+            out.writestr(part, data)
+    Path(path).write_bytes(stable.getvalue())
+
+
+def _created_in(template: str | None) -> bytes:
+    """The template's own record of when it was made, as written in it; nothing for no template."""
+    if template is None:
+        return b""
+    with zipfile.ZipFile(template) as source:
+        if _CORE_PROPERTIES not in source.namelist():
+            return b""
+        found = _CREATED.search(source.read(_CORE_PROPERTIES))
+    return found.group(0) if found else b""
 
 
 def empty_tab(book: Any, sheet: str, *, replace: bool) -> Any:

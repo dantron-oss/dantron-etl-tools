@@ -253,6 +253,30 @@ underscores. Two tables of one name are refused ignoring case, as a spreadsheet 
 is a name the template already uses on a tab this step leaves alone. A port with no rows gets a
 table over its headings and one empty row, the smallest a spreadsheet accepts.
 
+**The same rows give the same bytes.** openpyxl stamps the moment of saving into the workbook's
+properties and onto every part of the zip file an `.xlsx` is. So a rerun on the same data wrote a
+different file, and nobody could tell a changed figure from a changed timestamp. The workbook is
+saved into memory, then each part is written again at one fixed time (1980-01-01, the earliest a
+zip records), without the "modified" stamp. A new workbook records no creation time; a workbook
+from a template keeps the template's own, which does not change between runs.
+
+**Styles are picked by a true/false column, never by a value.** A total row is bold because the flow
+says so in a column (`is_total`), not because a cell reads "Total": a renamed label would quietly
+lose its style. The column only picks rows and is not written. A null is not true, as in `filter`.
+A cell style beats a row style, a column rule beats a type rule, and a rule with `when` beats one
+without: stated precedences, not guesses. Two rules on the same cells that set one property two
+ways are a guess only on a row where both are true. Refusing every such pair from the configuration
+blocked a real output, a verdict green where `is_pass` and red where `is_fail`, which are never both
+true. So the pair is refused from the configuration only when one column picks both rules, and
+otherwise the rows are checked before the workbook is written, and a row where both are true stops
+the run, named.
+
+**`omit_when_empty` is a choice, off by default.** The owner's ruling of 2026-09-11 stands: an empty
+port writes a tab of headings, never no tab, because a missing tab reads as a broken report. Some
+deliverables want the tab gone instead (a partner with no payments this month), so the owner agreed
+a per-tab setting (2026-12-01). A template tab of that name is removed, not kept with last month's
+figures. A workbook cannot have no tabs, so the only tab of a workbook with no template refuses it.
+
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 
