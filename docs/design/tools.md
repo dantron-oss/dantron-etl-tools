@@ -1499,9 +1499,20 @@ renamed there, one step on the same disk, so a failure part way leaves no half b
 folder is made owner-only by the system, so the bundle is given the usual permissions back unless
 'owner_only' asks otherwise.
 
-**A bundle already there is never replaced.** It may have been sent. 'refuse' is the default and
-'new_version' makes the next free '_vN'. Moving the old bundle aside was left out: its new name would
-carry the time of the run, and the same run twice would then differ.
+**A bundle already there is never deleted or overwritten.** It may have been sent. 'refuse' is the
+default and 'new_version' makes the next free '_vN'. 'move_aside' came later, for a consumer whose
+readers open the bundle by one fixed name: the old folder, and its zip, move whole into
+'_replaced_<UTC time>' beside it, and the new one takes the name. The time is in the folder that
+keeps the old bundle, never in the new bundle or its receipt, so the same run twice still gives the
+same 'bundled' rows. The 'bundled' port has no column saying where the old one went, because
+consumers compare its columns; the help says where it goes.
+
+**Moving aside is all or nothing.** The new bundle is built first, beside its place. Only then is
+the old one moved (a rename on the same disk), and the new one moved in. If anything fails after the
+first move (moving the zip, moving the new bundle in, writing or checking the zip, measuring), the
+new bundle is taken away and every old part moved back, so the place holds the old bundle or the new
+one, never neither and never a mix. A '_replaced_' folder of the same second already there is refused
+before anything moves. If an old part cannot be moved back, the step stops saying where it is.
 
 **'must_contain' reads the name, not the content.** A stale file is nearly always named for its
 period, and reading inside a workbook or a PDF for text is a parser per kind of file. 'must_match'

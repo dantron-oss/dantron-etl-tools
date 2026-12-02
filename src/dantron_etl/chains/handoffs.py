@@ -2,7 +2,8 @@
 
 A file is matched by its full path, from the project folder; a pattern by the files it could match.
 An address in storage, such as 's3://bucket/key', is matched as written, never joined to the folder. A table is matched by the environment
-variable naming its connection, its schema and its name. Both are compared without regard to
+variable naming its connection, its schema and its name; a connection written as parts is matched by its
+host and database, each as written or by the variable named, whatever the port, user or password. Both are compared without regard to
 capitals, and a table written without a schema matches the same table in any schema: a hand-off
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
 For the same reason, a list_files step given its patterns in rows ('patterns_from') is taken to read
@@ -11,7 +12,9 @@ the chain that writes a file. A step that reads from the web, such as get_api, o
 post_api and put_api, names no file or table of the project, so it touches nothing here, except a
 landing folder: get_api's 'land_to' and land_files' 'folder' write every file in the folder, and
 get_api's 'replay_from' reads every file in it. A read of a file or a pattern inside a landing folder,
-such as read_json of its manifest, meets the landing that writes it.
+such as read_json of its manifest, meets the landing that writes it. A file inside a zip archive,
+'sent/2026-03.zip!ledger.xlsx', is a read of the archive, 'sent/2026-03.zip'; a pattern
+'sent/*.zip!*.xlsx' is a read of the archives 'sent/*.zip' matches.
 
 Why: docs/design/chains.md#after-is-written-down-and-checked-against-the-hand-offs
 """
@@ -26,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..spec import Pipeline
+from ..tools._archives import archive_of
 from ..tools._storage import is_remote
 
 __all__ = ["READER_CATEGORY", "WRITER_CATEGORY", "Target", "Touch", "touches"]
@@ -46,7 +50,8 @@ class Target:
     """A file or a table, as a pipeline names it.
 
     ``kind`` is ``"file"`` or ``"table"``. ``shown`` is how a person would write it. For a file,
-    ``where`` is its full path; for a table, it is the connection's environment variable name.
+    ``where`` is its full path; for a table, it is the connection's environment variable name, or its
+    host and database when the connection is written as parts.
     """
 
     kind: str
@@ -144,12 +149,15 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
         # '*' matches every path, so every file written in the chain is a hand-off to this step.
         return [Target("file", f"any file the patterns on port '{port}' match", "*", pattern=True, anywhere=True)]
     if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
-        return [_file(config["paths_matching"], root, pattern=True)]
+        # Inside an archive, the archive is the file read; it is a pattern only when its own name holds one.
+        written = archive_of(config["paths_matching"])
+        return [_file(written, root, pattern=written == config["paths_matching"] or any(mark in written for mark in "*?["))]
     if isinstance(config.get("path"), str) and config["path"]:
-        # A writer's path holding '*' writes one file per value of a column.
-        return [_file(config["path"], root, pattern="*" in config["path"])]
-    connection = config.get("connection")
-    if not isinstance(connection, str) or not connection:
+        # A writer's path holding '*' writes one file per value of a column. A file inside an archive reads the archive.
+        written = archive_of(config["path"])
+        return [_file(written, root, pattern="*" in written)]
+    connection = _connection_key(config.get("connection"))
+    if connection is None:
         return []
     if isinstance(config.get("table"), str) and config["table"]:
         return [_table(connection, config.get("schema"), config["table"])]
@@ -179,6 +187,28 @@ def _folder(written: str, root: Path) -> Target:
         return _file(f"{written.rstrip('/')}/*", root, pattern=True)
     found = _file(written, root)
     return Target("file", f"{Path(found.shown).as_posix()}/*", os.path.join(found.where, "*"), pattern=True)
+
+
+def _connection_key(setting: Any) -> str | None:
+    """How a table's connection is written, so two steps naming the same database match; None when it names none.
+
+    A variable's name for the string form. For parts, the host and the database, each as written or as the
+    variable named. The port, user and password are left out: two steps reaching one database as different
+    users, or one leaving the port out, still meet, because a hand-off missed costs a wrong figure.
+    """
+    if isinstance(setting, str):
+        return setting or None
+    if not isinstance(setting, Mapping):
+        return None
+    shown = []
+    for part in ("host", "database"):
+        if isinstance(setting.get(part), str) and setting[part]:
+            shown.append(f"{part} {setting[part]}")
+        elif isinstance(setting.get(f"{part}_from"), str) and setting[f"{part}_from"]:
+            shown.append(f"{part} from {setting[f'{part}_from']}")
+        else:
+            return None
+    return ", ".join(shown)
 
 
 def _table(connection: str, schema: Any, table: str) -> Target:

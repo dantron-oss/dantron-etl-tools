@@ -15,7 +15,7 @@ Use write_table to save rows into one existing database table. 'replace' empties
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `connection` | string | required |  | The name of the environment variable that holds the database address, such as 'TARGET_DATABASE_URL'. Never the address itself. |
+| `connection` | string_or_object | required |  | The name of the environment variable that holds the database address, such as 'TARGET_DATABASE_URL'. Never the address itself. For Postgres it may instead be the address's parts: host, port and database, each written or named by a variable (host_from), and user_from and password_from naming the variables that hold the login. |
 | `schema` | string | optional |  | The schema the table is in, such as 'reporting'. Left out, the table name is used on its own. |
 | `table` | string | required |  | The table to write, such as 'monthly_sales'. It must already exist. |
 | `mode` | string | required | `replace`, `append` | 'replace' empties the table and loads the rows; 'append' adds the rows to what is there. |
@@ -23,12 +23,13 @@ Use write_table to save rows into one existing database table. 'replace' empties
 
 More on some settings:
 
-- `connection`: For example 'TARGET_DATABASE_URL'. Set that variable in the environment the flow runs in.
+- `connection`: For example 'TARGET_DATABASE_URL'. Set that variable in the environment the flow runs in. Or, for Postgres, {host_from: DB_HOST, port: 5432, database: sales, user_from: DB_USER, password_from: DB_PASS}.
 - `mode`: Use 'replace' for a table rebuilt on every run, 'append' for a log that grows.
 - `allow_empty`: Set it when an empty result is normal for this table.
 
 ## Notes
 
+- For Postgres, 'connection' may be the address's parts instead of one variable: host or host_from, port or port_from (optional), database or database_from, user_from, and password_from (optional). The user and the password are only ever named by a variable, never written in the file. A variable that is not set, or is blank, stops the step, naming the variable. Each part is quoted when the address is built, so an @ or / in a password needs no care.
 - 'mode' has no default: 'replace' can be run twice safely and 'append' cannot, so the flow must say which it means.
 - The table must already exist. This tool never creates or changes a table; that belongs in a reviewed database migration.
 - The table's columns and the rows' columns must match exactly, in any order. An extra or missing column is refused, and so is a name that differs only in case.

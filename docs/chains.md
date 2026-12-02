@@ -55,6 +55,8 @@ It never overwrites a chain file that is already there.
 |---|---|---|
 | `title` | optional | The chain's title, shown in the viewer. Default: the file's name. |
 | `parameters` | optional | Values shared by the whole chain, one `name: default` line each. Each is handed to every pipeline that writes `${rules.name}`, in place of its own value. Change one for a run with `--set`. |
+| `derived` | optional | Values worked out from the parameters, one `name: expression` line each, such as `period_end: month_end([period])`. A pipeline uses one as `${rules.name}`. It cannot be given for a run. |
+| `from_pipelines` | optional | Values taken from the one-row file a pipeline of the chain writes, once it has finished. See the table below. |
 | `max_parallel` | optional | How many pipelines may run at the same moment. Default 2. |
 | `pipelines` | required | The pipelines the chain runs, one entry each, in any order. |
 
@@ -65,6 +67,15 @@ It never overwrites a chain file that is already there.
 | `name` | required | The pipeline's name, as the project lists it. |
 | `after` | optional | The pipelines that must finish before this one starts: `after: [load, clean]`. |
 | `why` | optional | A sentence saying why it is in the chain. Shown nowhere else; it is for the reader of the file. |
+
+**Each value under `from_pipelines`**
+
+| key |  | what it is |
+|---|---|---|
+| `pipeline` | required | The pipeline of the chain that writes the file. |
+| `file` | required | The file it writes, ending in .csv, .parquet or .json (a list of records). It must have one row. |
+| `column` | required | The column of that row that holds the value. |
+| `example` | required | The value the chain is checked with before the pipeline has run. Its kind is the value's kind. |
 
 <!-- chain keys: end -->
 
@@ -123,6 +134,85 @@ give, and only for that run.
 - A parameter no pipeline uses is refused, so a misspelt name cannot quietly do nothing.
 - The plan says which pipelines use each value, and which own setting it replaces.
 - Each pipeline's saved run records the chain and the values it was given.
+
+### Values worked out from the parameters: `derived`
+
+Some values follow from others: a period's first day, its last day, its label. Type the period once
+and work the rest out, so they can never disagree.
+
+```yaml chain
+parameters:
+  period: 2026-03-01
+  debit_date: 2026-03-14
+  read_days: 5
+derived:
+  period_start: month_start([period])
+  period_end: month_end([period])
+  period_label: format_date(month_end([period]), '%B %Y')
+  next_period_start: add_months([period_start], 1)
+  read_from: add_days([debit_date], -[read_days])
+pipelines:
+  - name: load_ledger
+  - name: month_report
+    after: [load_ledger]
+```
+
+- Each is one expression, in the same language as a pipeline's expressions
+  ([expressions](expressions.md)). It reads the parameters, and the derived values above it, as
+  `[name]`. Here `period_end` is 2026-03-31, `period_label` is `March 2026` and `read_from` is
+  2026-03-09.
+- A pipeline uses one exactly as it uses a parameter: `${rules.period_end}`. A derived date is
+  written into a pipeline the same way as a date parameter, 2026-03-31.
+- Give a value for the run to the parameters, and the derived values follow: `--set period=2026-04-01`
+  gives a `period_end` of 2026-04-30. A value given for a derived name is refused, naming the
+  parameters to give instead.
+- A parameter read only by derived values counts as used. A derived value no pipeline uses is
+  refused.
+- Refused, naming the value and its expression: a name it cannot read (the refusal lists those it
+  can), a derived value further down, a list parameter, `today()` (give the date as a parameter), an
+  expression that does not read or does not fit the values' types, and a result with no value, such
+  as a date that cannot be read. The result must be text, a whole number, a number, true or false, a
+  date, or a date and time.
+- An expression that starts with `[` must be in quotes, or YAML reads it as a list:
+  `end: '[start] + 1'`.
+- The plan, the chain's page and the saved chain run show each derived value with its expression.
+  The page has no field for one.
+
+### A value taken from an earlier pipeline: `from_pipelines`
+
+Sometimes one pipeline works out a value that a later pipeline needs as a setting: the latest date
+in a table, say. Have the first pipeline write it to a file of one row, and take it from there:
+
+```yaml chain
+from_pipelines:
+  as_at:
+    pipeline: find_as_at        # a pipeline of this chain
+    file: out/as_at.csv         # a file find_as_at writes: .csv, .parquet or .json records
+    column: as_at
+    example: 2026-03-14         # checks the chain before find_as_at has run; fixes the kind
+pipelines:
+  - name: find_as_at
+  - name: month_report
+    after: [find_as_at]         # uses ${rules.as_at}
+```
+
+- Before anything runs, the chain is loaded and checked with the `example`, as with a parameter's
+  default. `file` must be one that the pipeline writes. Every pipeline that uses the value, directly
+  or through a derived value, must run after that pipeline; otherwise the chain is refused with
+  "Add find_as_at to month_report's 'after'". The pipeline may not use the value itself.
+- In a real run, once `find_as_at` has finished, the file is read. It must have exactly one row,
+  the column, and a value in it. A CSV value, and text in a JSON file, is read as the example's kind,
+  as `--set` reads it; a Parquet value must already be that kind. Then derived values that read it
+  are worked out again, the pipelines still to run are loaded again with it, and the whole order
+  check runs again.
+- If any of that is refused, no further pipeline starts. Pipelines already finished stay as they
+  are, the chain's run ends as **refused**, and its saved run says why. The plan you confirmed was
+  built with the example; this second check is what protects the run.
+- `--set as_at=...` is refused when the run runs `find_as_at`. When it does not (`--from
+  month_report`, or `run_member`), and a pipeline that uses the value does, the value must be given.
+  A file an earlier run left behind is never read.
+- The plan and the chain's page say "taken from out/as_at.csv, column as_at, after find_as_at;
+  checked with 2026-03-14". The saved chain run records the value taken and its file.
 
 ## Running a chain
 
@@ -217,7 +307,8 @@ Check still works.
 
 Each pipeline's run is saved exactly as when it runs alone, so the viewer shows its steps and rows.
 The chain's own run is saved as a small file in `<runs folder>/<chain>.chain/`: when it ran, the
-values, and how each pipeline did. It holds no rows.
+values, the derived values, each value taken from a pipeline with its file, how each pipeline did,
+and why the chain stopped when it stopped. It holds no rows.
 
 ## Running a chain under Prefect
 
@@ -279,6 +370,12 @@ The flow reads the chain file each time it runs, so a change to the chain needs 
 Each pipeline's run is saved in the project as usual, so the viewer shows it. Scheduling, retries
 and alerts are Prefect's: set them on the deployment. A retry of a pipeline that failed on its data
 will fail again.
+
+A chain with `from_pipelines` needs one more step under Prefect, because each task runs on its own:
+once the pipeline the value comes from has finished, read it with
+`take_value(ROOT, plan.chain.from_pipelines["as_at"])`, check the chain again with
+`load_chain(ROOT, CHAIN, {**parameters, "as_at": value})`, and pass that value to the tasks that use
+it. `run_member` refuses a task that uses the value without it, and never reads the file itself.
 
 ## From Python
 

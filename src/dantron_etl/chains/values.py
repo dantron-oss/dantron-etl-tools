@@ -1,0 +1,214 @@
+"""A chain's values for one run: its parameters, the values taken from its pipelines, and those worked out.
+
+:func:`chain_values` is the one place a chain's values are worked out. Loading a chain and running one
+of its pipelines on its own both call it, so the two can never give a pipeline different values.
+
+- A **parameter** is the default in the chain file, or the value given for this run.
+- A value **from a pipeline** (``from_pipelines``) is its ``example`` until that pipeline has run; then
+  it is read from the one-row file the pipeline wrote (:func:`take_value`). It can also be given for a
+  run that does not run that pipeline.
+- A **derived** value is one expression of the library's expression language, worked out on a one-row
+  frame of the values above it. It cannot be given: give the values it reads.
+
+Why: docs/design/chains.md#values-worked-out-from-the-parameters
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import polars as pl
+
+from .chain_file import _KIND_WORDS, ChainError, ChainFile, Derived, FromPipeline, _kind, value_for
+
+__all__ = ["ChainValues", "chain_values", "take_value"]
+
+
+@dataclass(frozen=True)
+class ChainValues:
+    """Every value of a chain for one run, by where it comes from."""
+
+    #: Every parameter: its default, or the value given for this run.
+    parameters: Mapping[str, Any]
+    #: Every value from a pipeline: its example, the value given for this run, or the value taken.
+    taken: Mapping[str, Any]
+    #: Every derived value, worked out in file order.
+    derived: Mapping[str, Any]
+    #: The values given for this run, as given.
+    asked: Mapping[str, Any]
+
+    def every(self) -> dict[str, Any]:
+        """All of them by name, as a pipeline's ``${rules.name}`` reads them."""
+        return {**self.parameters, **self.taken, **self.derived}
+
+
+def chain_values(
+    chain: ChainFile, asked: Mapping[str, Any] | None, shown: str, taken: Mapping[str, Any] | None = None
+) -> ChainValues:
+    """The chain's values for one run, or a :class:`ChainError` naming what to change.
+
+    ``asked`` gives values for this run, as text or as values: parameters, and values from a pipeline
+    that this run does not run. ``taken`` holds values already read from a pipeline's file in this run.
+    A value given for a derived value, or for a name the chain does not have, is refused.
+    """
+    asked = dict(asked or {})
+    for key in asked:
+        if key in chain.derived:
+            derived = chain.derived[key]
+            bases = chain.bases(key)
+            give = " and ".join(bases) if bases else "nothing: it is the same whatever the run"
+            raise ChainError(
+                f"A value was given for {key}, which {shown} works out from {derived.expression}. Give "
+                f"{give} instead."
+            )
+        if key not in chain.parameters and key not in chain.from_pipelines:
+            known = ", ".join([*chain.parameters, *chain.from_pipelines]) or "none"
+            raise ChainError(f"A value was given for {key!r}, which is not a parameter of {shown}. Its parameters: {known}.")
+    parameters = {
+        key: value_for(key, default, asked[key], shown) if key in asked else default
+        for key, default in chain.parameters.items()
+    }
+    found: dict[str, Any] = {}
+    for key, rule in chain.from_pipelines.items():
+        if taken is not None and key in taken:
+            found[key] = taken[key]
+        elif key in asked:
+            found[key] = value_for(key, rule.example, asked[key], shown)
+        else:
+            found[key] = rule.example
+    derived: dict[str, Any] = {}
+    for one in chain.derived.values():
+        derived[one.name] = _work_out(one, {**parameters, **found, **derived}, shown)
+    return ChainValues(
+        parameters=MappingProxyType(parameters),
+        taken=MappingProxyType(found),
+        derived=MappingProxyType(derived),
+        asked=MappingProxyType(asked),
+    )
+
+
+# ---------------------------------------------------------------------------
+# A derived value
+# ---------------------------------------------------------------------------
+
+_KINDS = "text, a whole number, a number, true or false, a date, or a date and time"
+
+
+def _column(name: str, value: Any) -> pl.Series:
+    """One value as a one-row column of the type a frame read from a file would give it."""
+    if isinstance(value, bool):
+        return pl.Series(name, [value], dtype=pl.Boolean)
+    if isinstance(value, int):
+        return pl.Series(name, [value], dtype=pl.Int64)
+    if isinstance(value, float):
+        return pl.Series(name, [float(value)], dtype=pl.Float64)
+    if isinstance(value, str):
+        return pl.Series(name, [value], dtype=pl.String)
+    if isinstance(value, datetime):
+        return pl.Series(name, [value])
+    if isinstance(value, date):
+        return pl.Series(name, [value], dtype=pl.Date)
+    raise ChainError(f"{name} holds {value!r}, which a derived value cannot read.")  # refused when the file is read
+
+
+def _work_out(derived: Derived, known: Mapping[str, Any], shown: str) -> Any:
+    """One derived value, worked out on a one-row frame of the values it reads."""
+    from ..expr import ExpressionError, compile_expr
+
+    said = f"The derived value {derived.name} in {shown}, {derived.expression},"
+    frame = pl.DataFrame([_column(name, known[name]) for name in derived.reads])
+    read = ", ".join(f"{name} = {known[name]!r}" for name in derived.reads) or "no values"
+    try:
+        result = frame.select(compile_expr(derived.expression, frame.schema).alias(derived.name))
+    except ExpressionError as error:
+        raise ChainError(f"{said} cannot be worked out from {read}: {error}") from None
+    except pl.exceptions.PolarsError as error:
+        raise ChainError(f"{said} cannot be worked out from {read}: {type(error).__name__}: {error}") from None
+    if result.height != 1:
+        raise ChainError(f"{said} gives {result.height} values, not one. Write an expression that gives one value.")
+    dtype = result.schema[derived.name]
+    value = result.item()
+    if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        raise ChainError(
+            f"{said} gives no value from {read}. Text a function cannot read, such as a date written another way, "
+            f"gives none. Check those values, or the expression."
+        )
+    if not (dtype.is_integer() or dtype.is_float() or dtype in (pl.String, pl.Boolean, pl.Date, pl.Datetime)):
+        raise ChainError(
+            f"{said} gives {value!r}, of the type {dtype}, from {read}. A chain's value is {_KINDS}. Change the "
+            f"expression to give one of those."
+        )
+    return value
+
+
+# ---------------------------------------------------------------------------
+# A value taken from a pipeline's result
+# ---------------------------------------------------------------------------
+
+
+def take_value(root: Path, rule: FromPipeline) -> Any:
+    """The value in ``rule.column`` of the one-row file ``rule.file``, as the kind of ``rule.example``.
+
+    A CSV file is read as text, and the text is read as the example's kind the way ``--set`` reads it.
+    So is text in a JSON file, which has no dates. A value in a Parquet file must already be that kind.
+    Refused, naming the file and the pipeline: a file that is missing or cannot be read, no row or more
+    than one, the column missing, or a value that is blank or of another kind.
+    """
+    path = Path(rule.file) if Path(rule.file).is_absolute() else Path(root) / rule.file
+    said = f"{rule.name} is {rule.described()}, but"
+    if not path.is_file():
+        raise ChainError(f"{said} {rule.pipeline} finished without writing {rule.file}.")
+    count, row, columns = _rows(path, said, rule)
+    if count != 1:
+        raise ChainError(
+            f"{said} {rule.file} has {count} rows. It must have exactly one, so the value is not a guess. "
+            f"Change {rule.pipeline} so it writes one row."
+        )
+    if rule.column not in columns:
+        raise ChainError(
+            f"{said} {rule.file} has no column {rule.column}. Its columns: {', '.join(columns) or 'none'}."
+        )
+    value = row.get(rule.column)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        raise ChainError(f"{said} {rule.column} in {rule.file} is blank. {rule.pipeline} must write a value there.")
+    wanted = _kind(rule.example)
+    kind = "number" if wanted == "number" and _kind(value) == "whole number" else _kind(value)
+    if isinstance(value, str) and path.suffix.lower() != ".parquet":
+        try:
+            return value_for(rule.name, rule.example, value, rule.file)
+        except ChainError:
+            kind = None
+    elif kind == wanted:
+        return float(value) if wanted == "number" else value
+    raise ChainError(
+        f"{said} {rule.column} in {rule.file} holds {value!r}, which is not {_KIND_WORDS[wanted or 'text']} like "
+        f"the example, {rule.example!r}. Change {rule.pipeline}, or the example."
+    )
+
+
+def _rows(path: Path, said: str, rule: FromPipeline) -> tuple[int, dict[str, Any], list[str]]:
+    """How many rows a .csv, .parquet or .json file has, its first row, and its column names."""
+    ending = path.suffix.lower()
+    try:
+        if ending == ".json":
+            data = json.loads(path.read_text(encoding="utf8"))
+            if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
+                raise ChainError(f"{said} {rule.file} is not a list of records, [{{\"{rule.column}\": ...}}].")
+            columns = list(dict.fromkeys(key for row in data for key in row))
+            return len(data), (data[0] if data else {}), columns
+        if ending == ".parquet":
+            frame = pl.read_parquet(path)
+        else:
+            frame = pl.read_csv(path, infer_schema=False)
+    except ChainError:
+        raise
+    except (OSError, ValueError, pl.exceptions.PolarsError) as error:
+        raise ChainError(f"{said} {rule.file} could not be read: {error}") from None
+    return frame.height, (frame.row(0, named=True) if frame.height else {}), frame.columns

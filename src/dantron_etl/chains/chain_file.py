@@ -9,13 +9,14 @@ Why: docs/design/chains.md
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from ..tools._storage import is_remote
 from ..viewer.project import ChainEntry, ProjectError
 from ..viewer.project_settings import read_yaml
 from ..viewer.project_settings import refuse_unknown as _refuse_unknown
@@ -23,9 +24,12 @@ from ..viewer.project_settings import refuse_unknown as _refuse_unknown
 __all__ = [
     "CHAIN_KEYS",
     "DEFAULT_MAX_PARALLEL",
+    "FROM_KEYS",
     "MEMBER_KEYS",
     "ChainError",
     "ChainFile",
+    "Derived",
+    "FromPipeline",
     "Member",
     "parse_chain",
     "read_chain_file",
@@ -35,9 +39,13 @@ __all__ = [
 ]
 
 #: The keys a chain file may have at its top.
-CHAIN_KEYS = ("title", "parameters", "max_parallel", "pipelines")
+CHAIN_KEYS = ("title", "parameters", "derived", "from_pipelines", "max_parallel", "pipelines")
 #: The keys each entry under ``pipelines`` may have.
 MEMBER_KEYS = ("name", "after", "why")
+#: The keys each value under ``from_pipelines`` has. Every one is needed.
+FROM_KEYS = ("pipeline", "file", "column", "example")
+#: The files a value can be taken from, by their ending.
+FROM_ENDINGS = (".csv", ".parquet", ".json")
 #: How many pipelines run at the same moment when the chain file does not say.
 DEFAULT_MAX_PARALLEL = 2
 
@@ -58,6 +66,31 @@ class Member:
 
 
 @dataclass(frozen=True)
+class Derived:
+    """A value worked out from the chain's parameters by one expression, such as ``month_end([period])``."""
+
+    name: str
+    expression: str
+    #: The names its brackets read, in the order written: parameters, taken values, derived values above it.
+    reads: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FromPipeline:
+    """A value taken from the one-row file a pipeline of the chain writes, once that pipeline has finished."""
+
+    name: str
+    pipeline: str
+    file: str
+    column: str
+    #: The value the chain is loaded and checked with before the pipeline has run. It fixes the kind.
+    example: Any
+
+    def described(self) -> str:
+        return f"taken from {self.file}, column {self.column}, after {self.pipeline}"
+
+
+@dataclass(frozen=True)
 class ChainFile:
     """A chain file as written, checked on its own."""
 
@@ -67,9 +100,26 @@ class ChainFile:
     parameters: Mapping[str, Any]
     max_parallel: int
     members: tuple[Member, ...]
+    #: Values worked out from the parameters, in file order.
+    derived: Mapping[str, Derived] = MappingProxyType({})
+    #: Values taken from a pipeline's one-row result, by name.
+    from_pipelines: Mapping[str, FromPipeline] = MappingProxyType({})
 
     def member(self, name: str) -> Member:
         return next(member for member in self.members if member.name == name)
+
+    def reads_all(self, names: Collection[str]) -> frozenset[str]:
+        """``names``, with every name a derived value among them reads, however far back."""
+        found = set(names)
+        for derived in reversed(tuple(self.derived.values())):
+            if derived.name in found:
+                found.update(derived.reads)
+        return frozenset(found)
+
+    def bases(self, name: str) -> tuple[str, ...]:
+        """The parameters and taken values a derived value reads, however far back, in file order."""
+        found = self.reads_all([name])
+        return tuple(key for key in (*self.parameters, *self.from_pipelines) if key in found)
 
 
 def refuse_unknown(found: Mapping[Any, Any], allowed: tuple[str, ...], where: str) -> None:
@@ -103,13 +153,17 @@ def parse_chain(document: Any, name: str, path: Path) -> ChainFile:
     members = _members(document.get("pipelines"), where)
     _check_after(members, where)
     run_order(members, where)  # refuses a loop
+    parameters = _parameters(document.get("parameters"), where)
+    taken = _from_pipelines(document.get("from_pipelines"), parameters, members, where)
     return ChainFile(
         name=name,
         path=path,
         title=title,
-        parameters=MappingProxyType(_parameters(document.get("parameters"), where)),
+        parameters=MappingProxyType(parameters),
         max_parallel=_max_parallel(document.get("max_parallel", DEFAULT_MAX_PARALLEL), where),
         members=members,
+        derived=MappingProxyType(_derived(document.get("derived"), parameters, taken, where)),
+        from_pipelines=MappingProxyType(taken),
     )
 
 
@@ -196,14 +250,145 @@ def _parameters(value: Any, where: str) -> dict[str, Any]:
         )
     found: dict[str, Any] = {}
     for key, default in value.items():
-        if not isinstance(key, str) or not key or "}" in key:
-            raise ChainError(f"The parameter {key!r} in {where} is not a name a pipeline can use as ${{rules.name}}.")
+        _check_name(key, "The parameter", where)
         if _kind(default) is None:
             raise ChainError(
                 f"The parameter {key} in {where} has the default {default!r}. Give it a value: text, a whole "
                 f"number, a number, true or false, a date, or a list of those."
             )
         found[key] = default
+    return found
+
+
+def _check_name(key: Any, what: str, where: str, after: str = "") -> None:
+    """Refuse a name a pipeline could not use as ``${rules.name}``."""
+    if not isinstance(key, str) or not key or "}" in key:
+        raise ChainError(f"{what} {key!r} in {where}{after} is not a name a pipeline can use as ${{rules.name}}.")
+
+
+_FROM_SHAPE = (
+    "from_pipelines:\n  as_at:\n    pipeline: find_as_at\n    file: out/as_at.csv\n    column: as_at\n"
+    "    example: 2026-03-14"
+)
+
+
+def _from_pipelines(
+    value: Any, parameters: Mapping[str, Any], members: Sequence[Member], where: str
+) -> dict[str, FromPipeline]:
+    """The values taken from a pipeline's one-row result, each checked on its own."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ChainError(f"'from_pipelines' in {where} is {value!r}. Write one entry per value, for example\n{_FROM_SHAPE}")
+    names = [member.name for member in members]
+    found: dict[str, FromPipeline] = {}
+    for key, item in value.items():
+        _check_name(key, "The value", where)
+        at = f"the value {key} under 'from_pipelines' in {where}"
+        if key in parameters:
+            raise ChainError(
+                f"{key} is both a parameter and a value under 'from_pipelines' in {where}. A value comes from one "
+                f"place: rename one of them."
+            )
+        if not isinstance(item, Mapping):
+            raise ChainError(f"The value {key} under 'from_pipelines' in {where} is {item!r}. Write it as, for example\n{_FROM_SHAPE}")
+        refuse_unknown(item, FROM_KEYS, at)
+        missing = [field for field in FROM_KEYS if field not in item]
+        if missing:
+            raise ChainError(
+                f"The value {key} under 'from_pipelines' in {where} has no {', '.join(repr(one) for one in missing)}. "
+                f"It needs all of {', '.join(FROM_KEYS)}, for example\n{_FROM_SHAPE}"
+            )
+        pipeline, file, column, example = (item[field] for field in FROM_KEYS)
+        if pipeline not in names:
+            raise ChainError(
+                f"'pipeline' for {at} is {pipeline!r}, which is not a pipeline of this chain. Name the pipeline "
+                f"that writes the file: {', '.join(names)}."
+            )
+        if not isinstance(file, str) or not file.strip():
+            raise ChainError(f"'file' for {at} is {file!r}. Name the file {pipeline} writes, such as out/{key}.csv.")
+        if "*" in file or is_remote(file) or not file.lower().endswith(FROM_ENDINGS):
+            raise ChainError(
+                f"'file' for {at} is {file!r}. Name one file in the project folder that {pipeline} writes, ending "
+                f"in {', '.join(FROM_ENDINGS)}: not a pattern, and not an address in storage."
+            )
+        if not isinstance(column, str) or not column:
+            raise ChainError(f"'column' for {at} is {column!r}. Name the column of {file} that holds the value.")
+        if _kind(example) in (None, "list"):
+            raise ChainError(
+                f"'example' for {at} is {example!r}. Give one value of the kind {file} holds: text, a whole number, "
+                f"a number, true or false, a date, or a date and time. The chain is checked with it before "
+                f"{pipeline} has run."
+            )
+        found[key] = FromPipeline(key, pipeline, file, column, example)
+    return found
+
+
+def _derived(
+    value: Any, parameters: Mapping[str, Any], taken: Mapping[str, FromPipeline], where: str
+) -> dict[str, Derived]:
+    """The derived values, each checked on its own: one expression reading only names above it."""
+    from ..expr import ExpressionError, calls_today, references
+
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ChainError(
+            f"'derived' in {where} is {value!r}. Write one 'name: expression' line per value, for example\n"
+            f"derived:\n  period_end: month_end([period])"
+        )
+    names = list(value)
+    found: dict[str, Derived] = {}
+    for key, expression in value.items():
+        _check_name(key, "The derived value", where, f", {expression},")
+        if key in parameters or key in taken:
+            other = "a parameter" if key in parameters else "a value under 'from_pipelines'"
+            raise ChainError(
+                f"{key} is both {other} and a derived value, {expression}, in {where}. A value comes from one "
+                f"place: rename one of them."
+            )
+        if isinstance(expression, list):
+            raise ChainError(
+                f"The derived value {key} in {where} was read as a list, because it starts with '['. Put the "
+                f"expression in quotes: {key}: '[...] ...'."
+            )
+        if not isinstance(expression, str) or not expression.strip():
+            raise ChainError(
+                f"The derived value {key} in {where} is {expression!r}. Write one expression, such as "
+                f"month_end([period])."
+            )
+        shown = f"The derived value {key} in {where}, {expression},"
+        try:
+            reads = references(expression)
+            dated = calls_today(expression)
+        except ExpressionError as error:
+            raise ChainError(f"{shown} is not an expression the library can read: {error}") from None
+        if dated:
+            raise ChainError(
+                f"{shown} calls today(). A chain's values must not change with the day it is checked on. Give the "
+                f"date as a parameter instead, and read it here as [name]."
+            )
+        usable = [
+            *(one for one, default in parameters.items() if _kind(default) != "list"),
+            *taken,
+            *found,
+        ]
+        may = f"It may read: {', '.join(usable) or 'no value yet'}."
+        written = sorted(reads, key=lambda one: (expression.find(f"[{one}]"), one))
+        for one in written:
+            if one in usable:
+                continue
+            if one in parameters:
+                raise ChainError(
+                    f"{shown} reads [{one}], which is a list. A derived value is worked out from single values. {may}"
+                )
+            if one in names:
+                raise ChainError(
+                    f"{shown} reads [{one}], which is a derived value further down. A derived value reads only "
+                    f"the values above it: move {key} below {one}. {may}"
+                )
+            raise ChainError(f"{shown} reads [{one}], which is not a parameter or a value of the chain. {may}")
+        found[key] = Derived(key, expression, tuple(written))
     return found
 
 

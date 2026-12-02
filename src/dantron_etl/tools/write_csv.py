@@ -26,6 +26,7 @@ from ..authoring import (
     WorkedExample,
     scratch_path,
 )
+from ._archives import check_archive_settings
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, opened_for_writing, permissions_field, refuse_owner_only_on_windows
 from ._files import MAKE_FOLDERS, MAKE_FOLDERS_HELP, make_folders_field, refuse_to_overwrite, require_output_folder, validate_delimiter
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
@@ -195,6 +196,7 @@ class WriteCsv:
         allowed, and owner-only permissions on Windows."""
         refuse_owner_only_on_windows("write_csv", config)
         check_addresses("write_csv", config, ("path",), written=("path",))
+        check_archive_settings("write_csv", config, writes=("path",))
         path = config["path"]
         if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
             raise ConfigError(f"write_csv only writes {' or '.join(_ACCEPTED_EXTENSIONS)} files; got path '{path}'")

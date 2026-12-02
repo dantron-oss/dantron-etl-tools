@@ -37,6 +37,8 @@ _TYPE_CHECKS: Final[dict[str, Any]] = {
     "boolean": lambda value: isinstance(value, bool),
     "array": lambda value: isinstance(value, list),
     "object": lambda value: isinstance(value, dict),
+    # A name, or the same thing written as parts, such as a connection. The tool checks the parts itself.
+    "string_or_object": lambda value: isinstance(value, str | dict),
 }
 
 # The field types a template may declare. Read from the checks above, so the two cannot differ.
@@ -44,7 +46,7 @@ FIELD_TYPES: Final[frozenset[str]] = frozenset(_TYPE_CHECKS)
 
 
 # The types ``non_empty`` applies to. Zero is a value, so it means nothing on a number.
-_SIZED_TYPES: Final[frozenset[str]] = frozenset({"string", "expression", "array", "object"})
+_SIZED_TYPES: Final[frozenset[str]] = frozenset({"string", "expression", "array", "object", "string_or_object"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +56,8 @@ class ConfigField:
     ``ConfigField("string", "The column to read.", required=True)``
 
     - ``type``: one of :data:`FIELD_TYPES`. ``"expression"`` is a string the expression language
-      compiles.
+      compiles. ``"string_or_object"`` is a name, or the same thing written as a mapping of parts
+      (a database connection); the tool checks the parts itself.
     - ``required``: refuses a missing value or ``None``. An empty ``[]``, ``""`` or ``{}`` still
       counts as a value.
     - ``non_empty``: refuses an empty ``[]``, ``""`` or ``{}``.

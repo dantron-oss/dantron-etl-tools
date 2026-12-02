@@ -1,9 +1,11 @@
 """Database connections and the table helpers the table tools share.
 
-A step names an environment variable; :func:`resolve_connection_uri` reads the connection string
-from it and :func:`open_connection` opens it. The driver is picked by the URI's scheme: SQLite
-needs only the standard library, Postgres uses ``psycopg`` (or ADBC), imported only when needed.
-A missing driver is refused with the package to install.
+A step's ``connection`` names an environment variable holding the address, or, for Postgres, the
+parts of the address (host, port, database, and the variables holding the user and password).
+:func:`connection_uri` reads either into an address and :func:`open_connection` opens it. The
+driver is picked by the URI's scheme: SQLite needs only the standard library, Postgres uses
+``psycopg`` (or ADBC), imported only when needed. A missing driver is refused with the package to
+install.
 
 :func:`driver_for` gives the :class:`RowLoader` for a connection, which writes rows, merges, and
 reads what a table declares. Table and schema names are checked with :func:`validate_identifier`
@@ -15,30 +17,38 @@ Why: docs/design/database.md
 import os
 import re
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .errors import ConfigError
 
 __all__ = [
+    "CONNECTION_DESCRIPTION",
+    "CONNECTION_FIELD_HELP",
+    "CONNECTION_PARTS_NOTE",
     "ConditionColumn",
     "RowLoader",
     "TableRules",
+    "check_connection_setting",
+    "connection_uri",
     "declared_type_of",
     "describe_connection",
     "driver_for",
     "open_connection",
+    "postgres_session_read_only",
     "probe_columns",
     "qualified_name",
     "quoted_identifier",
     "require_matching_columns",
+    "require_read_only_session",
     "resolve_connection_uri",
+    "sqlite_opened_read_only",
     "validate_identifier",
 ]
 
@@ -163,6 +173,159 @@ def resolve_connection_uri(name: str, field: str) -> str:
     if value is None:
         raise ConfigError(f"environment variable {name!r} is not set")
     return value
+
+
+# A connection written as parts. Each place part is written in the file or named by a variable
+# ('host' or 'host_from'); the user and the password are only ever named by a variable.
+# Why: docs/design/database.md#a-connection-built-from-parts
+_PLACE_PARTS: Final[tuple[str, ...]] = ("host", "port", "database")
+_SECRET_PARTS: Final[tuple[str, ...]] = ("user", "password")
+_PART_KEYS: Final[tuple[str, ...]] = (
+    "scheme",
+    "host",
+    "host_from",
+    "port",
+    "port_from",
+    "database",
+    "database_from",
+    "user_from",
+    "password_from",
+)
+_REQUIRED_PARTS: Final[tuple[str, ...]] = ("host", "database", "user")
+_PART_EXAMPLES: Final[dict[str, str]] = {
+    "host": "host: db.example.internal, or host_from: DB_HOST",
+    "port": "port: 5432, or port_from: DB_PORT",
+    "database": "database: sales, or database_from: DB_NAME",
+    "user": "user_from: DB_USER",
+}
+_HIGHEST_PORT: Final[int] = 65535
+
+
+#: What a table tool's 'connection' setting takes, for its description, its notes and its field help.
+CONNECTION_DESCRIPTION: Final[str] = (
+    "The name of the environment variable that holds the database address, such as '{example}'. Never "
+    "the address itself. For Postgres it may instead be the address's parts: host, port and database, "
+    "each written or named by a variable (host_from), and user_from and password_from naming the "
+    "variables that hold the login."
+)
+CONNECTION_PARTS_NOTE: Final[str] = (
+    "For Postgres, 'connection' may be the address's parts instead of one variable: host or host_from, "
+    "port or port_from (optional), database or database_from, user_from, and password_from (optional). "
+    "The user and the password are only ever named by a variable, never written in the file. A "
+    "variable that is not set, or is blank, stops the step, naming the variable. Each part is quoted "
+    "when the address is built, so an @ or / in a password needs no care."
+)
+CONNECTION_FIELD_HELP: Final[str] = (
+    "For example '{example}'. Set that variable in the environment the flow runs in. Or, for Postgres, "
+    "{{host_from: DB_HOST, port: 5432, database: sales, user_from: DB_USER, password_from: DB_PASS}}."
+)
+
+
+def check_connection_setting(value: Any, field: str = "connection") -> None:
+    """Refuse a ``connection`` written as parts whose shape cannot work. Reads no variable and opens nothing.
+
+    A name (the string form) is left alone here: it is checked when the step runs, as it always was.
+    Parts are for Postgres only. Refused: an unknown key, a user or password written in the file, a
+    part both written and named by a variable, a missing host, database or user, a variable name that
+    is not a name, a port that is not a whole number from 1 to 65535, and a scheme other than Postgres.
+    No refusal repeats a value that could be a credential.
+    """
+    if not isinstance(value, Mapping):
+        return
+    for secret in _SECRET_PARTS:
+        if secret in value:
+            raise ConfigError(
+                f"config field '{field}.{secret}' writes the {secret} in the pipeline file, which is committed and "
+                f"shared. Name the environment variable that holds it instead, as '{secret}_from: DB_{secret.upper()}'"
+            )
+    unknown = sorted(str(key) for key in value if key not in _PART_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"config field '{field}' has {', '.join(repr(key) for key in unknown)}, which a connection written as "
+            f"parts does not take; the keys it takes are: {', '.join(sorted(_PART_KEYS))}"
+        )
+    scheme = value.get("scheme", "postgresql")
+    if scheme not in _POSTGRES_SCHEMES:
+        shown = f"{scheme!r}" if isinstance(scheme, str) and len(scheme) <= 20 else "another value"
+        raise ConfigError(
+            f"config field '{field}.scheme' is {shown}, but a connection written as parts is for Postgres only: "
+            f"write 'postgresql', or leave it out. A SQLite database is a file: name an environment variable "
+            f"holding sqlite:///<path> or file:<path> instead"
+        )
+    for part in (*_PLACE_PARTS, *_SECRET_PARTS):
+        named = f"{part}_from"
+        if part in value and named in value:
+            raise ConfigError(
+                f"config field '{field}' gives the {part} twice, as '{part}' and '{named}'; keep one"
+            )
+        if named in value and not (isinstance(value[named], str) and _ENV_NAME.fullmatch(value[named])):
+            raise ConfigError(
+                f"config field '{field}.{named}' must name an environment variable, such as "
+                f"DB_{part.upper()}, not hold the {part} itself"
+            )
+        if part in _REQUIRED_PARTS and part not in value and named not in value:
+            raise ConfigError(f"config field '{field}' has no {part}: write {_PART_EXAMPLES[part]}")
+    for part in ("host", "database"):
+        if part in value and not (isinstance(value[part], str) and value[part].strip()):
+            raise ConfigError(
+                f"config field '{field}.{part}' must be text, not blank; write {_PART_EXAMPLES[part]}"
+            )
+    if "port" in value:
+        port = value["port"]
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= _HIGHEST_PORT:
+            raise ConfigError(
+                f"config field '{field}.port' is {port!r}, but a port is a whole number from 1 to {_HIGHEST_PORT}, "
+                f"such as 5432"
+            )
+
+
+def _part_from_environment(variable: str, field: str) -> str:
+    """The value of a part's variable, refusing one not set or blank by the variable's name, never its value."""
+    found = os.environ.get(variable)
+    if found is None:
+        raise ConfigError(f"environment variable {variable!r}, which config field {field!r} names, is not set")
+    if not found.strip():
+        raise ConfigError(f"environment variable {variable!r}, which config field {field!r} names, is blank")
+    return found
+
+
+def _parts_uri(parts: Mapping[str, Any], field: str) -> str:
+    """The ``postgresql://`` address the parts make, each part quoted. Never shown to anyone."""
+    check_connection_setting(parts, field)
+    found: dict[str, str | None] = {}
+    for part in (*_PLACE_PARTS, *_SECRET_PARTS):
+        named = f"{part}_from"
+        if named in parts:
+            found[part] = _part_from_environment(parts[named], f"{field}.{named}")
+        else:
+            found[part] = None if parts.get(part) is None else str(parts[part])
+    port = found["port"]
+    if port is not None and "port_from" in parts:
+        if not (port.strip().isdigit() and port.strip().isascii() and 1 <= int(port.strip()) <= _HIGHEST_PORT):
+            raise ConfigError(
+                f"environment variable {parts['port_from']!r}, which config field '{field}.port_from' names, does "
+                f"not hold a port: a port is a whole number from 1 to {_HIGHEST_PORT}"
+            )
+        port = port.strip()
+    user, password = found["user"], found["password"]
+    assert user is not None and found["host"] is not None and found["database"] is not None
+    login = quote(user, safe="") + (f":{quote(password, safe='')}" if password is not None else "")
+    place = quote(found["host"], safe="") + (f":{port}" if port is not None else "")
+    return f"{parts.get('scheme', 'postgresql')}://{login}@{place}/{quote(found['database'], safe='')}"
+
+
+def connection_uri(setting: Any, field: str = "connection") -> str:
+    """The address a step's ``connection`` setting gives: read from the variable it names, or built from its parts.
+
+    The string form is :func:`resolve_connection_uri`, unchanged. A mapping is checked with
+    :func:`check_connection_setting`, then each ``_from`` variable is read; one that is not set, or is
+    blank, is refused by the variable's name. Raises :class:`ConfigError`.
+
+    Why: docs/design/database.md#a-connection-built-from-parts
+    """
+    if isinstance(setting, Mapping):
+        return _parts_uri(setting, field)
+    return resolve_connection_uri(setting, field)
 
 
 @contextmanager
@@ -374,13 +537,57 @@ def _place(where: _Where) -> str:
     return f"{text}, port {where.port}" if where.port else text
 
 
-def describe_connection(name: Any) -> str:
-    """Which database the environment variable ``name`` points at now, in words a person can check.
+def _describe_parts(parts: Mapping[str, Any]) -> str:
+    """Which database a connection written as parts points at now: the host, port and database, and where each came from.
 
-    For a Postgres address: the database, the host, and the port when one is stated. For SQLite: the
-    file. Never the user or the password, and it never raises: a variable that is not set, or an
-    address that cannot be read safely, is said in words. The confirmation before a real run uses it.
+    The user and the password are never shown, only the names of their variables. A place part read
+    from a variable is shown, as the string form shows it, unless the password is written inside it.
     """
+    try:
+        check_connection_setting(parts)
+    except ConfigError:
+        return (
+            "a database the step's connection parts cannot name, because they are not written as a run "
+            "needs them; a run refuses them"
+        )
+    password_variable = parts.get("password_from")
+    password = os.environ.get(password_variable) if password_variable else None
+    values: dict[str, str | None] = {}
+    sources: list[str] = []
+    for part in _PLACE_PARTS:
+        named = f"{part}_from"
+        if part in parts:
+            values[part] = str(parts[part])
+        elif named in parts:
+            found = os.environ.get(parts[named])
+            values[part] = found.strip() if found is not None and found.strip() else None
+            sources.append(f"{part} from {parts[named]}{'' if values[part] else ', which is not set'}")
+        else:
+            values[part] = None
+    sources.append(f"user from {parts['user_from']}")
+    if password_variable:
+        sources.append(f"password from {password_variable}")
+    told = f"(from environment variables: {'; '.join(sources)})"
+    if password and password.strip() and any(password in value for value in values.values() if value):
+        return (
+            f"the database the step's connection parts name, whose password is also written in its host, port "
+            f"or database name, so which database it is cannot be shown without showing the password {told}"
+        )
+    shown = _place(_Where(values["host"], values["port"], values["database"]))
+    return f"{shown} {told}"
+
+
+def describe_connection(name: Any) -> str:
+    """Which database the step's ``connection`` setting points at now, in words a person can check.
+
+    For a variable holding a Postgres address: the database, the host, and the port when one is
+    stated. For SQLite: the file. For a connection written as parts: the host, port and database, and
+    the variables each came from. Never the user or the password, and it never raises: a variable
+    that is not set, or an address that cannot be read safely, is said in words. The confirmation
+    before a real run uses it.
+    """
+    if isinstance(name, Mapping):
+        return _describe_parts(name)
     if not isinstance(name, str) or not _ENV_NAME.fullmatch(name):
         return (
             "a database the step's connection setting cannot name, because the setting is not the name "
@@ -448,7 +655,7 @@ def _could_not_connect(uri: str, failure: str) -> str:
     return (
         f"could not connect to the postgresql database{f' ({where})' if where else ''}: the driver raised "
         f"{failure}. Its own message is not shown, because it can contain the connection string or the "
-        f"password; check the value of the environment variable the step names"
+        f"password; check the value of the environment variable, or variables, the step's connection names"
     )
 
 
@@ -484,6 +691,64 @@ def _connect_postgres(uri: str) -> Any:
     raise ConfigError(
         "connection scheme 'postgresql' needs a driver this environment does not have installed; "
         "install 'psycopg' or 'adbc_driver_postgresql' to use a postgresql connection"
+    )
+
+
+def sqlite_opened_read_only(uri: str) -> bool:
+    """Whether a SQLite address opens the file read-only: a ``file:`` address with ``mode=ro`` or ``immutable=1``.
+
+    Strict on purpose: every ``mode`` written must be ``ro``, or, with no ``mode``, ``immutable`` is
+    written once, as ``1``. SQLite opens ``mode=memory&immutable=1`` for writing, so that is refused.
+    """
+    if not uri[:5].lower() == "file:":
+        return False
+    query = parse_qs(uri.partition("?")[2], keep_blank_values=True)
+    modes, immutable = query.get("mode", []), query.get("immutable", [])
+    if modes:
+        return all(mode == "ro" for mode in modes)
+    return immutable == ["1"]
+
+
+def postgres_session_read_only(connection: Any) -> str:
+    """What ``SHOW transaction_read_only`` says for this session: ``'on'`` when it cannot write. Changes nothing."""
+    cursor = connection.cursor()
+    try:
+        cursor.execute("SHOW transaction_read_only")
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+    return str(row[0]).strip().lower() if row else ""
+
+
+def require_read_only_session(connection: Any, uri: str, described: str, tool: str) -> None:
+    """Refuse a session that could write, for a step that asked for a read-only one. Verifies only.
+
+    Postgres is asked ``SHOW transaction_read_only``; anything but ``on`` is refused. A SQLite file is
+    read-only only when its address opens it so (:func:`sqlite_opened_read_only`). Nothing is changed
+    and no write is tried. ``described`` says which database, with no secret in it.
+
+    Why: docs/design/database.md#a-read-only-connection-is-checked-not-made
+    """
+    try:
+        scheme = urlparse(uri).scheme.lower()
+    except ValueError:
+        scheme = ""
+    asked = f"{tool} was asked for a read-only connection (require_read_only: true)"
+    if scheme in _POSTGRES_SCHEMES:
+        said = postgres_session_read_only(connection)
+        if said == "on":
+            return
+        shown = "off" if said == "off" else "not on"
+        raise ConfigError(
+            f"{asked}, but the session on {described} can write: transaction_read_only is {shown}. "
+            f"Connect as an account whose default is read-only (for example ALTER ROLE <account> SET "
+            f"default_transaction_read_only = on), or to a read-only replica"
+        )
+    if sqlite_opened_read_only(uri):
+        return
+    raise ConfigError(
+        f"{asked}, but {described} is opened for writing. A SQLite file is read-only only when its address "
+        f"says so: put file:<path>?mode=ro in the environment variable"
     )
 
 

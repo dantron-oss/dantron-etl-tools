@@ -105,9 +105,9 @@ def current_vocabulary() -> dict[str, Any]:
         for tool in REGISTRY.tools()
     }
     functions = {name: _arity(FUNCTIONS[name]) for name in sorted(ALLOWED_FUNCTIONS)}
-    from dantron_etl.chains.chain_file import CHAIN_KEYS, MEMBER_KEYS
+    from dantron_etl.chains.chain_file import CHAIN_KEYS, FROM_KEYS, MEMBER_KEYS
 
-    chain_keys = {"document": sorted(CHAIN_KEYS), "entry": sorted(MEMBER_KEYS)}
+    chain_keys = {"document": sorted(CHAIN_KEYS), "entry": sorted(MEMBER_KEYS), "from_pipelines": sorted(FROM_KEYS)}
     return {
         "tools": tools,
         "expression_functions": functions,

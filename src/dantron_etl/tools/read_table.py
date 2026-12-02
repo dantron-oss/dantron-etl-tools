@@ -3,7 +3,8 @@
 The step names a schema and a table, never a query. `columns` reads only some columns, `where`
 asks the database for only the rows a condition keeps, and `where_in` for only the rows whose key is
 among the keys on the `keys` port, so a large table is not read in full.
-`connection` names an environment variable that holds the address. Column types come from the
+`connection` names an environment variable that holds the address, or, for Postgres, the
+address's parts. `require_read_only` checks the session cannot write. Column types come from the
 values; an empty read is typed from the table's definition. A Postgres numeric arrives exact, at its
 declared places when it states them.
 
@@ -20,14 +21,20 @@ import polars as pl
 
 from ..column_types import DECLARED_DTYPE, EXACT_DIGITS, exact_dtype, exact_from_text
 from ..db import (
+    CONNECTION_DESCRIPTION,
+    CONNECTION_FIELD_HELP,
+    CONNECTION_PARTS_NOTE,
     ConditionColumn,
     RowLoader,
+    check_connection_setting,
+    connection_uri,
+    describe_connection,
     driver_for,
     open_connection,
     probe_columns,
     qualified_name,
     quoted_identifier,
-    resolve_connection_uri,
+    require_read_only_session,
     validate_identifier,
 )
 from ..authoring import (
@@ -75,9 +82,8 @@ class ReadTable:
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "connection": ConfigField(
-                type="string",
-                description="The name of the environment variable that holds the database address, "
-                "such as 'SOURCE_DATABASE_URL'. Never the address itself.",
+                type="string_or_object",
+                description=CONNECTION_DESCRIPTION.format(example=_EXAMPLE_CONNECTION),
                 required=True,
                 non_empty=True,
             ),
@@ -135,6 +141,14 @@ class ReadTable:
                     ),
                 },
             ),
+            "require_read_only": ConfigField(
+                type="boolean",
+                description="Set true to stop the step unless the connection cannot write: on Postgres the "
+                "session must say transaction_read_only is on; a SQLite file must be opened with mode=ro. "
+                "It checks only, and changes nothing.",
+                required=False,
+                default=False,
+            ),
         }
 
     def input_ports_for(self, config: Mapping[str, Any]) -> Sequence[str]:
@@ -152,6 +166,13 @@ class ReadTable:
             notes=(
                 "'connection' names an environment variable that holds the address, so the address "
                 "and its password never sit in the pipeline file.",
+                CONNECTION_PARTS_NOTE,
+                "require_read_only: true checks, right after connecting and before the table is read, that "
+                "the connection cannot write. On Postgres it asks SHOW transaction_read_only, and anything but "
+                "'on' stops the step: connect as an account whose default is read-only, or to a read-only "
+                "replica. A SQLite file is read-only only when its address says so, as "
+                "file:<path>?mode=ro. The library never changes the session and never tries a write to find "
+                "out.",
                 "Each column's type comes from all its values, not a sample. A column that is null in "
                 "every row has type Null.",
                 "An empty table is typed from its definition instead: whole numbers, decimals and "
@@ -207,8 +228,9 @@ class ReadTable:
                 "is checked against the keys again, and a row that matches none stops the step.",
             ),
             field_help={
-                "connection": "For example 'SOURCE_DATABASE_URL'. Set that variable in the environment "
-                "the flow runs in.",
+                "connection": CONNECTION_FIELD_HELP.format(example=_EXAMPLE_CONNECTION),
+                "require_read_only": "Set it on a step that reads from a system of record, so a login that "
+                "could change that system is refused before a row is read.",
                 "schema": "For example 'sales'. The table is then read as sales.orders.",
                 "table": "For example 'orders'.",
                 "columns": "For example [order_id, posted_on, amount]. A name the table does not have is "
@@ -226,6 +248,7 @@ class ReadTable:
         A name is put into the SQL text and cannot be a parameter, so this check is the defence against a
         name carrying a second statement.
         """
+        check_connection_setting(config["connection"])
         if config["schema"] is not None:
             validate_identifier(config["schema"], "schema")
         validate_identifier(config["table"], "table")
@@ -264,12 +287,15 @@ class ReadTable:
             _key_kind(inputs[_KEYS_PORT], config["where_in"]["key"])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        uri = resolve_connection_uri(config["connection"], "connection")
+        uri = connection_uri(config["connection"])
         schema, table, where, where_in = config["schema"], config["table"], config["where"], config["where_in"]
         qualified = qualified_name(schema, table)
         keys = None if where_in is None else _keys(inputs[_KEYS_PORT], where_in["key"])
         narrowed = where is not None or where_in is not None
         with open_connection(uri) as connection:
+            if config["require_read_only"]:
+                # Before anything of the table is read. Why: docs/design/database.md#a-read-only-connection-is-checked-not-made
+                require_read_only_session(connection, uri, describe_connection(config["connection"]), self.name)
             available = probe_columns(connection, qualified)
             columns = _chosen_columns(config["columns"], available, qualified)
             numeric = {

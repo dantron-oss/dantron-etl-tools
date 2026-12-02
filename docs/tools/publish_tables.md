@@ -16,7 +16,7 @@ Use publish_tables to update several related tables together, such as a summary 
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `connection` | string | required |  | The name of the environment variable that holds the database address, such as 'TARGET_DATABASE_URL'. Never the address itself. |
+| `connection` | string_or_object | required |  | The name of the environment variable that holds the database address, such as 'TARGET_DATABASE_URL'. Never the address itself. For Postgres it may instead be the address's parts: host, port and database, each written or named by a variable (host_from), and user_from and password_from naming the variables that hold the login. |
 | `schema` | string | optional |  | The schema every table is in, such as 'reporting'. Left out, the table names are used on their own. |
 | `stamp_column` | string | optional |  | Optional: a column every table has, which this step fills with the time of this publish, the same value on every table. |
 | `tables` | array | required |  | One entry per table: the input port to read, the table to write, and how. |
@@ -30,12 +30,13 @@ Use publish_tables to update several related tables together, such as a summary 
 
 More on some settings:
 
-- `connection`: For example 'TARGET_DATABASE_URL'. Set that variable in the environment the flow runs in.
+- `connection`: For example 'TARGET_DATABASE_URL'. Set that variable in the environment the flow runs in. Or, for Postgres, {host_from: DB_HOST, port: 5432, database: sales, user_from: DB_USER, password_from: DB_PASS}.
 - `stamp_column`: For example 'published_at'. Every table here must have it, and no frame may.
 - `tables`: For example {port: totals, table: monthly_totals, mode: replace}. Each port named here becomes an input of this step.
 
 ## Notes
 
+- For Postgres, 'connection' may be the address's parts instead of one variable: host or host_from, port or port_from (optional), database or database_from, user_from, and password_from (optional). The user and the password are only ever named by a variable, never written in the file. A variable that is not set, or is blank, stops the step, naming the variable. Each part is quoted when the address is built, so an @ or / in a password needs no care.
 - All the tables are saved together or none are. That is why this tool exists instead of several write_table steps, which are one transaction each.
 - The stamp time is read once and written identically onto every table, so the tables of one publish can be picked out together later. It is in UTC, without a zone.
 - A merge entry must set 'when_incoming_is_null'. 'keep_published' writes coalesce(incoming, published): a value overwrites, a gap is filled, and a null leaves the published value standing.

@@ -584,11 +584,21 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         lines.append("Parameters:")
         for key, value in plan.values.items():
             changed = " (given for this run)" if key in plan.asked else ""
-            users = [name for name, member in plan.members.items() if key in member.given]
-            lines.append(f"  {key}: {value}{changed}, used by {', '.join(users)}")
-            for name in users:
+            lines.append(f"  {key}: {value}{changed}, used by {', '.join(plan.users(key))}")
+            for name in plan.users(key):
                 if key in plan.members[name].replaced:
                     lines.append(f"    replaces {name}'s own value {plan.members[name].replaced[key]}")
+    if plan.taken:
+        lines.append("Taken from a pipeline's result:")
+        for key, value in plan.taken.items():
+            rule = plan.chain.from_pipelines[key]
+            how = f"{value} (given for this run)" if key in plan.asked else f"{rule.described()}; checked with {value}"
+            lines.append(f"  {key}: {how}, used by {', '.join(plan.users(key))}")
+    if plan.derived:
+        lines.append("Worked out from them:")
+        for key, value in plan.derived.items():
+            expression = plan.chain.derived[key].expression
+            lines.append(f"  {key}: {value} = {expression}, used by {', '.join(plan.users(key))}")
     at_once = "1 pipeline at a time" if plan.max_parallel == 1 else f"up to {plan.max_parallel} pipelines at a time"
     lines.append(f"Runs {at_once}, in this order:")
     width = max(len(name) for name in plan.order)
@@ -617,6 +627,8 @@ def _chain_report(run: ChainRun) -> int:
     parts = [f"{len(names)} {outcome} ({', '.join(names)})" for outcome, names in counted.items()]
     stream = sys.stdout if run.outcome == "finished" else sys.stderr
     print(f"Chain {run.chain} {run.outcome}: {'; '.join(parts)}.", file=stream)
+    if run.message:
+        print(run.message, file=stream)
     print(f"The chain's run is saved in {run.saved}. To look at it: {COMMAND} view")
     return 0 if run.outcome == "finished" else 1
 
