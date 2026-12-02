@@ -49,7 +49,10 @@ from ._workbook_checks import (
     validate_table_names,
 )
 from ._workbook_examples import (
+    empty_quarters_left_out_example,
     laid_out_example,
+    side_by_side_example,
+    turned_table_example,
     one_workbook_per_value_example,
     formulas_example,
     pack_with_cover_example,
@@ -92,7 +95,16 @@ from ._workbook_fill import (
 from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_pivots import check_pivots, pivot_sources, pivots_field, point_pivots
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
-from ._workbook_place import block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
+from ._workbook_place import MAX_COLUMNS, block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
+from ._workbook_columns import (
+    column_fields,
+    is_turned,
+    refuse_formulas_on_left_out,
+    refuse_formulas_on_turned,
+    validate_column_columns,
+    validate_columns,
+    without_dropped,
+)
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
 from ._workbook_tabs import (
     TEXT_STYLES,
@@ -104,8 +116,10 @@ from ._workbook_tabs import (
     write_planned_tab,
 )
 from ._workbook_style import (
+    STYLE_PROPERTIES,
     style_fields,
     tab_look_fields,
+    validate_row_height,
     validate_style,
     validate_tab_look,
     validate_tab_look_columns,
@@ -301,6 +315,10 @@ class WriteExcel:
                             description="With 'fit_widths': the widest a fitted column gets, in "
                             "characters. Left out, 60.",
                         ),
+                        "fit_min_width": ConfigField(
+                            type="number",
+                            description="With 'fit_widths': the least width a fitted column gets, in characters.",
+                        ),
                         "wrap": ConfigField(
                             type="array",
                             description="Columns whose text wraps onto several lines, one rule per "
@@ -357,16 +375,27 @@ class WriteExcel:
                         "header": ConfigField(
                             type="object",
                             description="How the headings look: bold, a size, a colour, a fill, a "
-                            "border, the alignment, wrapping.",
+                            "border, the alignment, wrapping, and the heading row's height.",
                             required=False,
-                            fields=style_fields(),
+                            fields={
+                                **style_fields(),
+                                "height": ConfigField(
+                                    type="number",
+                                    description="The heading row's height in points, such as 30 for two lines of heading.",
+                                ),
+                            },
                         ),
                         **tab_look_fields(),
+                        **column_fields(),
                         **formula_fields(),
                         "wrap_paragraphs": ConfigField(
                             type="boolean",
                             description="On a notes tab: set false to leave each paragraph on one line rather than "
                             "wrapped and sat at the top of its row.",
+                        ),
+                        "notes_width": ConfigField(
+                            type="number",
+                            description="On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100.",
                         ),
                         "blank_headings": ConfigField(
                             type="array",
@@ -425,7 +454,21 @@ class WriteExcel:
                 type="object",
                 description="Changes to the named text styles of title rows, notes and labels, for this workbook: "
                 "such as {note: {font_colour: '#404040'}, h2: {size: 11}}.",
-                fields={name: ConfigField(type="object", description=f"Changes to {name}.", fields=style_fields()) for name in TEXT_STYLES},
+                fields={
+                    name: ConfigField(
+                        type="object",
+                        description=f"Changes to {name}.",
+                        fields={
+                            **style_fields(),
+                            "row_height": ConfigField(
+                                type="number",
+                                description="The least height, in points, of every row written in this style: title "
+                                "rows, fixed cells, paragraphs and labels.",
+                            ),
+                        },
+                    )
+                    for name in TEXT_STYLES
+                },
             ),
             "skip_file_when_empty": ConfigField(
                 type="string",
@@ -461,6 +504,9 @@ class WriteExcel:
                 formulas_example(),
                 total_under_table_example(),
                 one_workbook_per_value_example(),
+                empty_quarters_left_out_example(),
+                side_by_side_example(),
+                turned_table_example(),
             ),
             notes=(
                 OWNER_ONLY_NOTE,
@@ -761,6 +807,45 @@ class WriteExcel:
                 "lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.",
                 "With file_name_from, a port with no rows writes no workbook, and needs allow_empty on "
                 "its sheet entry.",
+                "'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with "
+                "sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The "
+                "columns to its right move left. A rule names a type, such as {type: Float64} for every quarter "
+                "column, or one column. On a table with no rows every listed column holds nothing.",
+                "Where a column is left out, the width, format, style, wrap and label rules about it do nothing in "
+                "that file, and a formula rule filling it is skipped there. A formula or ref that reads it is "
+                "refused before any file is written, naming the file, the tab and the column. A table left with no "
+                "column is refused.",
+                "'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its "
+                "port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' "
+                "is placed from the last table written. A formula or ref naming a table that is left out is "
+                "refused, naming the file.",
+                "'heading_labels' puts other text in a heading cell, such as {column: gross, label: 'Gross (EUR)'}. "
+                "The column keeps its name for every rule, formula and ref; only the cell changes. "
+                "'heading_labels_from' names a port of labels instead, with text columns 'column' and 'label'; "
+                "with file_name_from it is split per workbook when it carries that column, else shared.",
+                "A label for a column that is not written, or two labels for one column, are refused. Two "
+                "columns may show the same label, but not with 'table', which needs headings that differ. A "
+                "column an 'across' formula fills is matched by its heading cell, so it cannot be relabelled.",
+                "'columns_after_previous' puts a block's headings in the same row as the table before it, that "
+                "many blank columns right of its last column, so a grid that is wider in one workbook pushes the "
+                "block further right there. A block takes exactly one of 'at', 'gap_after_previous' and "
+                "'columns_after_previous'. Its title rows and band go above its headings, and must fit above that row.",
+                "'orientation: columns' writes a table turned: its column names down the first column, as "
+                "headings, and each row of the port in the next column along. Formats by column or type still "
+                "apply to that field's cells; 'header' and 'header_styles' style the heading column, 'body' and "
+                "'cell_styles' the values, and 'heading_labels' change the headings.",
+                "A turned table refuses what assumes rows under a heading row: 'table', 'autofilter', 'formulas', "
+                "'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', "
+                "'drop_empty_columns', 'headings: false', a header 'height', and a format or cell style with "
+                "'when'. A formula elsewhere naming a turned table is refused too.",
+                "'fit_min_width' is the least width 'fit_widths' gives a column. 'notes_width' sets a notes tab's "
+                "column width, 100 when left out, and the paragraph heights follow it.",
+                "A named text style may set 'row_height' in 'text_styles': every row written in that style (title "
+                "rows, fixed cells, paragraphs and labels) is at least that many points high. 'header: {height: "
+                "30}' makes the heading row at least 30 points high.",
+                "'header_band' may take a 'style' of its own for the band row, in place of the headings' look. "
+                "With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so "
+                "the band row reads as one bar.",
             ),
             field_help={
                 "path": "For example 'output/monthly_report.xlsx'. The folder must already exist.",
@@ -838,12 +923,15 @@ class WriteExcel:
             validate_tab_look(entry, only_tab=only_tab)
             validate_placement(entry)
             validate_formula_rules(entry, _table_ports(config))
+            if entry.get("kind") not in ("notes", "fields"):
+                validate_columns(entry)
             for block in entry.get("blocks") or ():
                 spec = block_spec(entry, block)
                 validate_format_rules(spec)
                 validate_layout(spec)
                 validate_tab_look(spec, only_tab=False)
                 validate_formula_rules(spec, _table_ports(config))
+                validate_columns(spec)
             if entry.get(SHEET_NAME_FROM) is not None and (entry.get("table") or {}).get("name") is not None:
                 raise ConfigError(
                     f"write_excel was given a table 'name' on tab {entry['sheet']!r}, which is one tab per value of "
@@ -851,9 +939,13 @@ class WriteExcel:
                     f"table is named after its tab."
                 )
         validate_table_names([entry for entry in config["sheets"] if entry.get(SHEET_NAME_FROM) is None])
+        refuse_formulas_on_turned(_table_specs(config))
         for name, change in (config.get("text_styles") or {}).items():
             if change is not None:
-                validate_style("(the whole workbook)", f"the text style {name!r}", change)
+                # A text style may change only the height of its rows.
+                if change.get("row_height") is None or any(change.get(key) is not None for key in STYLE_PROPERTIES):
+                    validate_style("(the whole workbook)", f"the text style {name!r}", change)
+                validate_row_height(f"the text style {name!r}", change.get("row_height"))
         for spec in _table_specs(config):
             blank = spec.get("blank_headings") or ()
             if blank and spec.get("table") is not None:
@@ -1006,6 +1098,16 @@ def _validate_book(
         tables = _placed(tab)
         refuse_overlaps(book.path, tab.sheet, tab.entry, tables, _width)
         for table in tables:
+            if table.turned:
+                if table.left + table.frame.height > MAX_COLUMNS:
+                    raise DataError(
+                        f"write_excel refuses the {table.frame.height:,} row(s) from port {table.spec['port']!r}, written "
+                        f"turned on tab {tab.sheet!r} of '{Path(book.path).name}': one column each from column "
+                        f"{table.left + 1:,} needs more than the {MAX_COLUMNS:,} columns a tab has. No workbook was written",
+                        offending=table.frame.head(0),
+                        total=table.frame.height,
+                    )
+                continue
             # The headings take a data row's place, and so does each row above them.
             limit = MAX_DATA_ROWS - (table.top - 1)
             if table.frame.height > limit:
@@ -1018,6 +1120,9 @@ def _validate_book(
                     total=table.frame.height,
                 )
     _refuse_tables_of_one_name(book)
+    written_tables = [(tab.sheet, table.spec, table.frame) for tab in book.tabs if not _left_out(tab) for table in _placed(tab)]
+    dropped = {port: gone for tab in book.tabs for port, gone in tab.dropped.items()}
+    refuse_formulas_on_left_out(book.path, written_tables, _table_ports(config), dropped, inputs)
     _formulas_of(book, inputs, figures)
 
 
@@ -1032,6 +1137,8 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
             validate_fields_columns(spec, frame)
             continue
         validate_tab_look_columns(spec, frame)
+        labels = spec.get("heading_labels_from")
+        validate_column_columns(spec, frame, inputs[labels] if labels is not None else None)
         written = written_columns(spec, frame)
         validate_formatted_columns(spec, written)
         validate_layout_columns(spec, written)
@@ -1048,7 +1155,7 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
 
 
 def _ports_named(entry: Mapping[str, Any]) -> list[str]:
-    """The ports one sheet entry reads: its own, its band's, and each block's and its band's. Malformed ones skipped."""
+    """The ports one sheet entry reads: its own, its band's and its heading labels', and each block's. Malformed ones skipped."""
     named = []
     for part in (entry, *(block for block in entry.get("blocks") or () if isinstance(block, dict))):
         band = (part.get("header_band") or {}).get("port") if isinstance(part.get("header_band"), dict) else None
@@ -1057,7 +1164,7 @@ def _ports_named(entry: Mapping[str, Any]) -> list[str]:
             for rule in part.get("formulas") or ()
             if isinstance(rule, dict) and isinstance(rule.get("terms"), dict)
         ]
-        for port in (part.get("port"), band):
+        for port in (part.get("port"), band, part.get("heading_labels_from")):
             if isinstance(port, str) and port:
                 named.append(port)
         # Two rules may read one terms port; a table port read twice is refused by the config check.
@@ -1092,7 +1199,8 @@ def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame], template_cells:
         if _left_out(tab):
             continue
         for table in _placed(tab):
-            if table.notes:
+            if table.notes or table.turned:
+                # A turned table holds no formula, and a formula naming one is refused before this.
                 continue
             if table.fields:
                 from openpyxl.utils import get_column_letter
@@ -1102,7 +1210,9 @@ def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame], template_cells:
                 placements.append((table.spec, Placement(tab.sheet, table.top, table.left, table.frame, table.frame, letters)))
                 continue
             written = written_columns(table.spec, table.frame)
-            placements.append((table.spec, Placement(tab.sheet, table.top, table.left, written, table.frame)))
+            # A rule filling only columns 'drop_empty_columns' left out of this workbook is skipped here.
+            spec = without_dropped(table.spec, tab.dropped.get(table.spec["port"], ()))
+            placements.append((spec, Placement(tab.sheet, table.top, table.left, written, table.frame)))
     counts: dict[str, int] = {}
     for spec, _ in placements:
         counts[spec["port"]] = counts.get(spec["port"], 0) + 1
@@ -1128,7 +1238,7 @@ def _width(spec: Mapping[str, Any], frame: pl.DataFrame) -> int:
 
 def _placed(tab: Tab) -> list[Any]:
     """Every table on a tab, with the cell its headings start at."""
-    return place_tables(tab.entry, tab.frame, tab.blocks, _width)
+    return place_tables(tab.entry, tab.frame, tab.blocks, _width, tab.labels)
 
 
 def _as_written(config: Mapping[str, Any], entry: Mapping[str, Any], frame: pl.DataFrame, keep_when: bool = False) -> pl.DataFrame:
@@ -1167,7 +1277,7 @@ def _refuse_empty_tabs(config: Mapping[str, Any], book: Book) -> None:
         if _left_out(tab):
             continue
         for block, frame in zip(tab.entry.get("blocks") or (), tab.blocks, strict=True):
-            if frame.height == 0 and not block.get("allow_empty"):
+            if frame.height == 0 and not (block.get("allow_empty") or block.get("omit_when_empty")):
                 raise DataError(
                     f"write_excel refuses port {block['port']!r}, a block on tab {tab.sheet!r} of '{name}': it has no "
                     f"rows, and an empty table looks like a quiet month even when something upstream failed; set "
@@ -1217,7 +1327,10 @@ def _table_names(tab: Tab) -> dict[str, str | None]:
     The first table is named after the tab; a block after the tab and its port, unless a name is given.
     """
     names = {tab.entry["port"]: table_name(tab.entry, tab.sheet) if tab.entry.get("table") is not None else None}
-    for block in tab.entry.get("blocks") or ():
+    for block, frame in zip(tab.entry.get("blocks") or (), tab.blocks, strict=True):
+        if frame.height == 0 and block.get("omit_when_empty"):
+            # Left out of this workbook, so its table is not made.
+            continue
         spec = block_spec(tab.entry, block)
         names[block["port"]] = table_name(spec, f"{tab.sheet} {block['port']}") if block.get("table") is not None else None
     return names
@@ -1396,10 +1509,11 @@ def _checked_template(config: Mapping[str, Any], book: Book, view: TemplateView,
 
 
 def _pivot_columns(tab: Tab) -> list[str] | None:
-    """The column names of a tab's table, which a pivot can read; None for a tab with no headed table."""
-    if tab.entry.get("kind") in ("notes", "fields") or tab.entry.get("headings") is False:
+    """The headings of a tab's table, labels shown where given, which a pivot reads; None for a tab with no headed table."""
+    if tab.entry.get("kind") in ("notes", "fields") or tab.entry.get("headings") is False or is_turned(tab.entry):
         return None
-    return written_columns(tab.entry, tab.frame).columns
+    labels = tab.labels.get(tab.entry["port"], {})
+    return [labels.get(name, name) for name in written_columns(tab.entry, tab.frame).columns]
 
 
 def _pivot_range(tab: Tab) -> str:

@@ -42,6 +42,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].widths[].width` | number | required |  | The width, in characters: more than 0, at most 255. |
 | `sheets[].fit_widths` | boolean | optional |  | Set true to size each column to fit its heading and values, up to 60 characters wide, or 'fit_max_width'. |
 | `sheets[].fit_max_width` | number | optional |  | With 'fit_widths': the widest a fitted column gets, in characters. Left out, 60. |
+| `sheets[].fit_min_width` | number | optional |  | With 'fit_widths': the least width a fitted column gets, in characters. |
 | `sheets[].wrap` | array | optional |  | Columns whose text wraps onto several lines, one rule per entry, each for a type or one column. |
 | `sheets[].wrap[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Wrap every column of this type. |
 | `sheets[].wrap[].column` | string | optional |  | Wrap this one column. |
@@ -51,7 +52,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].table.exclude_columns` | array | optional |  | Columns written beside the table, outside it, such as a check column. They must be the right-most columns written. |
 | `sheets[].table.exclude_columns[]` | string | optional |  | One column. |
 | `sheets[].headings` | boolean | optional |  | Set false to write the rows with no heading row, such as lines that continue the table above with 'gap_after_previous: 0'. |
-| `sheets[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
+| `sheets[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping, and the heading row's height. |
 | `sheets[].header.bold` | boolean | optional |  | Bold text. |
 | `sheets[].header.italic` | boolean | optional |  | Italic text. |
 | `sheets[].header.size` | number | optional |  | The font size in points: at least 1, at most 409. |
@@ -63,6 +64,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `sheets[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].header.height` | number | optional |  | The heading row's height in points, such as 30 for two lines of heading. |
 | `sheets[].font` | object | optional |  | The font of every written cell on the tab, headings included. |
 | `sheets[].font.name` | string | optional |  | The font's name, such as 'Arial'. |
 | `sheets[].font.size` | number | optional |  | The size in points: at least 1, at most 409. |
@@ -126,6 +128,14 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
+| `sheets[].drop_empty_columns` | array | optional |  | Columns to leave out of a workbook or tab where they hold nothing on any of its rows: null, or blank text. One rule per entry, each for a type or one column. |
+| `sheets[].drop_empty_columns[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
+| `sheets[].drop_empty_columns[].column` | string | optional |  | This one column. |
+| `sheets[].heading_labels` | array | optional |  | Text for a heading cell in place of the column's name, such as 'Gross (EUR)' over 'gross'. The column keeps its name for every other setting. |
+| `sheets[].heading_labels[].column` | string | required |  | The column, by its name. |
+| `sheets[].heading_labels[].label` | string | required |  | The text its heading cell shows. |
+| `sheets[].heading_labels_from` | string | optional |  | A port of heading labels: its text columns 'column' and 'label' give a column's name and the text its heading cell shows. With file_name_from, a port carrying that column is split per workbook. |
+| `sheets[].orientation` | string | optional | `rows`, `columns` | 'rows' (left out) writes each row of the port on a row under the headings. 'columns' writes it turned: the column names down the first column, each row of the port in the next column. |
 | `sheets[].formulas` | array | optional |  | Columns whose cells hold a spreadsheet formula showing how the figure is reached. The flow still works out every figure; a formula that gives a different one is refused. |
 | `sheets[].formulas[].column` | string | optional |  | The column whose cells get the formula. |
 | `sheets[].formulas[].columns` | array | optional |  | Instead of 'column': several columns, each getting the formula in its own cells. |
@@ -203,6 +213,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].round` | integer | optional |  | With any kind but 'value': round the result to this many decimal places. |
 | `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
+| `sheets[].notes_width` | number | optional |  | On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blank_headings[]` | string | optional |  | One column. |
 | `sheets[].template_tab` | string | optional | `replace`, `fill` | With 'template', for a tab the template already has: 'replace' (left out) writes the tab afresh in its place; 'fill' keeps the tab, with its own cells, styles, pictures and formulas, and writes the rows into it at 'at'. |
@@ -211,6 +222,19 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].at` | string | optional |  | The cell the table's headings start at, such as 'A11'. Left out, A1, or the row under the title rows. |
 | `sheets[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].header_band.port` | string | required |  | The port naming each column's band. |
+| `sheets[].header_band.style` | object | optional |  | The band row's own style. Left out, the band looks like the headings, centred. |
+| `sheets[].header_band.style.bold` | boolean | optional |  | Bold text. |
+| `sheets[].header_band.style.italic` | boolean | optional |  | Italic text. |
+| `sheets[].header_band.style.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].header_band.style.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].header_band.style.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].header_band.style.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].header_band.style.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].header_band.style.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].header_band.style.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].header_band.style.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].header_band.style.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].header_band.fill_unbanded` | boolean | optional |  | With 'style': set true to give that style to the band-row cells over columns that have no band too. |
 | `sheets[].cells` | array | optional |  | Fixed text at a cell, such as a label over a block. |
 | `sheets[].cells[].at` | string | required |  | The cell, such as 'G3'. |
 | `sheets[].cells[].text` | string | required |  | The text. |
@@ -220,6 +244,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].at` | string | optional |  | The cell the block starts at, such as 'G4': its title, or its headings. |
 | `sheets[].blocks[].gap_after_previous` | integer | optional |  | How many blank rows to leave under the table before it; it starts in that table's column, or in 'column'. |
 | `sheets[].blocks[].column` | string | optional |  | With 'gap_after_previous': the column the block starts in, such as 'B'. Left out, the column of the table before it. |
+| `sheets[].blocks[].columns_after_previous` | integer | optional |  | How many blank columns to leave right of the table before it; the block's headings go in the same row as that table's. |
+| `sheets[].blocks[].omit_when_empty` | boolean | optional |  | Set true to leave the block out, with its title rows, in a workbook where its port has no rows. A block placed after it is placed from the table before it. |
 | `sheets[].blocks[].title` | array | optional |  | Rows of text above the block, such as a label, in its first column. |
 | `sheets[].blocks[].title[].text` | string | required |  | The text. Empty for a blank row. |
 | `sheets[].blocks[].title[].style` | string | optional | `h1`, `h2`, `body`, `note`, `warn`, `label` | h1, h2, body, note, warn or label. Left out, body. |
@@ -244,7 +270,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
 | `sheets[].blocks[].table.exclude_columns` | array | optional |  | Columns written beside the table, outside it, such as a check column. They must be the right-most columns written. |
 | `sheets[].blocks[].table.exclude_columns[]` | string | optional |  | One column. |
-| `sheets[].blocks[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
+| `sheets[].blocks[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping, and the heading row's height. |
 | `sheets[].blocks[].header.bold` | boolean | optional |  | Bold text. |
 | `sheets[].blocks[].header.italic` | boolean | optional |  | Italic text. |
 | `sheets[].blocks[].header.size` | number | optional |  | The font size in points: at least 1, at most 409. |
@@ -256,6 +282,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].header.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `sheets[].blocks[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].blocks[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].header.height` | number | optional |  | The heading row's height in points, such as 30 for two lines of heading. |
 | `sheets[].blocks[].header_styles` | array | optional |  | Heading styles for one column, or every column of a type. Each beats 'header' for its headings. |
 | `sheets[].blocks[].header_styles[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Style the heading of every column of this type. |
 | `sheets[].blocks[].header_styles[].column` | string | optional |  | Style this one column's heading. |
@@ -389,8 +416,30 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blocks[].blank_headings[]` | string | optional |  | One column. |
 | `sheets[].blocks[].headings` | boolean | optional |  | Set false to write the rows with no heading row, such as lines that continue the table above with 'gap_after_previous: 0'. |
+| `sheets[].blocks[].fit_min_width` | number | optional |  | With 'fit_widths': the least width a fitted column gets, in characters. |
+| `sheets[].blocks[].drop_empty_columns` | array | optional |  | Columns to leave out of a workbook or tab where they hold nothing on any of its rows: null, or blank text. One rule per entry, each for a type or one column. |
+| `sheets[].blocks[].drop_empty_columns[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
+| `sheets[].blocks[].drop_empty_columns[].column` | string | optional |  | This one column. |
+| `sheets[].blocks[].heading_labels` | array | optional |  | Text for a heading cell in place of the column's name, such as 'Gross (EUR)' over 'gross'. The column keeps its name for every other setting. |
+| `sheets[].blocks[].heading_labels[].column` | string | required |  | The column, by its name. |
+| `sheets[].blocks[].heading_labels[].label` | string | required |  | The text its heading cell shows. |
+| `sheets[].blocks[].heading_labels_from` | string | optional |  | A port of heading labels: its text columns 'column' and 'label' give a column's name and the text its heading cell shows. With file_name_from, a port carrying that column is split per workbook. |
+| `sheets[].blocks[].orientation` | string | optional | `rows`, `columns` | 'rows' (left out) writes each row of the port on a row under the headings. 'columns' writes it turned: the column names down the first column, each row of the port in the next column. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
+| `sheets[].blocks[].header_band.style` | object | optional |  | The band row's own style. Left out, the band looks like the headings, centred. |
+| `sheets[].blocks[].header_band.style.bold` | boolean | optional |  | Bold text. |
+| `sheets[].blocks[].header_band.style.italic` | boolean | optional |  | Italic text. |
+| `sheets[].blocks[].header_band.style.size` | number | optional |  | The font size in points: at least 1, at most 409. |
+| `sheets[].blocks[].header_band.style.font_colour` | string | optional |  | The text colour, as '#RRGGBB', such as '#9C0006'. |
+| `sheets[].blocks[].header_band.style.fill` | string | optional |  | The cell's background colour, as '#RRGGBB', such as '#DDEBF7'. |
+| `sheets[].blocks[].header_band.style.border` | string | optional | `thin`, `medium`, `thick` | A line on every side of the cell. |
+| `sheets[].blocks[].header_band.style.top_border` | string | optional | `thin`, `medium`, `thick` | A line above the cell. |
+| `sheets[].blocks[].header_band.style.bottom_border` | string | optional | `thin`, `medium`, `thick` | A line below the cell. |
+| `sheets[].blocks[].header_band.style.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
+| `sheets[].blocks[].header_band.style.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
+| `sheets[].blocks[].header_band.style.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `sheets[].blocks[].header_band.fill_unbanded` | boolean | optional |  | With 'style': set true to give that style to the band-row cells over columns that have no band too. |
 | `keep_template_tabs` | array | optional |  | With 'template': the template tabs to keep. Every other template tab this step does not write is left out. Left out, every template tab stays. |
 | `keep_template_tabs[]` | string | optional |  | One template tab's name. |
 | `pivots` | object | optional |  | With 'template': what to do with a pivot table that reads a tab this step writes. |
@@ -415,6 +464,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.h1.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.h1.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.h1.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.h1.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.h2` | object | optional |  | Changes to h2. |
 | `text_styles.h2.bold` | boolean | optional |  | Bold text. |
 | `text_styles.h2.italic` | boolean | optional |  | Italic text. |
@@ -427,6 +477,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.h2.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.h2.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.h2.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.h2.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.body` | object | optional |  | Changes to body. |
 | `text_styles.body.bold` | boolean | optional |  | Bold text. |
 | `text_styles.body.italic` | boolean | optional |  | Italic text. |
@@ -439,6 +490,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.body.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.body.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.note` | object | optional |  | Changes to note. |
 | `text_styles.note.bold` | boolean | optional |  | Bold text. |
 | `text_styles.note.italic` | boolean | optional |  | Italic text. |
@@ -451,6 +503,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.note.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.note.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.note.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.note.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.warn` | object | optional |  | Changes to warn. |
 | `text_styles.warn.bold` | boolean | optional |  | Bold text. |
 | `text_styles.warn.italic` | boolean | optional |  | Italic text. |
@@ -463,6 +516,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.warn.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.warn.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.warn.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.warn.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.label` | object | optional |  | Changes to label. |
 | `text_styles.label.bold` | boolean | optional |  | Bold text. |
 | `text_styles.label.italic` | boolean | optional |  | Italic text. |
@@ -475,6 +529,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.label.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.label.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.label.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.label.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
@@ -607,6 +662,17 @@ More on some settings:
 - A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
 - With file_name_from, a port with no rows writes no workbook, and needs allow_empty on its sheet entry.
+- 'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The columns to its right move left. A rule names a type, such as {type: Float64} for every quarter column, or one column. On a table with no rows every listed column holds nothing.
+- Where a column is left out, the width, format, style, wrap and label rules about it do nothing in that file, and a formula rule filling it is skipped there. A formula or ref that reads it is refused before any file is written, naming the file, the tab and the column. A table left with no column is refused.
+- 'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' is placed from the last table written. A formula or ref naming a table that is left out is refused, naming the file.
+- 'heading_labels' puts other text in a heading cell, such as {column: gross, label: 'Gross (EUR)'}. The column keeps its name for every rule, formula and ref; only the cell changes. 'heading_labels_from' names a port of labels instead, with text columns 'column' and 'label'; with file_name_from it is split per workbook when it carries that column, else shared.
+- A label for a column that is not written, or two labels for one column, are refused. Two columns may show the same label, but not with 'table', which needs headings that differ. A column an 'across' formula fills is matched by its heading cell, so it cannot be relabelled.
+- 'columns_after_previous' puts a block's headings in the same row as the table before it, that many blank columns right of its last column, so a grid that is wider in one workbook pushes the block further right there. A block takes exactly one of 'at', 'gap_after_previous' and 'columns_after_previous'. Its title rows and band go above its headings, and must fit above that row.
+- 'orientation: columns' writes a table turned: its column names down the first column, as headings, and each row of the port in the next column along. Formats by column or type still apply to that field's cells; 'header' and 'header_styles' style the heading column, 'body' and 'cell_styles' the values, and 'heading_labels' change the headings.
+- A turned table refuses what assumes rows under a heading row: 'table', 'autofilter', 'formulas', 'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', 'drop_empty_columns', 'headings: false', a header 'height', and a format or cell style with 'when'. A formula elsewhere naming a turned table is refused too.
+- 'fit_min_width' is the least width 'fit_widths' gives a column. 'notes_width' sets a notes tab's column width, 100 when left out, and the paragraph heights follow it.
+- A named text style may set 'row_height' in 'text_styles': every row written in that style (title rows, fixed cells, paragraphs and labels) is at least that many points high. 'header: {height: 30}' makes the heading row at least 30 points high.
+- 'header_band' may take a 'style' of its own for the band row, in place of the headings' look. With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so the band row reads as one bar.
 
 ## Example 1
 
@@ -1101,6 +1167,148 @@ Rows out:
 | {scratch}/sales_South.xlsx | written |
 
 Two regions give two workbooks, sales_North.xlsx and sales_South.xlsx, each with one tab named Sales holding that region's rows in the order they came. The 'region' column names the file and is not written into it.
+
+## Example 11
+
+one tab per partner of a quarter grid, each showing only the quarters it has figures for, under labels
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/quarters.xlsx'
+  sheets:
+  - port: grid
+    sheet: Grid *
+    sheet_name_from: partner
+    drop_empty_columns:
+    - type: Float64
+    heading_labels:
+    - column: line
+      label: Line
+    - column: 2026-Q2
+      label: Apr-Jun 2026
+```
+
+Rows in:
+
+`grid`
+
+| partner | line | 2026-Q2 | 2026-Q3 |
+|---|---|---|---|
+| Partner A | Gross | 1200.0 | 1234.56 |
+| Partner A | Fee | 120.0 | 123.46 |
+| Partner B | Gross | null | 800.0 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/quarters.xlsx | written |
+
+Each partner gets its own tab, 'Grid Partner A' and 'Grid Partner B'. 'drop_empty_columns' reaches every decimal column, and a quarter column empty on all of a partner's rows is left out of that partner's tab only. Partner A has figures in both quarters, so its tab is headed Line, Apr-Jun 2026 and 2026-Q3. Partner B has 2026-Q3 only, so its tab is headed Line and 2026-Q3, in A and B; the label for 2026-Q2 has no column to sit over there and is not written. The columns keep their names for every other setting: a rule about 'line' still reaches the column headed Line.
+
+## Example 12
+
+one workbook per partner, its fee table two blank columns right of its quarter grid, however wide the grid is
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/statement_*.xlsx'
+  file_name_from: partner
+  sheets:
+  - port: grid
+    sheet: Statement
+    at: A2
+    drop_empty_columns:
+    - type: Float64
+    blocks:
+    - port: fees
+      columns_after_previous: 2
+      title:
+      - text: Fees
+        style: h2
+    - port: adjustments
+      gap_after_previous: 1
+      omit_when_empty: true
+```
+
+Rows in:
+
+`grid`
+
+| partner | line | 2026-Q2 | 2026-Q3 |
+|---|---|---|---|
+| Partner A | Gross | 1200.0 | null |
+| Partner B | Gross | 900.0 | 800.0 |
+
+`fees`
+
+| partner | fee | rate |
+|---|---|---|
+| Partner A | Card | 0.029 |
+| Partner B | Card | 0.031 |
+
+`adjustments`
+
+| partner | reason | amount |
+|---|---|---|
+| Partner B | Refund | -40.0 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/statement_Partner A.xlsx | written |
+| {scratch}/statement_Partner B.xlsx | written |
+
+Partner A's grid has figures for one quarter, so it is 'line' and 2026-Q2, in A and B, and its fee table starts in E, after two blank columns, with its headings in row 2 beside the grid's and its title 'Fees' in E1. Partner B's grid has two quarters, A to C, so its fee table starts in F. Only Partner B has adjustments: in Partner A's workbook that block is left out, and in Partner B's it sits one blank row under the fee table, in its column.
+
+## Example 13
+
+payments laid across the tab, one payment per column, with a date row, a quarter row and an amount row
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/payments_across.xlsx'
+  sheets:
+  - port: payments
+    sheet: Payments
+    at: B2
+    orientation: columns
+    header:
+      bold: true
+    formats:
+    - column: amount
+      format: '#,##0.00'
+    heading_labels:
+    - column: amount
+      label: Amount paid
+```
+
+Rows in:
+
+`payments`
+
+| date | quarter | amount |
+|---|---|---|
+| 2026-01-31 | 2026-Q1 | 1234.56 |
+| 2026-02-28 | 2026-Q1 | 99.0 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/payments_across.xlsx | written |
+
+The table is turned: the column names go down column B from B2, in bold, and each payment takes the next column along, so the dates are in C2 and D2, the quarters in C3 and D3 and the amounts in C4 and D4, shown as money. The amount row's heading reads 'Amount paid'. A third payment would take E.
 
 ---
 

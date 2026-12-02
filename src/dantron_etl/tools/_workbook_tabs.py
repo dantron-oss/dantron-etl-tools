@@ -1,8 +1,10 @@
 """write_excel: writing one planned tab: title rows over a table, or a notes tab of styled paragraphs.
 
 A table tab is the port's rows under their headings, with the sheet entry's formats, layout and
-styles. Title rows, when given, sit above the headings, which move down to make room. A notes tab
-('kind: notes') is a cover page: one paragraph per row, styled by the row's 'style'.
+styles, or turned, its names down one column ('orientation: columns'). Title rows, when given, sit
+above the headings, which move down to make room. A notes tab ('kind: notes') is a cover page: one
+paragraph per row, styled by the row's 'style'. A named text style with a 'row_height' gives every
+row written in it at least that height.
 
 Why: docs/design/tools.md#write_excel
 """
@@ -17,7 +19,7 @@ from ..authoring import ConfigError, DataError
 from ._workbook_cells import GENERAL, write_tab, write_text
 from ._workbook_layout import lay_out_tab
 from ._workbook_place import Placed, cell_at, write_band
-from ._workbook_rules import format_rules
+from ._workbook_rules import column_formats, format_rules, resolve_rules
 from ._workbook_style import apply_row_formats, apply_style, style_tab, written_columns
 
 #: The named text styles a title row or a notes paragraph may take.
@@ -32,13 +34,13 @@ TEXT_STYLES: Final[Mapping[str, Mapping[str, Any]]] = {
 #: The default font size, and a line's height for each point of it: 15 points for 11-point text.
 _BODY_SIZE: Final[float] = 11
 _LINE_HEIGHT: Final[float] = 15 / 11
-#: How wide a notes tab's one column is, in characters.
+#: How wide a notes tab's one column is, in characters, unless 'notes_width' says otherwise.
 _NOTES_WIDTH: Final[float] = 100
 #: The settings a notes tab may take. Everything else is about a table, and a notes tab has none.
 NOTES_SETTINGS: Final[frozenset[str]] = frozenset(
     {
-        "port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells", "wrap_paragraphs", "tab_colour",
-        "row_height", "template_tab", "clear",
+        "port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells",
+        "wrap_paragraphs", "tab_colour", "row_height", "notes_width", "template_tab", "clear",
     }
 )
 
@@ -81,29 +83,89 @@ def write_planned_tab(
         _write_fields(worksheet, entry, tables[0], styles, fill=fill)
         tables = tables[1:]
     for row, line in enumerate(entry.get("title") or (), start=1):
-        apply_style(write_text(worksheet, row, _title_column(line, 1), line["text"]), styles[line.get("style") or "body"])
+        _styled_text(worksheet, row, _title_column(line, 1), line["text"], styles[line.get("style") or "body"])
     for cell in entry.get("cells") or ():
         row, column = cell_at(cell["at"], "")
-        apply_style(write_text(worksheet, row, column, cell["text"]), styles[cell.get("style") or "body"])
+        _styled_text(worksheet, row, column, cell["text"], styles[cell.get("style") or "body"])
     for table in tables:
         spec, frame = table.spec, table.frame
         for offset, line in enumerate(spec.get("title") or () if table.title_rows else ()):
             at = _title_column(line, table.left)
-            apply_style(write_text(worksheet, table.start + offset, at, line["text"]), styles[line.get("style") or "body"])
+            _styled_text(worksheet, table.start + offset, at, line["text"], styles[line.get("style") or "body"])
+        if table.turned:
+            _write_turned(worksheet, table)
+            continue
         written = written_columns(spec, frame)
         # Values and number formats first; then layout and styles, which must never change either.
         write_tab(worksheet, written, format_rules(spec), table.top, table.left, headings=table.heading_rows == 1, fill=fill)
+        for name, label in table.labels.items():
+            # The heading cell shows the label; the column keeps its name for every rule and formula.
+            write_text(worksheet, table.top, table.left + written.columns.index(name), label)
         apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
-        lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
+        lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]), labels=table.labels)
         style_tab(worksheet, written, frame, spec, table.top, table.left)
         for name in spec.get("blank_headings") or ():
+            if name not in written.columns:
+                # Left out of this file by 'drop_empty_columns'.
+                continue
             # Not a heading at all: no text and none of the heading's look.
             blank = worksheet.cell(row=table.top, column=table.left + written.columns.index(name))
             blank.value = None
             blank.style = "Normal"
         if spec.get("header_band") is not None:
             write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
+        height = (spec.get("header") or {}).get("height")
+        if height is not None:
+            at_least(worksheet, table.top, height)
     _finish_tab(worksheet, entry)
+
+
+def at_least(worksheet: Any, row: int, height: float | None) -> None:
+    """Make a row at least `height` points high; a row already taller keeps its height."""
+    if height is None:
+        return
+    dimension = worksheet.row_dimensions[row]
+    dimension.height = max(height, dimension.height or 0)
+
+
+def _styled_text(worksheet: Any, row: int, column: int, text: str | None, style: Mapping[str, Any]) -> None:
+    """One text in a named style, its row at least the style's 'row_height'."""
+    apply_style(write_text(worksheet, row, column, text), style)
+    at_least(worksheet, row, style.get("row_height"))
+
+
+def _write_turned(worksheet: Any, table: Placed) -> None:
+    """A turned table: each column's heading down column 'left' from row 'top', and each row of the port
+    in the next column along, in that field's number format.
+
+    'header' and 'header_styles' style the heading column; 'body' and 'cell_styles' the values, a
+    column rule beating a type rule; 'font' every cell.
+    """
+    spec, written = table.spec, written_columns(table.spec, table.frame)
+    formats = column_formats(written.schema, format_rules(spec))
+    font = spec.get("font")
+    whole = {"font_name": font.get("name"), "size": font.get("size")} if font is not None else None
+
+    def by_precedence(rules: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+        return [rule for rule in rules if rule.get("type") is not None] + [rule for rule in rules if rule.get("column") is not None]
+
+    heading_rules = [(rule, resolve_rules(written.schema, [rule])) for rule in by_precedence(spec.get("header_styles") or ())]
+    cell_rules = [(rule, resolve_rules(written.schema, [rule])) for rule in by_precedence(spec.get("cell_styles") or ())]
+    for offset, name in enumerate(written.columns):
+        row = table.top + offset
+        heading = write_text(worksheet, row, table.left, table.labels.get(name, name))
+        looks = [whole, spec.get("header"), *(rule for rule, reached in heading_rules if name in reached)]
+        for look in looks:
+            if look is not None:
+                apply_style(heading, look)
+        looks = [whole, spec.get("body"), *(rule for rule, reached in cell_rules if name in reached)]
+        for column, value in enumerate(written[name].to_list(), start=table.left + 1):
+            cell = write_text(worksheet, row, column, value) if isinstance(value, str) else worksheet.cell(row=row, column=column, value=value)
+            if formats[name] is not None:
+                cell.number_format = formats[name]
+            for look in looks:
+                if look is not None:
+                    apply_style(cell, look)
 
 
 def _finish_tab(worksheet: Any, entry: Mapping[str, Any]) -> None:
@@ -130,7 +192,8 @@ def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, 
 
     from ._workbook_layout import stored_width
 
-    worksheet.column_dimensions["A"].width = stored_width(_NOTES_WIDTH)
+    width = entry.get("notes_width") or _NOTES_WIDTH
+    worksheet.column_dimensions["A"].width = stored_width(width)
     font = entry.get("font")
     per_row = frame["style"].to_list() if "style" in frame.columns else [None] * frame.height
     for row, (text, style) in enumerate(zip(frame["text"].to_list(), per_row, strict=True), start=1):
@@ -141,29 +204,30 @@ def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, 
         if entry.get("wrap_paragraphs") is not False:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
             size = styles[style or "body"].get("size") or (font or {}).get("size") or _BODY_SIZE
-            lines = paragraph_lines(text, size)
+            lines = paragraph_lines(text, size, width)
             if lines > 1:
                 # A spreadsheet opens a wrapped row one line tall unless it is told the height.
                 worksheet.row_dimensions[row].height = round(lines * size * _LINE_HEIGHT, 2)
+        at_least(worksheet, row, styles[style or "body"].get("row_height"))
     if entry.get("gridlines") is False:
         worksheet.sheet_view.showGridLines = False
 
 
-def paragraph_lines(text: str | None, size: float) -> int:
-    """How many lines a paragraph wraps onto in the notes column, counted by characters.
+def paragraph_lines(text: str | None, size: float, width: float = _NOTES_WIDTH) -> int:
+    """How many lines a paragraph wraps onto in a notes column `width` characters wide, counted by characters.
 
     It is an estimate: a spreadsheet breaks lines by the width of each letter, so a long paragraph
     may end a line earlier or later. Each line break in the text starts a new line.
     """
     if not text:
         return 1
-    per_line = max(1, int(_NOTES_WIDTH * _BODY_SIZE / size))
+    per_line = max(1, int(width * _BODY_SIZE / size))
     return sum(max(1, math.ceil(len(part) / per_line)) for part in text.split("\n"))
 
 
 FIELD_VALUES: Final[Mapping[str, str]] = {"text": "text", "number": "numbers", "date": "dates"}
 #: The settings a fields list may take.
-FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs"}) | {"title", "at", "label_style", "label_width", "value_width"}
+FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs", "notes_width"}) | {"title", "at", "label_style", "label_width", "value_width"}
 
 
 def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, styles: Mapping[str, Mapping[str, Any]], *, fill: bool = False) -> None:
@@ -184,6 +248,7 @@ def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, style
             for each in (label, cell):
                 apply_style(each, {"font_name": font.get("name"), "size": font.get("size")})
         apply_style(label, styles[entry.get("label_style") or "body"])
+        at_least(worksheet, at, styles[entry.get("label_style") or "body"].get("row_height"))
         code = formats[index] or ("yyyy-mm-dd" if value_name == "date" and (not fill or general) else None)
         if code is not None:
             cell.number_format = code
@@ -240,7 +305,10 @@ def validate_fields_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> No
 
 
 def validate_notes_entry(entry: Mapping[str, Any]) -> None:
-    """Refuse a setting a notes tab cannot use, naming it."""
+    """Refuse a setting a notes tab cannot use, naming it, and a 'notes_width' a spreadsheet refuses."""
+    width = entry.get("notes_width")
+    if width is not None and not 0 < width <= 255:
+        raise ConfigError(f"write_excel was given 'notes_width' {width} on the notes tab {entry['sheet']!r}; a width is more than 0 and at most 255.")
     stray = sorted(name for name, value in entry.items() if value is not None and name not in NOTES_SETTINGS)
     if stray:
         raise ConfigError(
