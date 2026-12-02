@@ -27,8 +27,8 @@ from ..authoring import (
 from ..column_types import DECLARED_TYPES
 from ._spreadsheet import (
     MAX_CELL_TEXT,
-    MAX_DATA_ROWS,
     MAX_CELL_DIGITS,
+    MAX_DATA_ROWS,
     MAX_EXACT_INTEGER,
     MAX_SHEET_ROWS,
     require_xlsx_path,
@@ -106,6 +106,18 @@ from ._workbook_columns import (
     without_dropped,
 )
 from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
+from ._workbook_stream import (
+    OVERFLOW,
+    STREAMING,
+    STREAMING_NOTES,
+    check_streamed,
+    overflow_field,
+    overflows,
+    streamed_example,
+    streaming_field,
+    validate_streaming,
+    write_streamed,
+)
 from ._workbook_tabs import (
     TEXT_STYLES,
     text_styles,
@@ -397,6 +409,7 @@ class WriteExcel:
                             type="number",
                             description="On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100.",
                         ),
+                        OVERFLOW: overflow_field(),
                         "blank_headings": ConfigField(
                             type="array",
                             description="Columns whose heading cell is left empty, such as a column of rates under a "
@@ -416,6 +429,7 @@ class WriteExcel:
                 items=ConfigField(type="string", description="One template tab's name.", non_empty=True),
             ),
             "pivots": pivots_field(),
+            STREAMING: streaming_field(),
             "template_values_only": ConfigField(
                 type="boolean",
                 description="With 'template': set true to write each formula on a template tab that stays as "
@@ -507,6 +521,7 @@ class WriteExcel:
                 empty_quarters_left_out_example(),
                 side_by_side_example(),
                 turned_table_example(),
+                streamed_example(),
             ),
             notes=(
                 OWNER_ONLY_NOTE,
@@ -579,7 +594,8 @@ class WriteExcel:
                 "Not-a-number or infinity in a decimal column is refused, naming the tab, the column "
                 "and the rows, because a cell would show it as a blank. A null is written as an "
                 "empty cell.",
-                "A frame with more than 1,048,575 rows, more than a tab holds, is refused, never cut short.",
+                "A frame with more than 1,048,575 rows, more than a tab holds, is refused, never cut short, "
+                "unless 'overflow' carries the rest on to new tabs.",
                 "Every frame is checked before the workbook is opened, so a refusal leaves no "
                 "half-written file and never touches the template.",
                 "A date column always gets a date format, so the spreadsheet shows a date, not a "
@@ -846,6 +862,7 @@ class WriteExcel:
                 "'header_band' may take a 'style' of its own for the band row, in place of the headings' look. "
                 "With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so "
                 "the band row reads as one bar.",
+                *STREAMING_NOTES,
             ),
             field_help={
                 "path": "For example 'output/monthly_report.xlsx'. The folder must already exist.",
@@ -869,6 +886,7 @@ class WriteExcel:
         refuse_owner_only_on_windows("write_excel", config)
         path = config["path"]
         require_xlsx_path("write_excel", path)
+        validate_streaming(config)
 
         tabs: dict[str, str] = {}
         ports: set[str] = set()
@@ -1110,7 +1128,7 @@ def _validate_book(
                 continue
             # The headings take a data row's place, and so does each row above them.
             limit = MAX_DATA_ROWS - (table.top - 1)
-            if table.frame.height > limit:
+            if table.frame.height > limit and not overflows(table.spec):
                 raise DataError(
                     f"write_excel refuses the {table.frame.height:,} row(s) from port {table.spec['port']!r}, "
                     f"bound for tab {tab.sheet!r} of '{Path(book.path).name}'; under its headings at row "
@@ -1123,7 +1141,11 @@ def _validate_book(
     written_tables = [(tab.sheet, table.spec, table.frame) for tab in book.tabs if not _left_out(tab) for table in _placed(tab)]
     dropped = {port: gone for tab in book.tabs for port, gone in tab.dropped.items()}
     refuse_formulas_on_left_out(book.path, written_tables, _table_ports(config), dropped, inputs)
-    _formulas_of(book, inputs, figures)
+    if config.get(STREAMING):
+        # A slice of rows at a time, so the check does not hold every formula cell at once.
+        check_streamed(book, [tab for tab in book.tabs if not _left_out(tab)], MAX_DATA_ROWS)
+    else:
+        _formulas_of(book, inputs, figures)
 
 
 def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
@@ -1413,6 +1435,10 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> dic
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path.
 
     Returns, by template tab, how many formula errors 'template_formula_errors' kept or blanked."""
+    if config.get(STREAMING):
+        tabs = [tab for tab in book.tabs if not _left_out(tab)]
+        write_streamed(config, book, [tab for tab in tabs if tab.entry.get("first")] + [tab for tab in tabs if not tab.entry.get("first")], MAX_DATA_ROWS)
+        return {}
     with _template_view(config) as view:
         figures = _checked_template(config, book, view, ()) if view is not None else {}
     formulas = _formulas_of(book, inputs, figures)

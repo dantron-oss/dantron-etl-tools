@@ -6589,6 +6589,34 @@
                 "required": false,
                 "type": "string"
               },
+              "overflow": {
+                "default": null,
+                "enum": null,
+                "fields": {
+                  "sheet": {
+                    "default": null,
+                    "enum": null,
+                    "fields": null,
+                    "items": null,
+                    "non_empty": true,
+                    "required": true,
+                    "type": "string"
+                  },
+                  "start": {
+                    "default": null,
+                    "enum": null,
+                    "fields": null,
+                    "items": null,
+                    "non_empty": false,
+                    "required": false,
+                    "type": "integer"
+                  }
+                },
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "object"
+              },
               "port": {
                 "default": null,
                 "enum": null,
@@ -7024,6 +7052,15 @@
           "non_empty": true,
           "required": false,
           "type": "string"
+        },
+        "streaming": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "template": {
           "default": null,

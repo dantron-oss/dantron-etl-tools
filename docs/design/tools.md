@@ -379,6 +379,20 @@ A ref to a template cell is checked against the figure the template saved there.
 formula is refused, because its saved figure may come from last run's rows; once
 `template_values_only` writes it as that figure, the formula and the check agree, so it is allowed.
 
+**A large tab is streamed, and gives the same cells.** The normal writer holds every cell of the
+workbook in memory before saving, several hundred bytes each, so a tab of a million rows needs
+gigabytes. 'streaming: true' (owner ruling, 2026-12-01) writes through openpyxl's write-only mode, a
+slice of rows at a time. To keep one set of styling rules, the streamed writer does not restate
+them: a data row's look depends only on its 'when' columns, so the normal writer's own code styles
+one scratch row per different set of 'when' values, on a scratch tab of the same workbook, and each
+row takes the look of its set. Headings and title rows are copied from the scratch tab; widths,
+filter and table ranges are worked out from the real rows. A test writes the same rows both ways and
+compares every cell. What needs the whole tab, other rows or other tabs (a template, blocks, fixed
+cells, header bands, notes and fields tabs, every formula but 'value', refs) is refused rather than
+approximated. The saved file is rewritten part by part, so its bytes are as stable as the normal
+writer's. 'overflow' carries rows past the most a tab holds on to numbered tabs, each laid out like
+the first, rather than refusing the run or cutting rows.
+
 ## filter
 
 **Two output ports, nothing dropped.** A filter that kept only matching rows would turn the rest into

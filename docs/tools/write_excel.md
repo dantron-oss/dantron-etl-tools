@@ -214,6 +214,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
 | `sheets[].notes_width` | number | optional |  | On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100. |
+| `sheets[].overflow` | object | optional |  | With 'streaming': rows past the most a tab holds go on to new tabs, such as {sheet: 'Advances *', start: 2}. Left out, too many rows stop the run. |
+| `sheets[].overflow.sheet` | string | required |  | The name of each new tab, with one '*' for its number, such as 'Advances *'. |
+| `sheets[].overflow.start` | integer | optional |  | The number the first new tab gets. Left out, 2. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blank_headings[]` | string | optional |  | One column. |
 | `sheets[].template_tab` | string | optional | `replace`, `fill` | With 'template', for a tab the template already has: 'replace' (left out) writes the tab afresh in its place; 'fill' keeps the tab, with its own cells, styles, pictures and formulas, and writes the rows into it at 'at'. |
@@ -445,6 +448,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `pivots` | object | optional |  | With 'template': what to do with a pivot table that reads a tab this step writes. |
 | `pivots.refresh_on_open` | boolean | optional |  | Set true to point each such pivot at the rows written and have the spreadsheet work it out again when it opens the file. Needed whenever a pivot reads a tab this step writes. |
 | `pivots.clear_filters` | boolean | optional |  | Set true to show every item in those pivots, clearing the template's filters, such as a page filter set to one product. |
+| `streaming` | boolean | default `false` |  | Set true to write each tab a slice of rows at a time, so a tab of hundreds of thousands of rows does not fill the memory. The cells are the same. Some settings are refused with it. |
 | `template_values_only` | boolean | default `false` |  | With 'template': set true to write each formula on a template tab that stays as the result the template last saved, a plain value. |
 | `template_formula_errors` | string | default `refuse` | `refuse`, `keep`, `blank` | With 'template_values_only': what to do with a formula whose saved result is an error, such as #N/A. 'refuse' (left out) stops the run, naming the cell; 'keep' writes the error as the cell's value; 'blank' leaves the cell empty. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
@@ -572,7 +576,7 @@ More on some settings:
 - A rule for type Decimal reaches every Decimal column, whatever its places. A rule for Float64 does not reach a Decimal column.
 - Text longer than 32,767 characters, the most a cell holds, is refused, naming the column. It is never cut short.
 - Not-a-number or infinity in a decimal column is refused, naming the tab, the column and the rows, because a cell would show it as a blank. A null is written as an empty cell.
-- A frame with more than 1,048,575 rows, more than a tab holds, is refused, never cut short.
+- A frame with more than 1,048,575 rows, more than a tab holds, is refused, never cut short, unless 'overflow' carries the rest on to new tabs.
 - Every frame is checked before the workbook is opened, so a refusal leaves no half-written file and never touches the template.
 - A date column always gets a date format, so the spreadsheet shows a date, not a count of days. Nothing else is formatted unless 'formats' says so.
 - A rule in 'formats' names either a type or one column, never both and never neither.
@@ -673,6 +677,10 @@ More on some settings:
 - 'fit_min_width' is the least width 'fit_widths' gives a column. 'notes_width' sets a notes tab's column width, 100 when left out, and the paragraph heights follow it.
 - A named text style may set 'row_height' in 'text_styles': every row written in that style (title rows, fixed cells, paragraphs and labels) is at least that many points high. 'header: {height: 30}' makes the heading row at least 30 points high.
 - 'header_band' may take a 'style' of its own for the band row, in place of the headings' look. With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so the band row reads as one bar.
+- 'streaming: true' writes each tab a slice of rows at a time, so memory stays flat. Use it for a tab of hundreds of thousands of rows. The workbook holds the same cells as without it: the same values, number formats, fonts, fills, borders, widths, frozen panes, filters, tables and saved formula figures.
+- With 'streaming', a tab is one table under its title rows. 'template', 'blocks', 'cells', 'header_band', 'heading_labels', 'heading_labels_from', 'orientation: columns', 'kind: notes' and 'kind: fields' are refused, and so is every formula but 'value', and 'refs': each of those reads the whole tab, other rows or other tabs.
+- 'overflow' carries rows past the most a tab holds (1,048,575 under a heading in row 1) on to new tabs: {sheet: 'Advances *', start: 2} names them 'Advances 2', 'Advances 3' and so on. Each new tab repeats the title rows and headings and has the same look; 'fit_widths' measures every row, so all of them share the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.
+- 'overflow' needs 'streaming'. It cannot be used with 'sheet_name_from', or with a table 'name', since each new tab needs a table of its own name.
 
 ## Example 1
 
@@ -1309,6 +1317,49 @@ Rows out:
 | {scratch}/payments_across.xlsx | written |
 
 The table is turned: the column names go down column B from B2, in bold, and each payment takes the next column along, so the dates are in C2 and D2, the quarters in C3 and D3 and the amounts in C4 and D4, shown as money. The amount row's heading reads 'Amount paid'. A third payment would take E.
+
+## Example 14
+
+write a long ledger a slice of rows at a time, carrying rows past a tab's limit on to new tabs
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/ledger.xlsx'
+  streaming: true
+  sheets:
+  - port: ledger
+    sheet: Ledger
+    formats:
+    - column: amount
+      format: '#,##0.00'
+    header:
+      bold: true
+    freeze: A2
+    overflow:
+      sheet: Ledger *
+      start: 2
+```
+
+Rows in:
+
+`ledger`
+
+| account | month | amount |
+|---|---|---|
+| 4000 | 2026-01 | 1234.56 |
+| 4000 | 2026-02 | -40.0 |
+| 1000 | 2026-01 | 1194.56 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/ledger.xlsx | written |
+
+The rows are written a slice at a time, so a ledger of a million rows does not fill the memory. The tab looks just as it would without 'streaming'. Rows past the most a tab holds would go on to 'Ledger 2', 'Ledger 3' and so on, each with the headings again; these three rows fit on one tab.
 
 ---
 
