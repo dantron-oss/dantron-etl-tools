@@ -743,6 +743,7 @@ class TestSecurity:
         assert isinstance(ALLOWED_FUNCTIONS, frozenset)
         assert ALLOWED_FUNCTIONS == {
             "today",
+            "run_started",
             "coalesce",
             "round",
             "year",

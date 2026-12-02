@@ -73,6 +73,10 @@ class Derived:
     expression: str
     #: The names its brackets read, in the order written: parameters, taken values, derived values above it.
     reads: tuple[str, ...]
+    #: Whether it calls today(), which gives the chain's one date.
+    dated: bool = False
+    #: Whether it calls run_started(), which gives the moment the chain's run started.
+    clocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,17 @@ class ChainFile:
             if derived.name in found:
                 found.update(derived.reads)
         return frozenset(found)
+
+    def dated_values(self) -> tuple[str, ...]:
+        """The derived values that call today(), in file order. Working them out needs the chain's date."""
+        return tuple(name for name, derived in self.derived.items() if derived.dated)
+
+    def reads_run_started(self, name: str) -> bool:
+        """Whether the value ``name`` is worked out from run_started(), itself or through a derived value it reads.
+
+        Such a value is different in every run, so a chain's digest covers its expression, not its value.
+        """
+        return any(self.derived[one].clocked for one in self.reads_all([name]) if one in self.derived)
 
     def bases(self, name: str) -> tuple[str, ...]:
         """The parameters and taken values a derived value reads, however far back, in file order."""
@@ -328,7 +343,7 @@ def _derived(
     value: Any, parameters: Mapping[str, Any], taken: Mapping[str, FromPipeline], where: str
 ) -> dict[str, Derived]:
     """The derived values, each checked on its own: one expression reading only names above it."""
-    from ..expr import ExpressionError, calls_today, references
+    from ..expr import ExpressionError, calls_run_started, calls_today, references
 
     if value is None:
         return {}
@@ -361,13 +376,9 @@ def _derived(
         try:
             reads = references(expression)
             dated = calls_today(expression)
+            clocked = calls_run_started(expression)
         except ExpressionError as error:
             raise ChainError(f"{shown} is not an expression the library can read: {error}") from None
-        if dated:
-            raise ChainError(
-                f"{shown} calls today(). A chain's values must not change with the day it is checked on. Give the "
-                f"date as a parameter instead, and read it here as [name]."
-            )
         usable = [
             *(one for one, default in parameters.items() if _kind(default) != "list"),
             *taken,
@@ -388,7 +399,7 @@ def _derived(
                     f"the values above it: move {key} below {one}. {may}"
                 )
             raise ChainError(f"{shown} reads [{one}], which is not a parameter or a value of the chain. {may}")
-        found[key] = Derived(key, expression, tuple(written))
+        found[key] = Derived(key, expression, tuple(written), dated=dated, clocked=clocked)
     return found
 
 

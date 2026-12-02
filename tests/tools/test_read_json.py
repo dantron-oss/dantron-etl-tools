@@ -82,7 +82,7 @@ def refused(error: type[Exception], folder: Path, content: Any, **config: Any) -
 class TestWhichFile:
     def test_path_and_paths_matching_both_or_neither_are_refused(self, tmp_path: Path) -> None:
         for config in ({}, {"path": "a.json", "paths_matching": "*.json", "file_column": "file"}):
-            with pytest.raises(ConfigError, match="exactly one of config fields 'path' and 'paths_matching'"):
+            with pytest.raises(ConfigError, match="exactly one of config fields 'path', 'paths_matching' and 'paths_from'"):
                 run(config)
 
     def test_a_path_not_ending_in_json_is_refused_and_capitals_are_accepted(self, tmp_path: Path) -> None:

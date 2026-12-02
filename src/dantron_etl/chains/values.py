@@ -8,7 +8,8 @@ of its pipelines on its own both call it, so the two can never give a pipeline d
   it is read from the one-row file the pipeline wrote (:func:`take_value`). It can also be given for a
   run that does not run that pipeline.
 - A **derived** value is one expression of the library's expression language, worked out on a one-row
-  frame of the values above it. It cannot be given: give the values it reads.
+  frame of the values above it. It cannot be given: give the values it reads. Its ``today()`` gives the
+  chain's one date, and its ``run_started()`` the moment the chain's run started, as every pipeline's do.
 
 Why: docs/design/chains.md#values-worked-out-from-the-parameters
 """
@@ -18,6 +19,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -50,13 +52,23 @@ class ChainValues:
 
 
 def chain_values(
-    chain: ChainFile, asked: Mapping[str, Any] | None, shown: str, taken: Mapping[str, Any] | None = None
+    chain: ChainFile,
+    asked: Mapping[str, Any] | None,
+    shown: str,
+    taken: Mapping[str, Any] | None = None,
+    *,
+    as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> ChainValues:
     """The chain's values for one run, or a :class:`ChainError` naming what to change.
 
     ``asked`` gives values for this run, as text or as values: parameters, and values from a pipeline
     that this run does not run. ``taken`` holds values already read from a pipeline's file in this run.
     A value given for a derived value, or for a name the chain does not have, is refused.
+
+    ``as_of`` is the chain's date, which today() gives in a derived value. A derived value that calls
+    today() is refused without one. ``run_started`` is the moment run_started() gives; left out, the
+    clock is read once here.
     """
     asked = dict(asked or {})
     for key in asked:
@@ -83,9 +95,12 @@ def chain_values(
             found[key] = value_for(key, rule.example, asked[key], shown)
         else:
             found[key] = rule.example
+    from ..expr import moment_now
+
+    moment = run_started if run_started is not None else moment_now()
     derived: dict[str, Any] = {}
     for one in chain.derived.values():
-        derived[one.name] = _work_out(one, {**parameters, **found, **derived}, shown)
+        derived[one.name] = _work_out(one, {**parameters, **found, **derived}, shown, as_of, moment)
     return ChainValues(
         parameters=MappingProxyType(parameters),
         taken=MappingProxyType(found),
@@ -118,15 +133,27 @@ def _column(name: str, value: Any) -> pl.Series:
     raise ChainError(f"{name} holds {value!r}, which a derived value cannot read.")  # refused when the file is read
 
 
-def _work_out(derived: Derived, known: Mapping[str, Any], shown: str) -> Any:
-    """One derived value, worked out on a one-row frame of the values it reads."""
-    from ..expr import ExpressionError, compile_expr
+def _work_out(derived: Derived, known: Mapping[str, Any], shown: str, as_of: date | None, moment: datetime) -> Any:
+    """One derived value, worked out on a one-row frame of the values it reads.
+
+    Its today() gives ``as_of`` and its run_started() gives ``moment``, the chain's date and moment.
+    Why: docs/design/chains.md#the-chains-clock
+    """
+    from ..expr import ExpressionError, compile_expr, run_date, run_moment
+    from ..viewer.project import SETTINGS_FILE
 
     said = f"The derived value {derived.name} in {shown}, {derived.expression},"
+    if derived.dated and as_of is None:
+        raise ChainError(
+            f"{said} calls today(), and the project states no time zone to read today's date in. Add a line such "
+            f"as 'time_zone: America/New_York' to {SETTINGS_FILE}, or give the date with --as-of 2026-11-30. "
+            f"Nothing was run."
+        )
     frame = pl.DataFrame([_column(name, known[name]) for name in derived.reads])
     read = ", ".join(f"{name} = {known[name]!r}" for name in derived.reads) or "no values"
     try:
-        result = frame.select(compile_expr(derived.expression, frame.schema).alias(derived.name))
+        with run_date(as_of) if as_of is not None else nullcontext(), run_moment(moment):
+            result = frame.select(compile_expr(derived.expression, frame.schema).alias(derived.name))
     except ExpressionError as error:
         raise ChainError(f"{said} cannot be worked out from {read}: {error}") from None
     except pl.exceptions.PolarsError as error:

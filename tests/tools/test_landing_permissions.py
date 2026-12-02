@@ -9,8 +9,8 @@ The rules pinned here, each with its mirror:
   it did not make. The files it writes there are still the owner's alone.
 - A landed file already there, readable by anyone, is the owner's alone once landed again with
   overwrite and owner_only.
-- Folders make_folders makes above the landing folder get the usual permissions; the landing folder
-  itself is the owner's alone.
+- Folders make_folders makes above the landing folder are the owner's alone too, as the landing
+  folder is (tests/tools/test_owner_only_folders.py pins every level, for every step).
 - On Windows the setting is refused before anything is landed or asked; with an 's3://' folder it is
   refused, as the writers refuse it. get_api refuses it without land_to.
 """
@@ -96,9 +96,9 @@ class TestLandFiles:
         assert modes(tmp_path / "landed") == [("manifest.json", 0o600), ("rates.csv", 0o600)]
         assert not any(path.name.endswith(".partial") for path in (tmp_path / "landed").iterdir())
 
-    def test_folders_made_above_it_get_the_usual_permissions(self, tmp_path: Path, source: Path) -> None:
+    def test_folders_made_above_it_are_the_owners_alone_too(self, tmp_path: Path, source: Path) -> None:
         land_files(source, tmp_path / "landed" / "2026-01" / "files", permissions="owner_only", make_folders=True)
-        assert (mode(tmp_path / "landed"), mode(tmp_path / "landed" / "2026-01")) == (0o755, 0o755)
+        assert (mode(tmp_path / "landed"), mode(tmp_path / "landed" / "2026-01")) == (0o700, 0o700)
         assert mode(tmp_path / "landed" / "2026-01" / "files") == 0o700
 
     def test_a_umask_that_takes_the_owners_own_access_does_not_change_the_folder(self, tmp_path: Path, source: Path) -> None:
@@ -136,9 +136,9 @@ class TestGetApiLandTo:
         get_api(api_server, tmp_path / "landed", permissions="owner_only", overwrite=True)
         assert {file_mode for _, file_mode in modes(tmp_path / "landed")} == {0o600}
 
-    def test_folders_made_above_it_get_the_usual_permissions(self, api_server: Any, tmp_path: Path) -> None:
+    def test_folders_made_above_it_are_the_owners_alone_too(self, api_server: Any, tmp_path: Path) -> None:
         get_api(api_server, tmp_path / "landed" / "rates", permissions="owner_only", make_folders=True)
-        assert (mode(tmp_path / "landed"), mode(tmp_path / "landed" / "rates")) == (0o755, 0o700)
+        assert (mode(tmp_path / "landed"), mode(tmp_path / "landed" / "rates")) == (0o700, 0o700)
 
     def test_without_land_to_it_is_refused(self, api_server: Any) -> None:
         with pytest.raises(ConfigError, match="'permissions' only with 'land_to'"):

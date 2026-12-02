@@ -71,6 +71,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Exact decimals](expressions.md#exact-decimals)
 - [Quoting and literals](expressions.md#quoting-and-literals)
 - [today()](expressions.md#today)
+- [run_started()](expressions.md#run_started)
 - [An empty list](expressions.md#an-empty-list)
 - [Refusals](expressions.md#refusals)
 - [A condition sent to a database](expressions.md#a-condition-sent-to-a-database)
@@ -106,6 +107,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 ## [Asking the database for fewer rows](sql-target.md)
 
 - [A narrow part of the language](sql-target.md#a-narrow-part-of-the-language)
+- [The run's date](sql-target.md#the-runs-date)
 - [Values are bound, never written](sql-target.md#values-are-bound-never-written)
 - [Numbers](sql-target.md#numbers)
 - [Text](sql-target.md#text)
@@ -160,6 +162,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Files in cloud storage](tools.md#files-in-cloud-storage)
 - [write_table](tools.md#write_table)
 - [publish_tables](tools.md#publish_tables)
+- [show_message](tools.md#show_message)
 
 ## [The viewer: design notes](viewer.md)
 

@@ -17,6 +17,7 @@ Use land_files to keep the files a run uses, such as a spreadsheet someone sent,
 |---|---|---|---|---|
 | `folder` | string | required |  | The folder to land the files in, such as 'landed/2026-01/files'. It is made if its parent exists. On this computer or an 's3://' address. |
 | `manifest` | string | default `manifest.json` |  | The name of the manifest file listing the landed files. Give another name, such as 'files.json', to land beside answers a get_api step landed in the same folder. |
+| `manifest_to` | string | optional |  | A path to write the manifest at instead of in 'folder', such as 'records/landed_2026-01.json'. The folder then gets only the landed files. Left out, the manifest goes in 'folder'. |
 | `overwrite` | boolean | default `false` |  | Set true to replace a file already at a landed name, and the manifest this step wrote before. Left out, either stops the run. |
 | `allow_empty` | boolean | default `false` |  | Set true to land nothing when 'files' lists no file. Left out, that stops the run. |
 | `make_folders` | boolean | default `false` |  | Set true to make the folder 'folder' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
@@ -29,6 +30,7 @@ More on some settings:
 
 - `folder`: For example 'landed/${rules.period}/files', one folder per period.
 - `manifest`: For example 'files.json', when a get_api step lands its answers in the same folder.
+- `manifest_to`: For example 'records/delivery_${rules.period}.json', to put a report into a delivery folder and keep the record of what was copied beside the flow.
 - `overwrite`: Set true while trying a flow out, or a second run is refused for the manifest the first one wrote.
 - `allow_empty`: Set true where no file is a normal outcome, such as an inbox with nothing new.
 - `make_folders`: Set it when the folder above 'folder' may be missing, such as 'landed/2026-01/' on a period's first run.
@@ -44,11 +46,12 @@ More on some settings:
 - The manifest is written last, once every file is copied and checked, so a run that fails part way leaves no manifest.
 - One manifest per writer. land_files refuses a folder whose manifest it did not write, such as one a get_api step landed answers in, even with overwrite: true. To land files beside such answers, give the step its own manifest, such as manifest: files.json. A name the other manifest lists is then refused, so neither step replaces the other's files. A folder holding get_api's landing.json is refused unless 'manifest' names another file. Two manifests are never merged into one.
 - A folder already holding this step's manifest is refused unless overwrite: true. overwrite: true replaces the manifest and any file at a landed name, and removes a file the old manifest listed that this run does not land, so it does not linger.
+- manifest_to writes the manifest at another path, with the same content, so the folder gets only the landed files: one report put into a delivery folder, with nothing else added. The manifest is never left out: it is the record of what was copied. A file already in the folder is left as it is, and a landed name already there is refused unless overwrite: true. Refused before anything is copied: a manifest_to inside 'folder'; one in a zip archive; one given with 'manifest'; and one whose folder is missing, unless make_folders: true. A file already at manifest_to is refused unless overwrite: true, and refused even then when land_files did not write it. With manifest_to, overwrite never removes a file from the folder that this run does not land, because the old manifest does not say which folder its files went to.
 - An empty 'files' port stops the run unless allow_empty: true, because an empty landing looks like a quiet month even when a step upstream failed. With it, the manifest lists nothing.
 - A preview never lands: land_files is an output step, so a preview holds it back.
 - The folder is made when the folder it goes in exists. With make_folders: true, every missing folder above it is made too, after every check has passed, just before the first file is copied.
-- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
-- With permissions: owner_only the folder land_files makes is the owner's alone too. A folder already there keeps its permissions, and so do folders make_folders makes above it; the landed files and the manifest in it are the owner's alone either way. It is refused with an 's3://' folder, where the bucket's policy decides.
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. Every folder the step makes, with make_folders too, is the owner's alone as well; a folder already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
+- With permissions: owner_only every folder land_files makes is the owner's alone too, the ones make_folders makes above it included. A folder already there keeps its permissions; the landed files and the manifest are the owner's alone either way. It is refused with an 's3://' folder or manifest_to, where the bucket's policy decides.
 - A source may be an 's3://' address, as list_files gives one, and the folder may be one too.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
@@ -116,6 +119,35 @@ Rows out:
 | partner_a_rates.csv | {scratch}/inbox/rates_2026-01.csv | 34 | 61b0211c788432f34d55234a12f0ee19b229cb0bfd881c1183c1d80f0376b15a |
 
 A get_api step has landed its answer in the folder, with its own manifest.json. This step keeps its record in files.json, so neither manifest is touched by the other. The file lands as 'partner_a_rates.csv', the name the 'name' column gives.
+
+## Example 3
+
+put one file into a delivery folder that already holds others, adding nothing else
+
+```yaml fragment
+tool: land_files
+config:
+  folder: '{scratch}/delivery'
+  manifest_to: '{scratch}/landed/delivery_2026-01.json'
+```
+
+Rows in:
+
+`files`
+
+| path |
+|---|
+| {scratch}/inbox/rates_2026-01.csv |
+
+Rows out:
+
+`landed`
+
+| name | source | bytes | sha256 |
+|---|---|---|---|
+| rates_2026-01.csv | {scratch}/inbox/rates_2026-01.csv | 34 | 61b0211c788432f34d55234a12f0ee19b229cb0bfd881c1183c1d80f0376b15a |
+
+The file is copied into the delivery folder, next to the readme.txt already there, which is left as it is. The manifest goes to manifest_to, in the landed folder, with the same content it would have in the delivery folder. The delivery folder gets the one file and nothing else.
 
 ---
 

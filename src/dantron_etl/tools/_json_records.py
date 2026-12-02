@@ -234,6 +234,8 @@ def picked_fields(
     refuse: Callable[[str], Exception],
     *,
     one_object_at: str | None = None,
+    fill_blank: bool = False,
+    found: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Each record cut down to ``fields``, in that order, each found as 'records_at' finds a path.
 
@@ -241,12 +243,19 @@ def picked_fields(
     object, and one holding a list with an object in it. A list of plain values is kept. ``place``
     says where the records are in a refusal. ``one_object_at`` is the path of the one object read
     as one record ('' for the whole answer or file), so a refusal can name the list's full path.
+    With ``fill_blank`` (read_json's 'missing_columns: fill_blank'), a field a record does not have
+    is null in its row instead. Each field some record has is added to ``found``.
     """
     picked: list[dict[str, Any]] = []
     for number, record in enumerate(records, start=1):
         row: dict[str, Any] = {}
         for name in fields:
             present, value = found_at(record, name)
+            if found is not None and present:
+                found.add(name)
+            if not present and fill_blank:
+                row[name] = None
+                continue
             if not present:
                 raise refuse(
                     f"found no {name!r} (fields) in record {number} at {place}; the record has: "

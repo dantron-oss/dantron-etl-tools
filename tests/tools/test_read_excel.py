@@ -663,7 +663,10 @@ class TestReadExcelInTheCatalog:
         assert set(template) == {
             "path",
             "paths_matching",
+            "paths_from",
             "file_column",
+            "columns",
+            "missing_columns",
             "sheet",
             "sheets_matching",
             "sheet_column",
@@ -712,10 +715,12 @@ class TestReadExcelInTheCatalog:
 
         help_ = tool.help()
         for example in help_.examples:
-            configured = str(example.configuration["path"])
-            assert configured.startswith("{scratch}/"), (
-                f"a reader has to be able to copy this straight off the page: {configured}"
-            )
+            listed = example.configuration.get("paths_from")
+            paths = example.inputs[listed["port"]][listed["column"]].to_list() if listed else [example.configuration["path"]]
+            for configured in map(str, paths):
+                assert configured.startswith("{scratch}/"), (
+                    f"a reader has to be able to copy this straight off the page: {configured}"
+                )
             assert example.setup is not None, "the workbook an example reads is a world it declares"
 
         documented = " ".join((help_.detailed_description, *help_.notes)).lower()

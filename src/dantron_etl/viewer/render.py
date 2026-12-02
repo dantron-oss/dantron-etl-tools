@@ -22,6 +22,7 @@ from .assets import page, page_data
 from .files import file_settings
 from .icons import icon
 from .layout import canvas, step_numbers, tool_category
+from .messages import messages
 from .project import ROWS_NOT_SAVED
 
 # Rows drawn into the page for a slice of one entity, which the service cannot serve.
@@ -377,6 +378,21 @@ def _banner(run: Mapping[str, Any] | None) -> str:
     return f'<p class="banner failed">{_e(text)}</p>'
 
 
+def _messages(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) -> str:
+    """The lines the show_message steps showed, under the figures, when the run finished and kept its rows."""
+    if not run or run.get("outcome") != "finished" or run.get("rows_saved", True) is False:
+        return ""
+    found = messages(spec, trace)
+    if not found:
+        return ""
+    blocks = "".join(
+        f'<div class="message"><p><code>{_e(one.step)}</code>{f" {_e(one.title)}" if one.title else ""}</p>'
+        f'<pre>{_e(chr(10).join(one.lines))}</pre></div>'
+        for one in found
+    )
+    return f'<section class="messages" aria-label="Messages"><h2>Messages</h2>{blocks}</section>'
+
+
 def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) -> str:
     """The figures under the top bar: steps run, ports, rows in, ports nothing reads, and when it ran."""
     total_in = sum(s.rows for r, s in trace.shapes.items() if not spec.step(r.step).inputs)
@@ -395,6 +411,10 @@ def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) 
         # The date every today() in the run gave, and where it came from.
         where = dated.get("time_zone") or ("given with --as-of" if dated.get("given") else None)
         figures.append(("today() is", f"{dated['date']}" + (f" ({where})" if where else "")))
+    moment = (run or {}).get("run_started") or (trace.run_started.isoformat() if trace.run_started is not None else None)
+    if moment and spec.run_started_steps():
+        # The moment every run_started() in the run gave: the computer's clock when the run started.
+        figures.append(("run_started() is", str(moment).replace("T", " ")))
     return "".join(f'<div class="stat"><span>{_e(label)}</span><b>{value}</b></div>' for label, value in figures)
 
 
@@ -439,7 +459,7 @@ def build(
         summary=_stats(spec, trace, run),
         canvas=canvas(spec, trace),
         picker=picker,
-        banner=_banner(run),
+        banner=_banner(run) + _messages(spec, trace, run),
         notice=_notice(run),
         pagedata=_page_data(spec, focus, run),
         details=details,

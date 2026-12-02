@@ -8,16 +8,16 @@ how the flow is drawn. The loader builds these objects; nothing here reads or ch
 import hashlib
 import heapq
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from types import MappingProxyType
 from typing import Any
 
 from .config import expression_values
 from .errors import PipelineError, name_choices
 from .contract import column_references_for
-from .expr import calls_today
+from .expr import calls_run_started, calls_today
 from .registry import REGISTRY, ToolRegistry
 
 __all__ = ["Container", "Lane", "Pipeline", "PortRef", "Step"]
@@ -98,6 +98,9 @@ class Pipeline:
     #: The date every ``today()`` in the flow gives. None until one is given; a run of a flow that calls
     #: ``today()`` is refused without it. Why: docs/design/expressions.md#today
     as_of: date | None = field(default=None, compare=False)
+    #: The moment every ``run_started()`` in the flow gives. None until a run starts: the runner then
+    #: reads the clock once. Why: docs/design/expressions.md#run_started
+    run_started: datetime | None = field(default=None, compare=False)
     # Lookups built once: step by id, and the readers of each port.
     _by_id: Mapping[str, Step] = field(init=False, compare=False, repr=False)
     _readers: Mapping[PortRef, tuple[PortRef, ...]] = field(init=False, compare=False, repr=False)
@@ -176,8 +179,10 @@ class Pipeline:
         ``target`` is a step id, a :class:`PortRef`, or ``"step.port"``. If the fingerprint saved
         with a cached frame still matches, the flow that made the frame has not changed. For a step
         with several output ports the port name is included too. Each step's ``id``, ``tool``,
-        ``config`` and ``inputs`` are covered, and ``as_of`` for a step that calls ``today()``;
-        ``lane``, ``stage``, ``why`` and ``container`` are not.
+        ``config`` and ``inputs`` are covered, ``as_of`` for a step that calls ``today()``, and
+        ``run_started`` for a step that calls ``run_started()``; ``lane``, ``stage``, ``why`` and
+        ``container`` are not. So a frame made by a step that calls ``run_started()`` matches only
+        within the run that made it.
         Refuses an unknown step or port.
 
         It covers the settings, never the data: a frame cached before the source data changed
@@ -190,7 +195,9 @@ class Pipeline:
 
         # Sorted by id, so reordering steps in the file does not change the fingerprint. A step that calls
         # today() is covered with the date it gives, so a frame cut on another day is not taken as this one.
+        # A step that calls run_started() is covered with the moment, so a frame from another run is not taken.
         dated = set(self.today_steps())
+        clocked = set(self.run_started_steps())
         payload = [
             {
                 "id": step.id,
@@ -198,6 +205,7 @@ class Pipeline:
                 "config": dict(step.config),
                 "inputs": {port: str(ref) for port, ref in step.inputs.items()},
                 **({"as_of": self.as_of} if step.id in dated else {}),
+                **({"run_started": self.run_started} if step.id in clocked else {}),
             }
             for step in sorted((self.step(name) for name in closure), key=lambda step: step.id)
         ]
@@ -256,11 +264,18 @@ class Pipeline:
 
     def today_steps(self) -> tuple[str, ...]:
         """Return the ids of the steps whose expressions call ``today()``, in file order."""
+        return self._steps_calling(calls_today)
+
+    def run_started_steps(self) -> tuple[str, ...]:
+        """Return the ids of the steps whose expressions call ``run_started()``, in file order."""
+        return self._steps_calling(calls_run_started)
+
+    def _steps_calling(self, calls: Callable[[str], bool]) -> tuple[str, ...]:
         registry = self.registry if self.registry is not None else REGISTRY
         return tuple(
             step.id
             for step in self.steps
-            if any(calls_today(text) for _, text in expression_values(registry.get(step.tool).config_template(), step.config))
+            if any(calls(text) for _, text in expression_values(registry.get(step.tool).config_template(), step.config))
         )
 
     def column_references(self) -> Mapping[str, Mapping[str, frozenset[str]]]:

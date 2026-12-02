@@ -242,7 +242,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-42 tools, by category:
+43 tools, by category:
 
 | category | tools |
 |---|---|
@@ -252,7 +252,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
-| `output` | `land_files`, `package_files`, `post_api`, `publish_tables`, `put_api`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
+| `output` | `land_files`, `package_files`, `post_api`, `publish_tables`, `put_api`, `show_message`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 "Preparation" selects among what is already there. "Transform" produces something that was not.
 
@@ -309,8 +309,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   step its own with `manifest: files.json`. Not a script that copies the files, whose copy no step
   records. Landed files hold the source's data: `permissions: owner_only`, on `land_files` and on
   get_api with `land_to`, makes the landing folder the step makes the owner's alone (0700) and
-  every file it lands, the manifest and `landing.json` too (0600). A folder already there keeps its
-  permissions, and so do folders `make_folders` makes above it. Refused on Windows and for `s3://`.
+  every file it lands, the manifest and `landing.json` too (0600). Every folder the step makes is
+  the owner's alone, the ones `make_folders` makes above it included; a folder already there keeps
+  its permissions. The writers and `package_files` do the same. Refused on Windows and for `s3://`.
+  To put files into a folder with nothing else added, such as a report into a delivery folder, give
+  `manifest_to: <path>.json`: the manifest is written there instead, with the same content.
 - **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
   to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
   each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of
@@ -334,6 +337,18 @@ Capabilities that each replace a shape you would otherwise build badly:
   `read_excel` with `paths_matching: inbox/bank_*.csv` and a `file_column`. Files are read in name
   order and must have the same columns; no match is refused, and the saved run records each file's
   hash. Not one read step per file and a `union`, which has to be edited every week.
+- **Only some columns from every file** (one workbook made by hand has an extra `note` column) —
+  `columns: [invoice, amount]` on `read_csv` or `read_excel` keeps those, in that order, from each
+  file; any other column is left out unchecked. A listed column a file lacks stops the run, naming
+  the file, unless `missing_columns: fill_blank`; one no file has is refused as a typo. `read_json`
+  does the same with `fields`. Not `select_columns` after the read, which comes too late: the files
+  are refused for differing before it runs.
+- **Files picked by a rule on their names** (only the ledgers, from a folder and its zip archives)
+  — `list_files`, then `filter` on `name` or `path`, then a reader with
+  `paths_from: {port: paths, column: path}`. Each row is one path as list_files writes it, a file
+  inside a zip archive included; the files are read in the rows' order and stacked as
+  `paths_matching` stacks them. No rows, a blank path and a path given twice are refused. Not a
+  pattern stretched to fit, nor a script that copies the chosen files to a folder.
 - **One file per region, or per any value** — `write_excel` or `write_csv` with
   `file_name_from: file_name` and a `*` in `path` (`output/regions/*.xlsx`). Each value of the
   column is a whole file name; make it in a `formula` step first. Every file is checked before any
@@ -397,6 +412,12 @@ Capabilities that each replace a shape you would otherwise build badly:
   running balance) — `multi_row_formula`, Alteryx's Multi-Row Formula. `[Row-1:amount]` is the
   amount one row up, within each group of `group_by`. Not a self-join on a row number, which pairs
   the wrong rows the moment a group has a gap.
+- **A few key lines when the run ends** (`3 invoices due; total 1,234.56`, one line per finding)
+  — `show_message`, Alteryx's Message tool. Build each line as text first with `formula`
+  (`concat`, `format_number`), then point `column` at it. The command prints the lines last, under
+  the step's id and `title`; a preview runs it, because it writes nothing. Past `max_lines` (50) a
+  last line says how many more there are. A null line is refused. It never stops a run: that is
+  `assert_rows`. Not a script that reads the output file and prints from it.
 
 ---
 
@@ -528,7 +549,7 @@ Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `da
 `parse_date`, `format_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`, `fill`, `today`.
+`format_number`, `uuid5`, `fill`, `today`, `run_started`.
 
 **The run's date.** `today()` gives the date the run was given, the same in every row and every
 step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
@@ -538,6 +559,22 @@ the run; `--as-of 2026-11-30` gives a date instead, to repeat a past run. A pipe
 hold `as_of` (as a chain's parameter often does), the two must be the same date or the run is
 refused. A cached frame from a step that calls `today()` carries the date, so a resumed run on
 another date is refused. In Python, give the date to `load_pipeline(..., as_of=date(2026, 11, 30))`.
+In `read_table`'s `where`, `today()` and a value worked out from it alone are worked out here and
+sent as a value, never the database's own clock: `[loaded_at] >= add_days(today(), -120)` reads the
+last 120 days. In a chain's `derived` values, `today()` gives the chain's one date.
+
+**The moment the run started.** `run_started()` gives the moment the run started, by the computer's
+clock, to the whole second, as a date and time with no zone: Alteryx's `DateTimeNow`, but read once
+for the whole run, so every row and every step gives the same moment. `--as-of` does not move it;
+use it where the real clock is the point. `format_date(run_started(), '%Y%m%d_%H%M%S')` names a
+folder for each try, `20261202_133646`. Its date is `make_date(year(run_started()),
+month(run_started()), day(run_started()))`; compare that with a date column, since a date compared
+with the moment itself counts as midnight. It is never asked for. A chain reads it once and gives
+every pipeline and every derived value the same moment, and a chain's digest covers a derived
+value from it by its expression, so a plan confirmed a minute before it runs still matches. The run
+saves it (`run_started` in `run.json`). A step calling it is fingerprinted with it, so a cached
+frame from another run is refused. It is not taken in `read_table`'s `where`. In Python,
+`load_pipeline(..., run_started=datetime(2026, 12, 2, 13, 36, 46))` fixes it.
 
 **Dates.** `months_between(start, end, counting)` and `days_between(start, end, counting)` count
 whole months or days between two dates, signed, with `counting` either `'inclusive'` (both ends
@@ -1452,7 +1489,8 @@ pipelines:
 - **A value that follows from the parameters is `derived`**, never a second parameter typed by
   hand: `period_end: month_end([period])`, one expression of the language each, reading parameters
   and derived values above it. Pipelines use it as `${rules.period_end}`. It cannot be given for a
-  run; `today()` is refused in it.
+  run. Its `today()` gives the chain's one date, and its `run_started()` the moment the chain's run
+  started, the same as in every pipeline.
 - **A value one pipeline works out for a later one is `from_pipelines`**: `as_at: {pipeline:
   find_as_at, file: out/as_at.csv, column: as_at, example: 2026-03-14}`. The chain is checked with the
   example; in a real run the value is read from that one-row file once `find_as_at` has finished,
@@ -1465,10 +1503,10 @@ pipelines:
 - **One real run per chain and values at a time.** A second is refused with `ChainAlreadyRunning`,
   naming who holds the lock and since when. A lock left by a killed run on the same computer is
   cleared by the next run; one from another computer names the file to delete.
-- **A `list_files` step with `patterns_from`** is taken to read any file, so its pipeline must run
-  after every pipeline in the chain that writes a file.
+- **A `list_files` step with `patterns_from`**, and a reader with `paths_from`, is taken to read
+  any file, so its pipeline must run after every pipeline in the chain that writes a file.
 - **A landing folder is a hand-off.** get_api's `land_to` and land_files' `folder` write every file
-  in the folder. get_api's `replay_from` reads every file in it, and so does a read of a file or a
+  in the folder, and land_files' `manifest_to` writes that one file too. get_api's `replay_from` reads every file in it, and so does a read of a file or a
   pattern inside it, such as `read_json` of its manifest. The pipeline that replays or reads must
   run after the one that lands.
 - **`max_parallel`** (default 2) is how many pipelines run at the same moment. It never changes a

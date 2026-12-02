@@ -2,7 +2,7 @@
 
 # The tools
 
-42 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
+43 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
 
 The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <tool>`.
 
@@ -78,6 +78,7 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 | [`post_api`](post_api.md) | Send rows to a web API as JSON with POST, one request per row or one for them all. |
 | [`publish_tables`](publish_tables.md) | Save several tables to a database together: all of them, or none if any fails. |
 | [`put_api`](put_api.md) | Send rows to a web API as JSON with PUT, replacing what is at each row's address. |
+| [`show_message`](show_message.md) | Show a few lines of text when the run ends, one per row, such as a total or a count. |
 | [`write_csv`](write_csv.md) | Write a table to a CSV file. |
 | [`write_excel`](write_excel.md) | Write tables to the tabs of one Excel workbook, optionally into a template. |
 | [`write_pdf`](write_pdf.md) | Draw documents such as invoices and statements as PDF files, one per value if asked. |

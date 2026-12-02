@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import IO, Any, Final
 
 from ..authoring import ConfigError, ConfigField
-from ._files import make_output_folder
+from ._files import MAKE_FOLDERS
 from ._storage import is_remote, upload
 
 PERMISSIONS: Final[str] = "permissions"
@@ -34,7 +34,9 @@ def permissions_field(what: str) -> ConfigField:
 
 OWNER_ONLY_NOTE: Final[str] = (
     "permissions: owner_only lets only the account that ran the flow open the file, from the moment it "
-    "is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS."
+    "is made. Every folder the step makes, with make_folders too, is the owner's alone as well; a folder "
+    "already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow "
+    "on Linux or macOS."
 )
 
 
@@ -56,7 +58,8 @@ def opened_for_writing(path: str, config: Mapping[str, Any], tool: str = "the st
     bytes a local write gives, and uploaded once the whole file is written. With 'make_folders', the
     folder is made here, just before the first byte, so nothing refused earlier leaves a folder behind.
     """
-    make_output_folder(path, config)
+    if config.get(MAKE_FOLDERS) and not is_remote(path):
+        made_folders(Path(path).parent, config)
     if is_remote(path):
         # Up to 64 MB stays in memory; a larger file spills to a temporary file.
         with tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024) as out:
@@ -74,18 +77,35 @@ def opened_for_writing(path: str, config: Mapping[str, Any], tool: str = "the st
         yield out
 
 
-def made_folder(folder: Path, config: Mapping[str, Any]) -> None:
-    """Make ``folder`` if it is not there, for its owner alone when the step says 'owner_only'.
+def made_folders(folder: Path, config: Mapping[str, Any], *, above: bool = True) -> list[Path]:
+    """Make ``folder``, and with ``above`` every missing folder above it; return the folders made, top first.
 
-    Only a folder this step makes is changed. A folder already there keeps its permissions, as a
-    writer leaves the folder it writes into: the files written in it are what 'owner_only' protects.
+    With 'permissions: owner_only' each folder made is its owner's alone (0700). A folder already
+    there, or one something else makes meanwhile, keeps its permissions: the step never changes a
+    folder it did not make.
     """
-    if folder.is_dir():
-        return
-    folder.mkdir(mode=_OWNER_FOLDER if config.get(PERMISSIONS) == OWNER_ONLY else 0o777)
-    if config.get(PERMISSIONS) == OWNER_ONLY:
-        # mkdir's mode passes through the umask, which could take the owner's own access away.
-        folder.chmod(_OWNER_FOLDER)
+    owner_only = config.get(PERMISSIONS) == OWNER_ONLY
+    missing: list[Path] = []
+    place = folder
+    while not place.is_dir() and (above or not missing):
+        missing.append(place)
+        if place.parent == place:
+            break
+        place = place.parent
+    made: list[Path] = []
+    for place in reversed(missing):
+        try:
+            place.mkdir(mode=_OWNER_FOLDER if owner_only else 0o777)
+        except FileExistsError:
+            if place.is_dir():
+                continue
+            raise
+        if owner_only:
+            # Set after making it: mkdir's mode passes through the umask, which could take the owner's own access
+            # away, and a folder's default access list could add to it.
+            place.chmod(_OWNER_FOLDER)
+        made.append(place)
+    return made
 
 
 def write_file(path: str, data: bytes, config: Mapping[str, Any], tool: str = "the step") -> None:

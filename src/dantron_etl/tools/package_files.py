@@ -37,6 +37,7 @@ from ..authoring import (
     scratch_path,
 )
 from ._archives import check_archive_settings
+from ._file_access import made_folders
 from ._per_value import refuse_unsafe_file_names
 from ._receipts import REMOVED, SKIPPED, WRITTEN
 from ._storage import is_remote
@@ -177,8 +178,9 @@ class PackageFiles:
                 "README.txt included, with its size and a SHA-256 checksum, for assert_rows to check.",
                 "zip: true writes '<folder>.zip' beside the folder, read back and compared with the files "
                 "before the step ends. The same files always give the same zip.",
-                "permissions: owner_only is refused on Windows, which has no such setting; run the flow "
-                "on Linux or macOS.",
+                "permissions: owner_only makes the bundle, its files and its zip the owner's alone, and every "
+                "folder make_folders makes above it too. A folder already there keeps its permissions. It is "
+                "refused on Windows, which has no such setting; run the flow on Linux or macOS.",
                 "An empty 'files' port stops the run unless allow_empty: true, because an empty bundle "
                 "looks like a quiet month even when a step upstream failed. Rows that only make a "
                 "folder do not count as files here.",
@@ -245,7 +247,8 @@ class PackageFiles:
         holder, old = _aside(folder, config, _utc_stamp())
         if config["make_folders"]:
             # Every check has passed: only now is the folder it goes in made.
-            folder.parent.mkdir(parents=True, exist_ok=True)
+            # With owner_only, each folder made is the owner's alone; a folder already there keeps its permissions.
+            made_folders(folder.parent, config)
         building = Path(tempfile.mkdtemp(prefix=f".{folder.name}.", dir=folder.parent))
         try:
             # A temporary folder is made for its owner only; the bundle gets the usual permissions unless asked.

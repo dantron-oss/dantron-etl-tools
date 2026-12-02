@@ -13,14 +13,23 @@ import hashlib
 import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 from ..errors import ToolError, name_choices
-from ..expr import ExpressionError
+from ..expr import ExpressionError, moment_now
 from ..spec import Pipeline
-from ..viewer.project import PipelineEntry, Project, combine_rules, find_project, own_rules, read_entry
+from ..viewer.project import (
+    PipelineEntry,
+    Project,
+    combine_rules,
+    find_project,
+    own_rules,
+    read_entry,
+    today_in,
+)
 from ..viewer.runs import Write, writes, writes_digest
 from .chain_file import _KIND_WORDS, ChainError, ChainFile, _kind, read_chain_file, run_order
 from .handoffs import Target, Touch, _file, touches
@@ -89,6 +98,13 @@ class ChainPlan:
     derived: Mapping[str, Any]
     #: Every value taken from a pipeline: its example, the value given for this run, or the value taken.
     taken: Mapping[str, Any]
+    #: The chain's date, when a derived value calls today(): the date given, or today in the project's
+    #: time zone, read once when the chain was planned. None otherwise.
+    as_of: date | None = None
+    #: The zone ``as_of`` was read in; None when it was given.
+    as_of_zone: str | None = None
+    #: The moment every run_started() in the chain gives. For a plan only shown, the moment it was planned.
+    run_started: datetime | None = None
 
     def uses(self, name: str) -> frozenset[str]:
         """Every chain value pipeline ``name`` reads, directly or through a derived value."""
@@ -180,7 +196,13 @@ def open_project(where: Project | Path | str) -> Project:
 
 
 def load_chain(
-    where: Project | Path | str, name: str, parameters: Mapping[str, Any] | None = None
+    where: Project | Path | str,
+    name: str,
+    parameters: Mapping[str, Any] | None = None,
+    *,
+    as_of: date | None = None,
+    as_of_zone: str | None = None,
+    run_started: datetime | None = None,
 ) -> ChainPlan:
     """Read a chain, load its pipelines with its parameter values, and check its order.
 
@@ -189,29 +211,49 @@ def load_chain(
     a :class:`ChainError` naming what to change: an unknown chain, pipeline or parameter, a pipeline
     that does not load, a parameter no pipeline uses, and every way the order disagrees with what the
     pipelines read and write. This may run project code, the way loading one pipeline does.
+
+    ``as_of`` is the date today() gives in a derived value; left out, today in the project's time zone.
+    ``as_of_zone`` names the zone it was read in, when it was. ``run_started`` is the moment
+    run_started() gives; left out, the clock now.
     """
     project = open_project(where)
     if name not in project.chains:
         raise ChainError(f"There is no chain {name!r} in the project at {project.root}; {name_choices(name, project.chains, 'chains')}")
-    return plan_chain(project, read_chain_file(project.chains[name]), parameters)
+    return plan_chain(
+        project, read_chain_file(project.chains[name]), parameters,
+        as_of=as_of, as_of_zone=as_of_zone, run_started=run_started,
+    )
 
 
 def plan_chain(
-    project: Project, chain: ChainFile, parameters: Mapping[str, Any] | None, taken: Mapping[str, Any] | None = None
+    project: Project,
+    chain: ChainFile,
+    parameters: Mapping[str, Any] | None,
+    taken: Mapping[str, Any] | None = None,
+    *,
+    as_of: date | None = None,
+    as_of_zone: str | None = None,
+    run_started: datetime | None = None,
 ) -> ChainPlan:
     """A chain file already read, worked out as :func:`load_chain` does.
 
     ``taken`` holds values already read from a pipeline's file in this run: a chain's run plans again
-    with them, and the whole check runs again over the plan as it then stands.
+    with them, and the whole check runs again over the plan as it then stands. ``as_of``,
+    ``as_of_zone`` and ``run_started`` are as for :func:`load_chain`.
     """
     shown = f"chain '{chain.name}'"
-    values = chain_values(chain, parameters, shown, taken)
+    moment = run_started if run_started is not None else moment_now()
+    if chain.dated_values() and as_of is None:
+        # Read once here, so every derived value and every pipeline get the same date.
+        as_of, as_of_zone = today_in(project)
+    values = chain_values(chain, parameters, shown, taken, as_of=as_of, run_started=moment)
     entries = _entries(project, chain)
     _check_used(chain, entries, shown)
     every = values.every()
     order = run_order(chain.members, shown)
     members = {one: _member(project, chain, entries[one], every) for one in order}
     handoffs, outside, results = _check(chain, members, project.root)
+    steady = _steady_digests(project, chain, entries, members, parameters, taken, as_of)
     return ChainPlan(
         project=project,
         name=chain.name,
@@ -225,10 +267,13 @@ def plan_chain(
         handoffs=handoffs,
         outside=outside,
         results=results,
-        digest=_digest(members),
+        digest=_digest(chain, members, steady),
         chain=chain,
         derived=values.derived,
         taken=values.taken,
+        as_of=as_of if chain.dated_values() else None,
+        as_of_zone=as_of_zone if chain.dated_values() else None,
+        run_started=moment,
     )
 
 
@@ -416,11 +461,52 @@ def _before_all(members: Mapping[str, MemberPlan], name: str) -> frozenset[str]:
     return frozenset(found)
 
 
-def _digest(members: Mapping[str, MemberPlan]) -> str:
-    """A fingerprint of what a real run of the chain does: its order, each pipeline's writes and values."""
-    text = json.dumps(
-        [[name, list(plan.after), plan.digest, {k: str(v) for k, v in plan.given.items()}] for name, plan in members.items()],
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+#: The moment a chain's digest is worked out with, for what a pipeline writes from a value read from
+#: run_started(). Never given to a run.
+_STEADY_MOMENT = datetime(2000, 1, 1)
+
+
+def _steady_digests(
+    project: Project,
+    chain: ChainFile,
+    entries: Mapping[str, PipelineEntry],
+    members: Mapping[str, MemberPlan],
+    parameters: Mapping[str, Any] | None,
+    taken: Mapping[str, Any] | None,
+    as_of: date | None,
+) -> dict[str, str]:
+    """What each pipeline given a value from run_started() writes, worked out with one fixed moment.
+
+    A value from run_started() differs in every run, and so can a path a pipeline writes, such as a
+    folder named for the moment. The chain's digest uses these, so a plan shown and then run still
+    matches. Why: docs/design/chains.md#the-chains-clock
+    """
+    clocked = [name for name, plan in members.items() if any(chain.reads_run_started(key) for key in plan.given)]
+    if not clocked:
+        return {}
+    steady = chain_values(chain, parameters, f"chain '{chain.name}'", taken, as_of=as_of, run_started=_STEADY_MOMENT)
+    every = steady.every()
+    return {name: _member(project, chain, entries[name], every).digest for name in clocked}
+
+
+def _digest(chain: ChainFile, members: Mapping[str, MemberPlan], steady: Mapping[str, str]) -> str:
+    """A fingerprint of what a real run of the chain does: its order, each pipeline's writes and values.
+
+    A value read from run_started() is covered by its expressions, not its value, and what a pipeline
+    given one writes by ``steady``: so the digest of a plan shown matches the plan run a moment later.
+    """
+    rows = []
+    for name, plan in members.items():
+        given = {
+            key: _expressions(chain, key) if chain.reads_run_started(key) else str(value)
+            for key, value in plan.given.items()
+        }
+        rows.append([name, list(plan.after), steady.get(name, plan.digest), given])
+    text = json.dumps(rows, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf8")).hexdigest()
+
+
+def _expressions(chain: ChainFile, key: str) -> str:
+    """The expression of the derived value ``key``, and of every derived value it reads, however far back."""
+    read = chain.reads_all([key])
+    return json.dumps({name: one.expression for name, one in chain.derived.items() if name in read}, sort_keys=True)

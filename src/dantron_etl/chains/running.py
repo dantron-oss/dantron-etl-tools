@@ -22,6 +22,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from ..expr import moment_now
 from ..loader import AS_OF_RULE
 from ..trace import StepEvent
 from ..viewer.project import (
@@ -34,6 +35,7 @@ from ..viewer.project import (
     read_entry,
     today_in,
 )
+from ..viewer.messages import Message, from_plain, to_plain
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
 from .chain_file import ChainError, read_chain_file
 from .plan import ChainPlan, load_chain, open_project, plan_chain
@@ -73,6 +75,9 @@ class MemberResult:
     message: str | None = None
     #: The folder its run was saved in, while that run is still the one kept there.
     directory: str | None = None
+    #: What its show_message steps showed, when it finished. Not saved with the chain's run: the
+    #: lines are kept in the pipeline's own run.
+    messages: tuple[Message, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,8 @@ class ChainRun:
     taken: Mapping[str, Any] = field(default_factory=dict)
     #: Why the chain stopped, when a value could not be taken or the plan with it was refused.
     message: str | None = None
+    #: The moment the chain's run started, which run_started() gave in every pipeline and derived value.
+    run_started: str | None = None
 
     def member(self, name: str) -> MemberResult:
         return next(result for result in self.members if result.pipeline == name)
@@ -129,11 +136,15 @@ def run_chain(
     ``as_of`` parameter, the two must be the same date. ``as_of_zone`` names the zone ``as_of`` was read
     in, when it was read from the clock rather than given, so the saved run says so.
 
+    The moment run_started() gives is read once, here, before anything is planned: every derived
+    value and every pipeline get that one moment, and the chain's run records it.
+
     Only one real run of a chain with the same values goes at a time. A second is refused with
     :class:`~.run_lock.ChainAlreadyRunning`, naming who holds the lock and since when.
     """
     project = load_project(open_project(where).root)
-    plan = load_chain(project, name, parameters)
+    moment = moment_now()
+    plan = load_chain(project, name, parameters, as_of=as_of, as_of_zone=as_of_zone, run_started=moment)
     if confirm_digest != plan.digest:
         raise ChainError(
             f"What chain '{name}' runs or writes has changed since it was shown, or it was never shown. "
@@ -148,7 +159,7 @@ def run_chain(
     _make_folder(folder)
     lock = take_lock(lock_path(folder, name, plan.values), name, say)
     try:
-        return _run_members(project, plan, name, covered, day, zone, say, make, echo_steps)
+        return _run_members(project, plan, name, covered, day, zone, say, make, echo_steps, moment)
     finally:
         lock.release()
 
@@ -163,6 +174,7 @@ def _run_members(
     say: Callable[[str], None],
     make: Callable[[int], Executor],
     echo_steps: bool,
+    moment: datetime,
 ) -> ChainRun:
     """Run the covered pipelines, each once those it runs after have finished, and save the chain's run.
 
@@ -203,6 +215,7 @@ def _run_members(
                         echo_steps,
                         day.isoformat() if day is not None else None,
                         zone,
+                        moment.isoformat(),
                     )
                     try:
                         running[pool.submit(_run_one, *job)] = member
@@ -227,16 +240,16 @@ def _run_members(
         pool.shutdown(wait=False, cancel_futures=True)
         for future, member in running.items():
             results[member] = MemberResult(member, FAILED, message="stopped: the chain's run was interrupted")
-        _save(plan, covered, results, started, "stopped", day, zone, taken)
+        _save(plan, covered, results, started, "stopped", day, zone, taken, moment=moment)
         raise
     pool.shutdown(wait=True)
     if stop is not None:
         for member in covered:
             if member not in results:
                 results[member] = MemberResult(member, NOT_STARTED, message="not started: the chain stopped first, as its run says")
-        return _save(plan, covered, results, started, REFUSED, day, zone, taken, stop)
+        return _save(plan, covered, results, started, REFUSED, day, zone, taken, stop, moment=moment)
     outcome = FINISHED if all(results[member].outcome == FINISHED for member in covered) else FAILED
-    return _save(plan, covered, results, started, outcome, day, zone, taken)
+    return _save(plan, covered, results, started, outcome, day, zone, taken, moment=moment)
 
 
 def _take(
@@ -253,7 +266,10 @@ def _take(
     for rule in rules:
         taken[rule.name] = take_value(project.root, rule)
         say(f"Took {rule.name} = {taken[rule.name]} from {rule.file}, column {rule.column}.")
-    return plan_chain(project, plan.chain, plan.asked, taken)
+    return plan_chain(
+        project, plan.chain, plan.asked, taken,
+        as_of=plan.as_of, as_of_zone=plan.as_of_zone, run_started=plan.run_started,
+    )
 
 
 def chain_date(
@@ -261,23 +277,33 @@ def chain_date(
 ) -> tuple[date | None, str | None]:
     """The one date every today() in the chain gives, and the zone it was read in, before anything runs.
 
-    None when no pipeline run calls today(). Refused when one does and there is no date, or when the
-    chain's ``as_of`` parameter holds another date. Why: docs/design/expressions.md#today
+    None when no pipeline run and no derived value calls today(). Refused when one does and there is no
+    date, or when the chain's ``as_of`` parameter holds another date. A derived value calling today()
+    was worked out with the date the plan read, so that date is the one given to every pipeline.
+    Why: docs/design/expressions.md#today
     """
-    dated = [(member, plan.members[member].dated[0]) for member in covered if plan.members[member].dated]
-    if not dated:
+    callers = [
+        f"{member} calls today() at step {plan.members[member].dated[0]}" for member in covered if plan.members[member].dated
+    ]
+    callers += [
+        f"The derived value {name}, {plan.chain.derived[name].expression}, calls today()"
+        for name in plan.chain.dated_values()
+    ]
+    if not callers:
         return None, None
-    day, zone = (as_of, as_of_zone) if as_of is not None else today_in(project)
-    member, step = dated[0]
+    if plan.as_of is not None:
+        day, zone = plan.as_of, plan.as_of_zone
+    else:
+        day, zone = (as_of, as_of_zone) if as_of is not None else today_in(project)
     if day is None:
         raise ChainError(
-            f"{member} calls today() at step {step}, and the project states no time zone to read today's date in. "
+            f"{callers[0]}, and the project states no time zone to read today's date in. "
             f"Add a line such as 'time_zone: America/New_York' to {SETTINGS_FILE}, or give the date with --as-of "
             f"2026-11-30. Nothing was run."
         )
     named = plan.values.get(AS_OF_RULE)
     if named is not None:
-        _same_date(day, named, f"{member} calls today() at step {step}")
+        _same_date(day, named, callers[0])
     return day, zone
 
 
@@ -313,15 +339,18 @@ def _run_one(
     echo: bool,
     as_of: str | None = None,
     zone: str | None = None,
+    run_started: str | None = None,
 ) -> dict[str, Any]:
     """Run one pipeline of a chain for real. Runs in a worker: takes and returns plain values only."""
     project = load_project(Path(root))
     entry = project.pipelines[member]
     sink = _echo(member) if echo else None
     day = date.fromisoformat(as_of) if as_of is not None else None
+    moment = datetime.fromisoformat(run_started) if run_started is not None else None
     try:
         record = execute(
-            project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day, as_of_zone=zone
+            project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day,
+            as_of_zone=zone, run_started=moment,
         )
     except ProjectError as refusal:
         return {"outcome": REFUSED, "message": str(refusal)}
@@ -348,6 +377,7 @@ def _record_fields(record: RunRecord) -> dict[str, Any]:
         "failed_step": record.failed_step,
         "message": record.message,
         "directory": str(record.directory),
+        "messages": to_plain(record.messages),
     }
 
 
@@ -363,7 +393,7 @@ def _result(member: str, future: Future[dict[str, Any]]) -> MemberResult:
         )
     except Exception as error:  # noqa: BLE001 -- any failure of one pipeline is recorded, never raised
         return MemberResult(member, FAILED, message=f"{type(error).__name__}: {error}")
-    return MemberResult(member, **fields)
+    return MemberResult(member, **{**fields, "messages": from_plain(fields.get("messages"))})
 
 
 def _ended(result: MemberResult) -> str:
@@ -387,6 +417,7 @@ def run_member(
     *,
     logger: Any = None,
     as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> RunRecord:
     """Run one pipeline of a chain for real with the chain's parameter values, and save the run.
 
@@ -398,6 +429,10 @@ def run_member(
     ``as_of`` is the date today() gives; left out, today in the project's time_zone. A scheduler running
     a chain's pipelines as separate tasks should read the date once and pass it to every task, so a
     chain running across midnight still has one date.
+
+    ``run_started`` is the moment run_started() gives, in the pipeline and in the chain's derived
+    values; left out, the clock now. Read it once and pass it to every task, as the date, so every
+    pipeline of the chain's run sees one moment.
     """
     from ..runner import logging_sink
 
@@ -408,7 +443,9 @@ def run_member(
     if pipeline not in {member.name for member in chain_file.members}:
         raise ChainError(f"{pipeline!r} is not a pipeline of chain '{chain}'.")
     shown = f"chain '{chain}'"
-    values = chain_values(chain_file, parameters, shown)
+    moment = run_started if run_started is not None else moment_now()
+    day, zone = (as_of, None) if as_of is not None else today_in(project)
+    values = chain_values(chain_file, parameters, shown, as_of=day, run_started=moment)
     entry = project.pipelines.get(pipeline)
     if entry is None:
         raise ChainError(f"Chain '{chain}' runs {pipeline!r}, which is not a pipeline in the project at {project.root}.")
@@ -431,12 +468,16 @@ def run_member(
     spec = read_entry(project, entry, combine_rules(entry, own_rules(project, entry), given))
     digest = writes_digest(writes(spec, project.root))
     sink = logging_sink(logger) if logger is not None else None
-    day, zone = (as_of, None) if as_of is not None else today_in(project)
-    dated = spec.today_steps()
+    dated = [f"{pipeline} calls today() at step {step}" for step in spec.today_steps()[:1]]
+    dated += [
+        f"The derived value {name}, {chain_file.derived[name].expression}, calls today()"
+        for name in chain_file.dated_values()
+    ]
     if dated and day is not None and values.parameters.get(AS_OF_RULE) is not None:
-        _same_date(day, values.parameters[AS_OF_RULE], f"{pipeline} calls today() at step {dated[0]}")
+        _same_date(day, values.parameters[AS_OF_RULE], dated[0])
     return execute(
-        project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day, as_of_zone=zone
+        project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day,
+        as_of_zone=zone, run_started=moment,
     )
 
 
@@ -455,6 +496,8 @@ def _save(
     zone: str | None = None,
     taken: Mapping[str, Any] | None = None,
     message: str | None = None,
+    *,
+    moment: datetime | None = None,
 ) -> ChainRun:
     stopped = MemberResult("", NOT_STARTED, message="not started: the chain's run stopped first")
     members = tuple(
@@ -479,8 +522,10 @@ def _save(
         derived=_plain(plan.derived),
         taken=_plain({name: _taken_record(plan, name, taken or {}) for name in plan.chain.from_pipelines}),
         message=message,
+        run_started=moment.isoformat() if moment is not None else None,
     )
     data = {key: value for key, value in asdict(run).items() if key != "saved"}
+    data["members"] = [{key: value for key, value in member.items() if key != "messages"} for member in data["members"]]
     incoming = folder / f".{target.name}.incoming"
     incoming.write_text(json.dumps(data, indent=2), encoding="utf8")
     _owner_only(incoming, 0o600)

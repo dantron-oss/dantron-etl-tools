@@ -621,7 +621,7 @@ More on some settings:
 
 ## Notes
 
-- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. Every folder the step makes, with make_folders too, is the owner's alone as well; a folder already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - The template is only read. A 'path' naming the same file as the template is refused.
 - 'keep_template_tabs' lists the template tabs to keep; any other template tab the step does not write is left out, so a template can hold tabs a month does not need.
 - A pivot table in the template that reads a tab this step writes is refused unless pivots: {refresh_on_open: true}, since it would go on showing the template's figures. With it, the pivot reads the rows written, its old figures are cleared, and a spreadsheet works it out again when it opens the file. Every column the pivot uses must be written. 'clear_filters: true' also shows every item, clearing the template's filters, and writes '(All)' beside each page filter's label. Filters laid out in several columns are refused with it.

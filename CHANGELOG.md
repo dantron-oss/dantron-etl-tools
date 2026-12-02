@@ -7,6 +7,52 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-02
+
+A step that shows key lines when a run ends, readers that pick columns and take their files from a
+step before, the run's start time as a function, today() in a database `where` and in chain values,
+a land_files manifest kept elsewhere, and owner-only folders.
+
+### Added
+
+- **Show a few key lines when a run ends.** The new `show_message` tool takes a text column and shows
+  each row as a line, such as "3 invoices due; total 1,234.56". `dantron-etl run` prints the lines
+  after the run's other output, for a preview and a real run, and a chain prints each pipeline's lines
+  at its end. The run page shows them under "Messages". Past `max_lines` (50 by default), a last line
+  says how many more there are. A null line is refused, naming its row. It is Alteryx's Message tool.
+  It never stops a run; that is still `assert_rows`.
+- **Read only some columns from every file.** `columns: [invoice, amount]` on read_csv and read_excel
+  keeps those columns, in that order, from each file; other columns are left out unchecked. A listed
+  column a file lacks stops the run, naming the file, unless `missing_columns: fill_blank`; a column no
+  file has is refused either way. read_json takes `missing_columns` with its `fields`.
+- **Read the files a step before picked.** `paths_from: {port: paths, column: path}` on read_csv,
+  read_excel and read_json reads the file each row names, as list_files writes it, zip entries
+  included. So list_files, then filter, then a reader picks files by any rule. No rows, a blank path or
+  a path given twice is refused. In a chain such a reader runs after every pipeline that writes a file.
+- **New function `run_started()`.** It gives the moment the run started, by the real clock, to the
+  second, the same in every row and step: Alteryx's DateTimeNow, read once. `--as-of` does not move it.
+  A chain gives every pipeline and derived value one moment, and its confirmation still matches when
+  the run starts later. The run records it as `run_started`.
+- **land_files `manifest_to`.** Writes the manifest at another path, with the same content, so the
+  landing folder gets only the landed files. It is refused inside the folder, inside a zip archive, or
+  given with `manifest`. A manifest already at that path is replaced only with `overwrite: true`, and
+  only if land_files wrote it.
+
+### Changed
+
+- **today() works out a window in read_table's `where`.** `[loaded_at] >= add_days(today(), -120)`
+  now reads the last 120 days. The library works the date out with the run's date and sends it as a
+  value; the database's clock is never asked.
+- **A chain's derived values may call today().** It gives the chain's one date, the same date every
+  pipeline gets, from `--as-of` or the project's time zone. 0.23.0 refused it.
+
+### Fixed
+
+- **Owner-only folders.** With `permissions: owner_only`, every folder a step makes, including those
+  `make_folders` makes above it, is now the owner's alone (0700) in write_csv, write_excel, write_pdf,
+  package_files, land_files and get_api. Before, those folders got the usual permissions. A folder
+  already there keeps its own.
+
 ## [0.23.0] - 2026-12-02
 
 Chain values worked out from parameters or taken from an earlier pipeline, files read inside zip
@@ -1381,7 +1427,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.1...v0.22.0
 [0.21.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.0...v0.21.1

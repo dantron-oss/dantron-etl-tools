@@ -44,7 +44,7 @@ More on some settings:
 - The folder is built beside its place and moved there in one step, so a refusal or a failure leaves no half-built bundle.
 - Files are copied byte for byte. The 'bundled' port lists each file in the bundle, README.txt included, with its size and a SHA-256 checksum, for assert_rows to check.
 - zip: true writes '<folder>.zip' beside the folder, read back and compared with the files before the step ends. The same files always give the same zip.
-- permissions: owner_only is refused on Windows, which has no such setting; run the flow on Linux or macOS.
+- permissions: owner_only makes the bundle, its files and its zip the owner's alone, and every folder make_folders makes above it too. A folder already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - An empty 'files' port stops the run unless allow_empty: true, because an empty bundle looks like a quiet month even when a step upstream failed. Rows that only make a folder do not count as files here.
 - A row whose 'path' is empty and whose 'folder' is set makes that folder in the bundle, with nothing in it, so a README can say a section is empty this month. Its 'bundled' row has no source, the folder with '/' at the end, 0 bytes and no checksum, and the zip holds it as a folder. A row with neither 'path' nor 'folder' is refused.
 - A folder made empty must stay empty: a file, or another folder, placed inside it is refused, and so is the same folder twice. Such a row may not have a 'name', a 'must_contain' or a 'must_match', which describe a file. Its 'status' may be empty; 'skipped' leaves it out.

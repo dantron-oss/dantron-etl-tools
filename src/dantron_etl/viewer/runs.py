@@ -17,7 +17,7 @@ import secrets
 import shutil
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from ..preview import MANIFEST, PAGE_NAME, persist_panels, persist_trace
 from ..runner import run_pipeline
 from ..spec import Pipeline
 from ..trace import PipelineTrace, StepEvent, StepFailedError
+from .messages import SHOWS_ONLY, Message, messages
 from .project import SETTINGS_FILE, Project, PipelineEntry, ProjectError, load_entry, today_in
 from .project_settings import parse_focus
 from .render import build, build_panels
@@ -85,7 +86,8 @@ class Plan:
 def _is_writer(spec: Pipeline, step_id: str) -> bool:
     registry = spec.registry
     assert registry is not None  # a Pipeline always fills it in
-    return registry.get(spec.step(step_id).tool).category == WRITER_CATEGORY
+    tool = spec.step(step_id).tool
+    return registry.get(tool).category == WRITER_CATEGORY and tool not in SHOWS_ONLY
 
 
 def preview_plan(spec: Pipeline) -> Plan:
@@ -249,7 +251,7 @@ def writes(spec: Pipeline, root: Path) -> tuple[Write, ...]:
     for step_id in spec.order():
         step = spec.step(step_id)
         tool = registry.get(step.tool)
-        if tool.category != WRITER_CATEGORY:
+        if tool.category != WRITER_CATEGORY or step.tool in SHOWS_ONLY:
             continue
         config = step.config
         template = tool.config_template()
@@ -310,6 +312,12 @@ class RunRecord:
     focus: FocusSpec | None = None
     #: False when the pipeline's save_rows setting kept the rows out of this run.
     rows_saved: bool = True
+    #: The moment the run started, which every run_started() in it gave, as ISO 8601 text with no zone.
+    #: None for a run saved before it was recorded, or refused before it started.
+    run_started: str | None = None
+    #: What the run's show_message steps showed, when it finished. Not saved in run.json: the lines
+    #: are on each step's `shown` port, kept with the run's other frames.
+    messages: tuple[Message, ...] = ()
 
 
 def _focus_data(focus: FocusSpec | None) -> dict[str, Any] | None:
@@ -359,6 +367,7 @@ def _read(directory: Path, name: str) -> RunRecord | None:
                 directory=directory,
                 focus=_saved_focus(data, name),
                 rows_saved=data.get("rows_saved", True) is not False,
+                run_started=data["run_started"] if isinstance(data.get("run_started"), str) else None,
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             return _unknown(name, directory, record_file)
@@ -555,6 +564,7 @@ def execute(
     chain: str | None = None,
     as_of: date | None = None,
     as_of_zone: str | None = None,
+    run_started: datetime | None = None,
 ) -> RunRecord:
     """Run one pipeline as a preview or for real, save the run, and return its record.
 
@@ -567,6 +577,9 @@ def execute(
     ``as_of`` is the date today() gives. Left out, it is today in the project's time_zone. A pipeline
     that calls today() with neither is refused. The date, its zone and where it came from are saved;
     ``as_of_zone`` names the zone a chain read its date in, for a date that was not given by hand.
+
+    ``run_started`` is the moment run_started() gives: a chain hands each of its pipelines the moment
+    the chain started. Left out, the run reads the clock once when it starts. It is saved either way.
     """
     import yaml
 
@@ -591,7 +604,7 @@ def execute(
         data["chain"] = {"name": chain, "values": json.loads(_compact(dict(given or {})))}
     try:
         day, zone = (as_of, as_of_zone) if as_of is not None else today_in(project)
-        spec = load_entry(project, entry, given, day)
+        spec = load_entry(project, entry, given, day, run_started)
     except (ToolError, ExpressionError, yaml.YAMLError, OSError) as refusal:
         return _refuse(project, entry, data, str(refusal))
     data["steps_total"] = len(spec.steps)
@@ -649,6 +662,8 @@ def _save_trace(
     if failure is not None:
         data.update(outcome="failed", failed_step=failure.step_id, message=_failure_text(failure, rows))
     data["steps_ran"] = sum(1 for event in trace.events if event.step_id != data["failed_step"])
+    if trace.run_started is not None:
+        data["run_started"] = trace.run_started.isoformat()
     data["focus"] = _focus_data(focus)
     read = {
         event.step_id: [{"file": one.name, "rows": one.rows, "sha256": one.sha256} for one in event.files_read]
@@ -672,7 +687,8 @@ def _save_trace(
         _write_record(into, data)
 
     target = _save(project, str(data["pipeline"]), data["outcome"] == "finished", fill)
-    return _record(target, data)
+    record = _record(target, data)
+    return record if failure is not None else replace(record, messages=messages(spec, trace))
 
 
 def _failure_text(failure: StepFailedError, rows: bool) -> str:
