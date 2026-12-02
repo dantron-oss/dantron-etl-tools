@@ -24,7 +24,7 @@ from typing import Any
 from ..config import ConfigField, apply_defaults, with_base_dir
 from ..spec import Pipeline
 from ..tools._storage import is_remote
-from ..tools.read_csv import _normalise_newlines, _parse_records, _skip_lines, _strip_bom
+from ..tools._csv_text import normalise_newlines, parse_records, skip_lines, strip_bom
 
 __all__ = [
     "PREVIEW_BYTES",
@@ -255,10 +255,10 @@ def _table(named: NamedFile, path: str) -> dict[str, Any]:
         text = _decoded(data, encoding, cut)
     except (UnicodeDecodeError, LookupError) as error:
         return _nothing(path, f"The viewer cannot show this file as {encoding} text: {error}.")
-    text = _normalise_newlines(_strip_bom(text))
+    text = normalise_newlines(strip_bom(text))
     if cut:
         text = text[: text.rfind("\n") + 1]  # a line split at the cut is left off
-    records = [fields for _, fields in _parse_records(_skip_lines(text, skip_rows), delimiter, skip_rows)]
+    records = [fields for _, fields in parse_records(skip_lines(text, skip_rows), delimiter, skip_rows)]
     if not records:
         return _nothing(path, f"There is nothing to show after skipping {skip_rows} line(s).")
     if has_header:
@@ -334,7 +334,7 @@ def _text(path: str) -> dict[str, Any]:
         text = _decoded(data, "utf8", cut)
     except UnicodeDecodeError:
         return _nothing(path, "The viewer cannot show this file: it is not UTF-8 text.")
-    lines = _normalise_newlines(_strip_bom(text)).split("\n")
+    lines = normalise_newlines(strip_bom(text)).split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     more = cut or len(lines) > PREVIEW_LINES
