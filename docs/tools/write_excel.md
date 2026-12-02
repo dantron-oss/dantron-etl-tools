@@ -168,6 +168,14 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns: =COUNTIFS(...). |
+| `sheets[].formulas[].count_from.port` | string | required |  | The port of the other table. |
+| `sheets[].formulas[].count_from.match` | array | optional |  | The columns to match, named the same on both tables. |
+| `sheets[].formulas[].count_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].formulas[].count_from.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].formulas[].count_from.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].formulas[].count_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
+| `sheets[].formulas[].count_from.match_other[]` | string | optional |  | One column of the other table. |
 | `sheets[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
 | `sheets[].formulas[].lookup.port` | string | required |  | The other table's port. |
 | `sheets[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
@@ -379,6 +387,14 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].blocks[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].blocks[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].blocks[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns: =COUNTIFS(...). |
+| `sheets[].blocks[].formulas[].count_from.port` | string | required |  | The port of the other table. |
+| `sheets[].blocks[].formulas[].count_from.match` | array | optional |  | The columns to match, named the same on both tables. |
+| `sheets[].blocks[].formulas[].count_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].blocks[].formulas[].count_from.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].blocks[].formulas[].count_from.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].blocks[].formulas[].count_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
+| `sheets[].blocks[].formulas[].count_from.match_other[]` | string | optional |  | One column of the other table. |
 | `sheets[].blocks[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
 | `sheets[].blocks[].formulas[].lookup.port` | string | required |  | The other table's port. |
 | `sheets[].blocks[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
@@ -671,6 +687,7 @@ More on some settings:
 - Formulas come only from the pipeline file. Text in the rows starting with '=' stays text.
 - A rule fills one 'column', several 'columns', or every column of a 'column_type', such as the quarter columns a cross_tab made.
 - 'refs' lets a 'value' name one cell of any table in the workbook: {name: rate, port: parameters, where: {name: fee_rate}, column: value} makes [rate] read ='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, such as {is_total: true}. With 'same_column: true' the cell is in this table, in the formula's own column, on the row 'where' picks.
+- A ref keeps the type of the column it points at, so a Decimal amount times a ref to a Decimal rate is worked out exactly and checked against the flow's figure exactly. A 'template_cell' ref has no column type, so it is read as a float.
 - 'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by side, each listed otherwise.
 - 'terms' builds a journal line from a port of terms, one row per term, tied to the line by 'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). 'negate_when' negates the whole sum on rows where it is true. The terms port is not split by file_name_from.
 - 'across' fills a table whose columns are periods: each cell adds up a column of another table over its rows whose 'heading_match' equals the cell's column heading, ignoring capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; 'sum_from' names, row by row, a column of this table holding it, and a row where that is empty keeps its plain value.
@@ -689,6 +706,7 @@ More on some settings:
 - 'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle total under a summary: =SUM('Summary'!$B$10:$G$10).
 - 'lookup' takes a value from the one row of another table whose 'match' column equals this row's, ignoring capitals: =IFNA(INDEX(...,MATCH(A2,...,0)),default). It returns text or numbers. A key the other table holds twice is refused; a key it lacks gives 'default_number' or 'default_text', and without one is refused.
 - 'average_from' is 'sum_from' averaged: =AVERAGEIFS(...). A row nothing matches is refused, since a spreadsheet shows #DIV/0! there.
+- 'count_from' counts the rows of another table whose 'match' columns equal this row's: {port: invoices, match: [partner]} is =COUNTIFS('Invoices'!$B$2:$B$40,B5). It matches and escapes keys as 'sum_from' does, and takes 'match_this' and 'match_other' the same way. A row nothing matches gives 0, and so does every row when the other table has no rows: the cell is then the figure 0.
 - 'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when it has none.
 - 'sum_of' adds up a whole column of another table in the workbook: {port: lines, column: amount} is =SUM('Lines'!$C$2:$C$40), or 0 when the table has no rows. 'column' left out is the formula's own column. For a total row under a table: the flow works out the total (group_by), a block writes it 'gap_after_previous: 1' with 'headings: false', and 'sum_of' makes its cell a live sum.
 - 'table: {exclude_columns: [...]}' writes those columns beside the spreadsheet table, outside it, such as a check column. They must be the right-most columns written; the table covers the rest.

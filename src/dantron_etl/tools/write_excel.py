@@ -114,7 +114,15 @@ from ._workbook_fill import (
 )
 from ._receipts import REMOVED, SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_pivots import check_pivots, pivot_sources, pivots_field, point_pivots
-from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
+from ._workbook_formulas import (
+    Formula,
+    Placement,
+    formula_cells,
+    formula_fields,
+    validate_formula_columns,
+    validate_formula_rules,
+    validate_matched_columns,
+)
 from ._workbook_formulas import _per_column as per_column_rules
 from ._workbook_place import MAX_COLUMNS, block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
 from ._workbook_date_headings import (
@@ -818,6 +826,9 @@ class WriteExcel:
                 "='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, "
                 "such as {is_total: true}. With 'same_column: true' the cell is in this table, in the "
                 "formula's own column, on the row 'where' picks.",
+                "A ref keeps the type of the column it points at, so a Decimal amount times a ref to a "
+                "Decimal rate is worked out exactly and checked against the flow's figure exactly. A "
+                "'template_cell' ref has no column type, so it is read as a float.",
                 "'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by "
                 "side, each listed otherwise.",
                 "'terms' builds a journal line from a port of terms, one row per term, tied to the line by "
@@ -871,6 +882,11 @@ class WriteExcel:
                 "'default_number' or 'default_text', and without one is refused.",
                 "'average_from' is 'sum_from' averaged: =AVERAGEIFS(...). A row nothing matches is "
                 "refused, since a spreadsheet shows #DIV/0! there.",
+                "'count_from' counts the rows of another table whose 'match' columns equal this row's: "
+                "{port: invoices, match: [partner]} is =COUNTIFS('Invoices'!$B$2:$B$40,B5). It matches "
+                "and escapes keys as 'sum_from' does, and takes 'match_this' and 'match_other' the same "
+                "way. A row nothing matches gives 0, and so does every row when the other table has no "
+                "rows: the cell is then the figure 0.",
                 "'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when "
                 "it has none.",
                 "'sum_of' adds up a whole column of another table in the workbook: {port: lines, column: "
@@ -1367,6 +1383,12 @@ def _validate_book(
 
 def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
     """Check each table's columns against its settings, and each band against its table, then plan the workbooks."""
+    # Each table's columns as written, for a formula that matches this table's rows against another's.
+    others: dict[str, pl.DataFrame] = {}
+    for spec in _table_specs(config):
+        if spec.get("kind") != "notes":
+            frame = _as_written(config, spec, inputs[spec["port"]], keep_when=True)
+            others.setdefault(spec["port"], frame if spec.get("kind") == "fields" else written_columns(spec, frame))
     for spec in _table_specs(config):
         frame = _as_written(config, spec, inputs[spec["port"]], keep_when=True)
         if spec.get("kind") == "notes":
@@ -1382,7 +1404,8 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
         validate_formatted_columns(spec, written)
         validate_layout_columns(spec, written)
         validate_formula_columns(spec, written)
-        stray = [name for name in spec.get("blank_headings") or () if name not in written.columns]
+        validate_matched_columns(spec, written, others)
+        stray =[name for name in spec.get("blank_headings") or () if name not in written.columns]
         if stray:
             raise ConfigError(
                 f"write_excel was given 'blank_headings' {stray} on tab {spec['sheet']!r}, which port {spec['port']!r} does not "
@@ -1426,7 +1449,7 @@ def _refuse_sharing_a_tab(config: Mapping[str, Any], sheet: str, port: str, othe
 
 
 #: The formula kinds that name another table by its port.
-_KINDS_NAMING_A_PORT: Final[tuple[str, ...]] = ("sum_from", "average_from", "lookup", "count", "across", "row_total", "sum_of")
+_KINDS_NAMING_A_PORT: Final[tuple[str, ...]] = ("sum_from", "average_from", "lookup", "count", "across", "row_total", "sum_of", "count_from")
 
 
 def _refuse_formulas_naming_overflow(config: Mapping[str, Any]) -> None:
@@ -1563,7 +1586,7 @@ def _formulas_of(
         if index not in own_cells:
             continue
         for rule in spec.get("formulas") or ():
-            for kind in ("sum_from", "sum_of"):
+            for kind in ("sum_from", "sum_of", "count_from"):
                 source = (rule.get(kind) or {}).get("port")
                 if source is not None and counts.get(source, 0) > 1:
                     raise ConfigError(
