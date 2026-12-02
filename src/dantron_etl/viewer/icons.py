@@ -91,6 +91,8 @@ _SHAPES = {
     ),
     "send": '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
     "pdf_page": _PAGE + '<path d="M8 13h8M8 17h5"/><rect x="13.5" y="15.5" width="3" height="3" rx="0.5"/>',
+    # Showing lines when a run ends: a speech bubble with two lines of text in it.
+    "speech": '<path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M7 9h10M7 12.5h6"/>',
     "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5"/>',
     # Landing files: a folder with an arrow coming down into it.
     "folder_in": '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 10v6M9 13l3 3 3-3"/>',
@@ -159,6 +161,7 @@ _BY_TOOL = {
     "write_csv": "file_down",
     "write_excel": "workbook",
     "write_table": "database_down",
+    "show_message": "speech",
 }
 
 

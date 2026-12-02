@@ -162,6 +162,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Files in cloud storage](tools.md#files-in-cloud-storage)
 - [write_table](tools.md#write_table)
 - [publish_tables](tools.md#publish_tables)
+- [show_message](tools.md#show_message)
 
 ## [The viewer: design notes](viewer.md)
 

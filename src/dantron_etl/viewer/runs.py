@@ -17,7 +17,7 @@ import secrets
 import shutil
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from ..preview import MANIFEST, PAGE_NAME, persist_panels, persist_trace
 from ..runner import run_pipeline
 from ..spec import Pipeline
 from ..trace import PipelineTrace, StepEvent, StepFailedError
+from .messages import SHOWS_ONLY, Message, messages
 from .project import SETTINGS_FILE, Project, PipelineEntry, ProjectError, load_entry, today_in
 from .project_settings import parse_focus
 from .render import build, build_panels
@@ -85,7 +86,8 @@ class Plan:
 def _is_writer(spec: Pipeline, step_id: str) -> bool:
     registry = spec.registry
     assert registry is not None  # a Pipeline always fills it in
-    return registry.get(spec.step(step_id).tool).category == WRITER_CATEGORY
+    tool = spec.step(step_id).tool
+    return registry.get(tool).category == WRITER_CATEGORY and tool not in SHOWS_ONLY
 
 
 def preview_plan(spec: Pipeline) -> Plan:
@@ -249,7 +251,7 @@ def writes(spec: Pipeline, root: Path) -> tuple[Write, ...]:
     for step_id in spec.order():
         step = spec.step(step_id)
         tool = registry.get(step.tool)
-        if tool.category != WRITER_CATEGORY:
+        if tool.category != WRITER_CATEGORY or step.tool in SHOWS_ONLY:
             continue
         config = step.config
         template = tool.config_template()
@@ -313,6 +315,9 @@ class RunRecord:
     #: The moment the run started, which every run_started() in it gave, as ISO 8601 text with no zone.
     #: None for a run saved before it was recorded, or refused before it started.
     run_started: str | None = None
+    #: What the run's show_message steps showed, when it finished. Not saved in run.json: the lines
+    #: are on each step's `shown` port, kept with the run's other frames.
+    messages: tuple[Message, ...] = ()
 
 
 def _focus_data(focus: FocusSpec | None) -> dict[str, Any] | None:
@@ -682,7 +687,8 @@ def _save_trace(
         _write_record(into, data)
 
     target = _save(project, str(data["pipeline"]), data["outcome"] == "finished", fill)
-    return _record(target, data)
+    record = _record(target, data)
+    return record if failure is not None else replace(record, messages=messages(spec, trace))
 
 
 def _failure_text(failure: StepFailedError, rows: bool) -> str:

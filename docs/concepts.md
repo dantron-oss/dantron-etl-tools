@@ -147,7 +147,8 @@ runs. See [Chains](chains.md).
 
 A **preview** runs every step except the ones that write outside the run: file and table writers,
 and anything after them. Nothing is published. This is what `dantron-etl run <pipeline>` and the
-viewer's **Run preview** button do.
+viewer's **Run preview** button do. A `show_message` step writes nothing, so a preview runs it too,
+and the command prints its lines once the run has finished.
 
 A **real run** runs every step, writers included. `dantron-etl run <pipeline> --write` first lists
 every file and table it will write, and asks you to type the pipeline's name. The viewer's

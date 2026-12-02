@@ -35,6 +35,7 @@ from ..viewer.project import (
     read_entry,
     today_in,
 )
+from ..viewer.messages import Message, from_plain, to_plain
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
 from .chain_file import ChainError, read_chain_file
 from .plan import ChainPlan, load_chain, open_project, plan_chain
@@ -74,6 +75,9 @@ class MemberResult:
     message: str | None = None
     #: The folder its run was saved in, while that run is still the one kept there.
     directory: str | None = None
+    #: What its show_message steps showed, when it finished. Not saved with the chain's run: the
+    #: lines are kept in the pipeline's own run.
+    messages: tuple[Message, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -373,6 +377,7 @@ def _record_fields(record: RunRecord) -> dict[str, Any]:
         "failed_step": record.failed_step,
         "message": record.message,
         "directory": str(record.directory),
+        "messages": to_plain(record.messages),
     }
 
 
@@ -388,7 +393,7 @@ def _result(member: str, future: Future[dict[str, Any]]) -> MemberResult:
         )
     except Exception as error:  # noqa: BLE001 -- any failure of one pipeline is recorded, never raised
         return MemberResult(member, FAILED, message=f"{type(error).__name__}: {error}")
-    return MemberResult(member, **fields)
+    return MemberResult(member, **{**fields, "messages": from_plain(fields.get("messages"))})
 
 
 def _ended(result: MemberResult) -> str:
@@ -520,6 +525,7 @@ def _save(
         run_started=moment.isoformat() if moment is not None else None,
     )
     data = {key: value for key, value in asdict(run).items() if key != "saved"}
+    data["members"] = [{key: value for key, value in member.items() if key != "messages"} for member in data["members"]]
     incoming = folder / f".{target.name}.incoming"
     incoming.write_text(json.dumps(data, indent=2), encoding="utf8")
     _owner_only(incoming, 0o600)

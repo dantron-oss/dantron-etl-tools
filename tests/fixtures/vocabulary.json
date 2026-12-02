@@ -4045,6 +4045,44 @@
         "rows"
       ]
     },
+    "show_message": {
+      "category": "output",
+      "config": {
+        "column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": true,
+          "type": "string"
+        },
+        "max_lines": {
+          "default": 50,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "integer"
+        },
+        "title": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        }
+      },
+      "input_ports": [
+        "rows"
+      ],
+      "output_ports": [
+        "shown"
+      ]
+    },
     "sort": {
       "category": "preparation",
       "config": {
