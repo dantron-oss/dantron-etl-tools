@@ -112,6 +112,9 @@ class CastColumns:
             ),
             examples=(_settles_a_text_number(), _two_columns_at_once(), _exact_prices()),
             notes=(
+                "Text read as a 'Datetime' may be a bare date, read as its midnight ('2026-01-05' gives "
+                "2026-01-05 00:00), and may put a space or a 'T' between the date and the time, so a column "
+                "that mixes the forms converts in one step.",
                 "Put this in front of a union whose two sides disagree about a column's type. union "
                 "refuses rather than choosing which side to change.",
                 "A value that will not convert stops the run by default, naming the column, the type "
@@ -216,6 +219,14 @@ class CastColumns:
             if declared == EXACT_TYPE:
                 frame = _to_exact(inputs["rows"], frame, column, entry["places"], lenient, marks, notes)
                 continue
+            if declared == "Datetime" and frame.schema[column] == pl.String:
+                # A bare date reads as its midnight, and a space may stand where the 'T' goes, so a column
+                # that mixes the two forms, as a spreadsheet's text often does, reads in one step.
+                frame = frame.with_columns(
+                    pl.col(column)
+                    .str.replace(r"^(\d{4}-\d{2}-\d{2})$", "${1}T00:00:00")
+                    .str.replace(r"^(\d{4}-\d{2}-\d{2}) (\d)", "${1}T${2}")
+                )
             if declared == "Float64" and isinstance(frame.schema[column], pl.Decimal):
                 # Through the digits, so every value lands on the nearest double. Nothing can fail here.
                 frame = frame.with_columns(exact_to_float(frame[column]))

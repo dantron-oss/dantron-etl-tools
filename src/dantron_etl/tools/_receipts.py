@@ -15,6 +15,8 @@ import polars as pl
 WRITTEN_PORT: Final[str] = "written"
 WRITTEN: Final[str] = "written"
 SKIPPED: Final[str] = "skipped"
+#: Not written this run, and last run's file at the same path was removed so it cannot stand in for it.
+REMOVED: Final[str] = "removed"
 RECEIPT_SCHEMA: Final[dict[str, pl.DataType]] = {"path": pl.String(), "status": pl.String()}
 
 

@@ -318,8 +318,10 @@ class TestAllowEmpty:
         header = pl.DataFrame({"partner": []}, schema={"partner": pl.String})
         assert "column(s) invoice" in refusal(ConfigError, {**self.empty(), "header": header}, per_partner(tmp_path) | {"allow_empty": True} | letterhead)
 
-    def test_it_needs_file_name_from(self, tmp_path: Path) -> None:
-        assert "only used with 'file_name_from'" in refusal(ConfigError, {"grid": A_ONLY}, one(tmp_path) | {"allow_empty": True})
+    def test_without_file_name_from_it_writes_a_document_that_has_rows_and_clear_matching_files_still_needs_it(self, tmp_path: Path) -> None:
+        # One file with rows is written as usual; the empty case is pinned in test_receipts_removed_and_midnight.py.
+        assert write({"grid": A_ONLY}, one(tmp_path) | {"allow_empty": True})["status"].to_list() == ["written"]
+        assert "only used with 'file_name_from'" in refusal(ConfigError, {"grid": A_ONLY}, one(tmp_path) | {"clear_matching_files": True, "overwrite": True})
 
 
 WIDE = [{"column": "line", "inches": 2}, {"type": "Float64", "inches": 2}]

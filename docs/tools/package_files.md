@@ -31,7 +31,7 @@ More on some settings:
 ## Notes
 
 - Every file is checked before anything is copied: it is there and is a file; a workbook, document or zip opens as one; a PDF starts and ends as one; its name holds its 'must_contain' text, which catches a file left from another period; and no two files land on one name, capitals ignored.
-- A row whose 'status' is 'skipped', as a writer's receipt says of a file it did not write, is left out.
+- A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it did not write, is left out.
 - A bundle already there is never replaced. on_existing: new_version makes the next free '<folder>_v2', '_v3' and so on instead of stopping.
 - The folder is built beside its place and moved there in one step, so a refusal or a failure leaves no half-built bundle.
 - Files are copied byte for byte. The 'bundled' port lists each file in the bundle, README.txt included, with its size and a SHA-256 checksum, for assert_rows to check.

@@ -540,7 +540,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.label.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.label.wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `text_styles.label.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
-| `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Left out, every workbook is written. |
+| `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Without file_name_from, a workbook left at 'path' by last run is removed (it needs 'overwrite') and the receipt says 'removed'. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
 
 More on some settings:

@@ -7,6 +7,21 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **A bare date reads as its midnight.** cast_columns to `Datetime` reads '2026-01-05' as
+  2026-01-05 00:00, and accepts a space or a 'T' before the time, so a column mixing the forms (as
+  a spreadsheet read as text gives) converts in one step.
+- **write_pdf `allow_empty` for one file.** Without `file_name_from`, a run where every port is
+  empty writes no PDF.
+
+### Changed
+
+- **A writer's receipt says `removed` when a skipped file took last run's copy away.** write_excel
+  (`skip_file_when_empty`) and write_pdf (`allow_empty`) remove a file left at the same path, so it
+  cannot stand in for this run's, and now say `removed` rather than `skipped`. package_files leaves
+  out `removed` rows as it does skipped ones. A step checking for exactly 'skipped' should allow both.
+
 ## [0.18.3] - 2026-12-02
 
 A template pivot whose date field is grouped is written again.
