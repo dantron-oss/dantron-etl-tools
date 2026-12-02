@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -101,9 +101,9 @@ class ChainFile:
     max_parallel: int
     members: tuple[Member, ...]
     #: Values worked out from the parameters, in file order.
-    derived: Mapping[str, Derived] = MappingProxyType({})
+    derived: Mapping[str, Derived] = field(default_factory=lambda: MappingProxyType({}))
     #: Values taken from a pipeline's one-row result, by name.
-    from_pipelines: Mapping[str, FromPipeline] = MappingProxyType({})
+    from_pipelines: Mapping[str, FromPipeline] = field(default_factory=lambda: MappingProxyType({}))
 
     def member(self, name: str) -> Member:
         return next(member for member in self.members if member.name == name)
