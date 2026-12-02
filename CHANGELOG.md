@@ -7,6 +7,13 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A template pivot with a grouped date field is no longer refused.** A field the pivot derives,
+  such as 'Quarters (Date)', or a calculated field, was looked for among the written columns and
+  refused. They are rebuilt on refresh, so they are skipped now; the field a grouping is built from
+  must still be written, and its absence is refused naming both.
+
 ## [0.18.2] - 2026-12-02
 
 Layout gaps found while rebuilding real workbooks and PDF invoices on 0.18.1.
