@@ -26,6 +26,7 @@ Use read_excel to start a flow from an Excel workbook. Name the sheet in 'sheet'
 | `header_row_containing` | array | optional |  | Find the header instead of counting rows to it: the header is the first row holding every one of these headings, in any column. |
 | `header_row_containing[]` | string | optional |  | One heading, exactly as the sheet shows it. |
 | `as_text` | boolean | default `false` |  | Set true to read every cell as text, then convert columns with cast_columns. |
+| `error_cells` | string | default `empty` | `empty`, `text`, `refuse` | What to do with a cell holding an error value, such as #N/A or #DIV/0! left by a formula. 'empty' (left out) reads it as empty, and the step's note says how many, in which columns; 'text' reads it as its error text, such as '#N/A'; 'refuse' stops the run, naming the sheet and the first such cell. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 
 More on some settings:
@@ -39,6 +40,7 @@ More on some settings:
 - `sheets_matching`: For example '^[A-Z][a-z]{2} \d{4}$' for sheets named like 'Jan 2026'.
 - `sheet_column`: For example 'sheet'. It is added after the other columns and holds the sheet's name.
 - `as_text`: Use it when a column mixes figures and text, then say what each column is with cast_columns.
+- `error_cells`: For example text, to see '#N/A' where a lookup in the workbook found nothing.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 
 ## Notes
@@ -49,7 +51,9 @@ More on some settings:
 - A sheet name not in the workbook is refused, listing the names that are. A name that differs only in case or a trailing space is a different name.
 - Each column's type is decided from its first 100 rows. A cell that holds something but would read as null is refused, naming the column and the row.
 - That catches text further down a column of figures, and words read as missing, such as n/a, #N/A or null, anywhere in a column. Set as_text to read them.
-- A cell holding an error value, such as #N/A or #DIV/0! left by a formula, reads as null and is not refused. Only the same words typed as text are.
+- A cell holding an error value, such as #N/A or #DIV/0! left by a formula, reads as null and is not refused, and the step's note says how many, in which columns. Only the same words typed as text are refused.
+- 'error_cells: text' reads each error cell as its error text, such as '#N/A', in a text column or with as_text; in a column read as figures, dates or true/false it is refused, naming the cell. 'error_cells: refuse' stops the run, naming the sheet, the first error cell and how many there are. Only the rows read count: an error in a title block above the header does not.
+- Error cells are found in an .xlsx workbook only. With an .xls workbook, 'error_cells: text' or 'refuse' is refused, and an error cell reads as null with no note.
 - A cell of only spaces reads as null.
 - The header row is refused, not repaired, if a heading is blank or repeated. The number 2026 and the text '2026' count as repeated.
 - A heading that is a date or true/false is refused, because it cannot name a column.
@@ -178,6 +182,31 @@ Rows out:
 | null | null | 410 |
 
 Row 5 is the first row holding both headings, so it is the header and the title rows above it are never read. The total row under the figures comes through with blank names: a filter on 'Store Name' drops it.
+
+## Example 5
+
+see where a lookup in the workbook found nothing, rather than an empty cell
+
+```yaml fragment
+tool: read_excel
+config:
+  path: '{scratch}/lookups.xlsx'
+  sheet: Partners
+  error_cells: text
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| partner | region |
+|---|---|
+| Partner A | North |
+| Partner B | #N/A |
+
+Partner B's region cell holds the error #N/A, left by a lookup. With 'error_cells: text' it reads as the text '#N/A', so a filter can find it. Left out, it would read as empty, and the step's note would count it.
 
 ---
 

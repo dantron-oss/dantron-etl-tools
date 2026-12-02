@@ -70,6 +70,7 @@ CALLS: dict[str, list[str]] = {
     "concat": ["[t]", "'x'"],
     "format_number": ["[x]", "2", "','", "'.'"],
     "uuid5": ["'6ba7b810-9dad-11d1-80b4-00c04fd430c8'", "[t]"],
+    "fill": ["[t]", "'a'", "[t]", "'b'", "[t]"],  # a template from a column, so no pair is refused as unused
     "today": [],  # no argument to make null
 }
 
@@ -85,12 +86,20 @@ NOT_NULL_ANSWERS: dict[tuple[str, int], Any] = {
 }
 
 
+def _param_at(function: Any, position: int) -> Any:
+    """The argument a function takes at ``position``, counting a repeated group as often as it is written."""
+    head = len(function.params) - function.repeats
+    if position < head or not function.repeats:
+        return function.params[position]
+    return function.params[head + (position - head) % function.repeats]
+
+
 def _cases() -> list[Any]:
     cases = []
     for name, arguments in CALLS.items():
         function = FUNCTIONS[name]
         for position in range(len(arguments)):
-            param = function.params[0] if function.variadic else function.params[position]
+            param = function.params[0] if function.variadic else _param_at(function, position)
             if not isinstance(param, Value):
                 continue  # written in the file; a null there is refused on purpose
             for null in ("null", "[nothing]"):

@@ -84,6 +84,7 @@ def test_every_file_reading_and_writing_tool_marks_its_path_fields() -> None:
     assert {name: fields for name, fields in marked.items() if fields} == {
         "read_csv": ["path", "paths_matching"],
         "read_excel": ["path", "paths_matching"],
+        "read_json": ["path", "paths_matching"],
         "write_csv": ["path"],
         "write_excel": ["path", "template"],
         "package_files": ["folder"],

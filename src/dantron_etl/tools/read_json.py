@@ -1,0 +1,443 @@
+"""ReadJson: read a JSON file into one table, one row per record.
+
+The records are a list of objects, or, with 'key_column', an object of objects with each key kept in
+a column. 'records_at' says where they sit in the file. Nested objects become columns named with
+dots and lists stay as their JSON text, as in get_api, whose code this shares.
+
+Why: docs/design/tools.md#read_json
+"""
+
+import json
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Final
+
+import polars as pl
+
+from ..column_types import DECLARED_TYPES
+from ..authoring import (
+    REGISTRY,
+    SCRATCH_TOKEN,
+    ConfigError,
+    ConfigField,
+    FileRead,
+    Ports,
+    ToolHelp,
+    WorkedExample,
+    check_output_column,
+    scratch_path,
+)
+from ._declared_types import validate_column_types
+from ._files import (
+    check_source_fields,
+    file_read,
+    matching_files,
+    require_file_to_read,
+    stacked_files,
+)
+from ._json_records import RepeatedKey, flattened, found_at, kind_of, parse, records_frame
+from ._storage import (
+    STORAGE_NOTES,
+    check_addresses,
+    is_remote,
+    matching_objects,
+    object_address,
+    read_bytes,
+    require_object,
+    storage_field_help,
+    storage_settings,
+)
+
+_TOOL: Final[str] = "read_json"
+_ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".json",)
+
+_EXAMPLE_LIST_PATH: Final[str] = f"{SCRATCH_TOKEN}/invoices.json"
+_EXAMPLE_MANIFEST_PATH: Final[str] = f"{SCRATCH_TOKEN}/manifest.json"
+
+
+class ReadJson:
+    """Read one JSON file, or every file a pattern matches, onto the `rows` port."""
+
+    name = _TOOL
+    description = "Read a JSON file into a table, one row per record."
+    category = "input"
+    input_ports = ()
+    output_ports = ("rows",)
+
+    def config_template(self) -> Mapping[str, ConfigField]:
+        return {
+            "path": ConfigField(
+                type="string",
+                description="The file to read. It must end in .json. Give this or 'paths_matching'.",
+                required=False,
+                default=None,
+                non_empty=True,
+                file_path=True,
+            ),
+            "paths_matching": ConfigField(
+                type="string",
+                description="A pattern instead of one file, such as 'in/orders_*.json': every file it matches "
+                "is read, in name order, and the rows are stacked.",
+                required=False,
+                default=None,
+                non_empty=True,
+                file_path=True,
+            ),
+            "file_column": ConfigField(
+                type="string",
+                description="With 'paths_matching': the name of a column saying which file each row came from.",
+                required=False,
+                default=None,
+            ),
+            "records_at": ConfigField(
+                type="string",
+                description="Where the records sit in the file, as keys joined with dots, such as 'data.items'. "
+                "Left out, the whole file is the records.",
+                non_empty=True,
+            ),
+            "key_column": ConfigField(
+                type="string",
+                description="When the records are an object of objects: the column each record's key goes in. "
+                "Each inner object becomes a row.",
+                non_empty=True,
+            ),
+            "column_types": ConfigField(
+                type="array",
+                description="Columns whose worked-out type is wrong, with the type they should be.",
+                items=ConfigField(
+                    type="object",
+                    description="One column: its name, its type, and for dates how it is written.",
+                    fields={
+                        "column": ConfigField(
+                            type="string",
+                            description="The column name, with dots for a nested key, such as 'rate.v'.",
+                            required=True,
+                            non_empty=True,
+                        ),
+                        "type": ConfigField(
+                            type="string",
+                            description="The type, such as 'String', 'Int64', 'Float64', 'Decimal' or 'Date'.",
+                            required=True,
+                            enum=DECLARED_TYPES,
+                        ),
+                        "places": ConfigField(
+                            type="integer",
+                            description="Only with type 'Decimal', and required there: the digits after the "
+                            "point, from 0 to 38, such as 2.",
+                        ),
+                        "format": ConfigField(
+                            type="string",
+                            description="For a date or time: how it is written, such as '%d/%m/%Y'. Left out, "
+                            "year-month-day.",
+                            non_empty=True,
+                        ),
+                    },
+                ),
+            ),
+            "allow_empty": ConfigField(
+                type="boolean",
+                description="true: no records is a correct answer, giving a table with no rows. 'column_types' "
+                "must then list every column.",
+                default=False,
+            ),
+            **storage_settings(writes=False),
+        }
+
+    def help(self) -> ToolHelp:
+        return ToolHelp(
+            detailed_description=(
+                "Use read_json to start a flow from a .json file. 'records_at' says where the records sit. "
+                "Each record becomes a row and each key a column; a nested object's keys become columns "
+                "named with dots, such as 'rate.v'. The records are a list of objects, or, with "
+                "'key_column', an object of objects, each key kept in that column. The rows go to `rows`."
+            ),
+            examples=(_list_example(), _manifest_example()),
+            notes=(
+                "The file must end in .json and hold UTF-8 text. A byte order mark is accepted and dropped.",
+                "Text that is not valid JSON stops the run, naming the file, the line and the column. So "
+                "does an object that names one key twice, because reading it would keep only the last.",
+                "'records_at' steps into each key in turn, such as 'data.items'. A key that holds dots "
+                "itself is read whole when the object has it. Left out, the whole file is the records. A "
+                "path the file does not have is refused, naming the keys it has.",
+                "The records are a list of objects, one row each. A record that is not an object is "
+                "refused, naming its place.",
+                "An object of objects, such as {\"a.csv\": {\"rows\": 3}, \"b.csv\": {\"rows\": 5}}, is "
+                "read with 'key_column': each inner object becomes a row, its key in that column, in the "
+                "file's order. Without 'key_column' it is refused, saying to name one.",
+                "'key_column' with a list of records is refused, because a list has no keys. A "
+                "'key_column' that is also a field of a record is refused, naming the record.",
+                "Types are worked out from every record: whole numbers, decimals (Float64), true/false or "
+                "text. A column holding numbers in some records and text in others is refused; say what "
+                "it is in 'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'.",
+                "'column_types' corrects a column's type, as in read_csv. Text such as '2026-01-31' "
+                "converts to a date. A Decimal is built from the number exactly as the file wrote it, "
+                "never through a float. A value with more places than declared is refused, never rounded.",
+                "A key missing from a record is null in that row. A column named in 'column_types' that "
+                "no record has is refused.",
+                "No records at all is refused, because it usually means the wrong file or 'records_at'. "
+                "When none is a correct answer, set allow_empty: true and list every column in "
+                "'column_types', so the empty table still has its columns.",
+                "paths_matching reads every file a pattern matches, such as 'in/orders_*.json', in name "
+                "order, each with the same settings. A pattern that matches no file is refused. Every file "
+                "must give the same columns; a file that differs is refused, naming it.",
+                "file_column holds each file's name from the pattern's folder. The saved run records each "
+                "file read: its name, its rows and the SHA-256 of its bytes.",
+                *STORAGE_NOTES,
+            ),
+            field_help={
+                "path": "For example 'data/orders.json' or 's3://example-bucket/in/orders.json'. It must end "
+                "in .json.",
+                "paths_matching": "For example 'inbox/orders_*.json'. It must end in .json.",
+                "file_column": "For example 'file'. It is added after the other columns.",
+                "records_at": "For example 'data', or 'data.items'.",
+                "key_column": "For example 'file', for {\"a.csv\": {...}, \"b.csv\": {...}}. It is the first "
+                "column.",
+                "column_types": "For example [{column: invoiced_on, type: Date}, {column: amount, type: "
+                "Decimal, places: 2}].",
+                **storage_field_help(writes=False),
+            },
+        )
+
+    def validate_config(self, config: Mapping[str, Any]) -> None:
+        """Refuse the wrong extension, a key column clashing with the file column, and bad column_types."""
+        check_addresses(_TOOL, config, ("path", "paths_matching"))
+        if check_source_fields(_TOOL, config, _ACCEPTED_EXTENSIONS) is None:
+            path = config["path"]
+            if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
+                raise ConfigError(f"{_TOOL} only reads .json files; got path '{path}'")
+        key_column = config["key_column"]
+        if key_column is not None:
+            check_output_column(pl.DataFrame(), key_column, "key_column", replace=None)
+            if key_column == config.get("file_column"):
+                raise ConfigError(
+                    f"config fields 'key_column' and 'file_column' both name {key_column!r}; one column "
+                    "cannot hold both the record's key and the file's name"
+                )
+        column_types = config["column_types"] or []
+        validate_column_types(_TOOL, column_types)
+        if config["allow_empty"] and not column_types:
+            raise ConfigError(
+                f"{_TOOL} with allow_empty: true needs 'column_types' listing every column, so a file with no "
+                "records still gives the table its columns"
+            )
+
+    def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
+        """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
+        pattern = config.get("paths_matching")
+        if is_remote(pattern):
+            for name, found in matching_objects(_TOOL, "paths_matching", pattern, config):
+                if found.size == 0:
+                    raise ConfigError(f"{_TOOL} found no bytes in '{name}', matched by '{pattern}'")
+            return
+        if is_remote(config.get("path")):
+            if require_object(_TOOL, "path", config["path"], config) == 0:
+                raise ConfigError(f"{_TOOL} found no bytes in '{config['path']}'")
+            return
+        if pattern is not None:
+            for name, path in matching_files(_TOOL, "paths_matching", pattern):
+                if path.stat().st_size == 0:
+                    raise ConfigError(f"{_TOOL} found no bytes in '{name}', matched by '{pattern}'")
+            return
+        require_file_to_read(_TOOL, config["path"])
+        if Path(config["path"]).stat().st_size == 0:
+            raise ConfigError(f"{_TOOL} found no bytes in '{config['path']}'")
+
+    def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
+        pattern = config.get("paths_matching")
+        if pattern is None:
+            path = config["path"]
+            data = read_bytes(_TOOL, "path", path, config) if is_remote(path) else Path(path).read_bytes()
+            frame = _read_file(data, path, config)
+            return Ports({"rows": frame}, files_read=[file_read(path, data, frame.height)])
+        frames: list[tuple[str, pl.DataFrame]] = []
+        files: list[FileRead] = []
+        for name, source in _sources(pattern, config):
+            data = source()
+            frame = _read_file(data, name, config)
+            check_output_column(frame, config["file_column"], "file_column", replace=None)
+            frames.append((name, frame))
+            files.append(file_read(name, data, frame.height))
+        return Ports({"rows": stacked_files(_TOOL, frames, config["file_column"])}, files_read=files)
+
+
+def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
+    """Each file the pattern matches, by the name it is shown by, with a way to read its bytes."""
+    if is_remote(pattern):
+        found = matching_objects(_TOOL, "paths_matching", pattern, config)
+        return [
+            (name, lambda key=one.key: read_bytes(_TOOL, "paths_matching", object_address(pattern, key), config))
+            for name, one in found
+        ]
+    return [(name, path.read_bytes) for name, path in matching_files(_TOOL, "paths_matching", pattern)]
+
+
+def _read_file(data: bytes, name: str, config: Mapping[str, Any]) -> pl.DataFrame:
+    """One file's bytes read as the settings say. ``name`` is how the file is named in a refusal."""
+    document = _document(data, name)
+    records = _records(document, config["records_at"], config["key_column"], name)
+    if not records and not config["allow_empty"]:
+        raise ConfigError(
+            f"{_TOOL} found no records in '{name}'. If none is a correct answer, set allow_empty: true and list "
+            "every column in column_types"
+        )
+    return records_frame(_TOOL, records, config["column_types"] or [], config["allow_empty"], source="file")
+
+
+def _document(data: bytes, name: str) -> Any:
+    """The file read as JSON, or a refusal naming the file and what is wrong, with the line and column."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ConfigError(
+            f"{_TOOL} cannot read '{name}': it is not UTF-8 text (byte {error.start} is not valid). Save the "
+            "file as UTF-8"
+        ) from None
+    try:
+        return parse(text, unique_keys=True)
+    except json.JSONDecodeError as error:
+        raise ConfigError(
+            f"{_TOOL} cannot read '{name}': it is not valid JSON. {error.msg} at line {error.lineno}, column "
+            f"{error.colno}"
+        ) from None
+    except RepeatedKey as error:
+        raise ConfigError(
+            f"{_TOOL} cannot read '{name}': one object names the key {error.key!r} twice, and reading it would "
+            "keep only the last. Correct the file so each key appears once"
+        ) from None
+    except ValueError as error:
+        raise ConfigError(f"{_TOOL} cannot read '{name}': {error}") from None
+    except RecursionError:
+        raise ConfigError(f"{_TOOL} cannot read '{name}': it is nested too deeply to read") from None
+
+
+def _records(document: Any, records_at: str | None, key_column: str | None, name: str) -> list[Any]:
+    """The records in one file: a list of objects, or an object of objects read with ``key_column``."""
+    if records_at is None:
+        found, place = document, f"'{name}'"
+    else:
+        present, found = found_at(document, records_at)
+        if not present:
+            has = ", ".join(document) if isinstance(document, dict) else kind_of(document)
+            raise ConfigError(f"{_TOOL} found no {records_at!r} (records_at) in '{name}'; the file has: {has}")
+        place = f"records_at {records_at!r} in '{name}'"
+    if isinstance(found, list):
+        if key_column is not None:
+            raise ConfigError(
+                f"{_TOOL} has key_column {key_column!r}, but the records at {place} are a list, which has no "
+                "keys. Leave key_column out"
+            )
+        for index, record in enumerate(found):
+            if not isinstance(record, dict):
+                raise ConfigError(
+                    f"{_TOOL} found {kind_of(record)} as record {index + 1} at {place}; each record must be an object"
+                )
+        return found
+    if isinstance(found, dict) and key_column is not None:
+        return _keyed_records(found, key_column, place)
+    if isinstance(found, dict):
+        keys = ", ".join(found)
+        if found and all(isinstance(value, dict) for value in found.values()):
+            raise ConfigError(
+                f"{_TOOL} found an object of objects at {place} (keys: {keys}), not a list of records. To read "
+                "each inner object as a row, name the column its key goes in with key_column"
+                + ("; or name where the list is in records_at" if records_at is None else "")
+            )
+        hint = ". Name where the list is in records_at" if records_at is None else ""
+        raise ConfigError(f"{_TOOL} found an object at {place}, not a list of records{hint}; the object has keys: {keys}")
+    raise ConfigError(f"{_TOOL} found {kind_of(found)} at {place}, not a list of records")
+
+
+def _keyed_records(found: Mapping[str, Any], key_column: str, place: str) -> list[dict[str, Any]]:
+    """Each inner object as a record, with its key first under ``key_column``, in the file's order."""
+    records: list[dict[str, Any]] = []
+    for number, (key, inner) in enumerate(found.items(), start=1):
+        if not isinstance(inner, dict):
+            raise ConfigError(
+                f"{_TOOL} found {kind_of(inner)} under key {key!r} at {place}; with key_column each value must "
+                "be an object, one record"
+            )
+        for field in flattened(_TOOL, inner, number):
+            if field == key_column or field.startswith(key_column + ".") or key_column.startswith(field + "."):
+                raise ConfigError(
+                    f"{_TOOL} key_column {key_column!r} clashes with field {field!r} of record {key!r} at {place}; "
+                    "name the key column something no record has"
+                )
+        records.append({key_column: key, **inner})
+    return records
+
+
+@contextmanager
+def _write_example(target: str, data: bytes) -> Iterator[None]:
+    """Write the file an example reads into the example's scratch folder."""
+    scratch_path(target).write_bytes(data)
+    yield
+
+
+_INVOICES: Final[bytes] = (
+    b'{"data": [\n'
+    b'  {"invoice": "INV-1", "partner": {"name": "Partner A"}, "amount": 1234.56},\n'
+    b'  {"invoice": "INV-2", "partner": {"name": "Partner B"}, "amount": 100.1}\n'
+    b"]}\n"
+)
+
+_MANIFEST: Final[bytes] = (
+    b"{\n"
+    b'  "prior.xlsx": {"source": "Report_v27.xlsx", "sha256": "ab12"},\n'
+    b'  "current.xlsx": {"source": "Report_v28.xlsx", "sha256": "cd34"}\n'
+    b"}\n"
+)
+
+
+def _list_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="read a list of records",
+        configuration={
+            "path": _EXAMPLE_LIST_PATH,
+            "records_at": "data",
+            "column_types": [{"column": "amount", "type": "Decimal", "places": 2}],
+        },
+        explanation="The records sit under 'data'. The nested name becomes the column 'partner.name', and the "
+        "amount is read as an exact Decimal from the digits the file wrote.",
+        inputs=Ports({}),
+        outputs=Ports(
+            {
+                "rows": pl.DataFrame(
+                    {
+                        "invoice": ["INV-1", "INV-2"],
+                        "partner.name": ["Partner A", "Partner B"],
+                        "amount": pl.Series([Decimal("1234.56"), Decimal("100.10")], dtype=pl.Decimal(38, 2)),
+                    }
+                )
+            }
+        ),
+        check_row_order=True,
+        setup=lambda: _write_example(_EXAMPLE_LIST_PATH, _INVOICES),
+    )
+
+
+def _manifest_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="read an object of objects, keyed by file name",
+        configuration={"path": _EXAMPLE_MANIFEST_PATH, "key_column": "file"},
+        explanation="Each inner object becomes a row, in the file's order. Its key, the file name, goes in the "
+        "column 'file', named by key_column.",
+        inputs=Ports({}),
+        outputs=Ports(
+            {
+                "rows": pl.DataFrame(
+                    {
+                        "file": ["prior.xlsx", "current.xlsx"],
+                        "source": ["Report_v27.xlsx", "Report_v28.xlsx"],
+                        "sha256": ["ab12", "cd34"],
+                    }
+                )
+            }
+        ),
+        check_row_order=True,
+        setup=lambda: _write_example(_EXAMPLE_MANIFEST_PATH, _MANIFEST),
+    )
+
+
+REGISTRY.register(ReadJson())

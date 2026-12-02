@@ -301,7 +301,7 @@ class TestEvidence:
 
 def test_the_records_are_json_numbers_exactly_as_the_body_wrote_them() -> None:
     # The body is parsed with Decimal, so the text a declared column reads is the text the server sent.
-    from dantron_etl.tools.get_api import _as_text
+    from dantron_etl.tools._json_records import _as_text
 
     assert _as_text(json.loads("1.10", parse_float=Decimal)) == "1.10"
     assert _as_text(json.loads("1E+2", parse_float=Decimal)) == "100"

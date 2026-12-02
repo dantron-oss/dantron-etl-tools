@@ -103,6 +103,15 @@ test refuses an entry with a part missing. The manual's list (section 4.2) is ch
   real-looking id. The namespace is read from the file and checked with the same `uuid` library before
   any row.
 
+- **`fill()` fills a template in one pass.** Replacing one placeholder after another would let a value
+  that holds `{b}` be filled again by the next pair. So the template is cut into pieces (`{{`, `}}`,
+  a `{name}`, a run of text), each piece is swapped for what it stands for, and the pieces are joined
+  again, on whole columns a batch at a time. A placeholder left unfilled would read as finished text in
+  a report, so it is refused: when the file loads for a template written there, and per row, as
+  `parse_date()` refuses text it cannot read, for a template from a column. A brace on its own is
+  refused with it, as Python's `str.format` refuses one. Nulls follow `concat()`: a sentence with a
+  missing part is a different sentence, so the answer is null and shows in a count.
+
 ## Rounding like a spreadsheet: 15 significant digits
 
 Owner's ruling (2026-11-18, finding C-03): `round()` takes halves away from zero, like Excel, on the

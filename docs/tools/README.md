@@ -2,7 +2,7 @@
 
 # The tools
 
-38 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
+39 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
 
 The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <tool>`.
 
@@ -15,6 +15,7 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 | [`list_to_rows`](list_to_rows.md) | Make a table from a list: one row per item, from a run setting or typed text. |
 | [`read_csv`](read_csv.md) | Read a CSV or other delimited text file into a table. |
 | [`read_excel`](read_excel.md) | Read a sheet of an Excel workbook into a table, or stack several matching sheets. |
+| [`read_json`](read_json.md) | Read a JSON file into a table, one row per record. |
 | [`read_table`](read_table.md) | Read the rows of one database table: every row, or only those a condition keeps. |
 
 ## preparation

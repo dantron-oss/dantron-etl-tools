@@ -7,6 +7,45 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-02
+
+A new tool, read_json (39 tools now), a `fill()` function for text, error cells read on purpose, and
+more control over templates and hidden columns.
+
+### Added
+
+- **Read a JSON file with `read_json`.** It reads one `.json` file, or every file a pattern
+  matches, on disk or in S3, one row per record, the way `get_api` reads JSON: `records_at`, nested
+  keys as columns with dots, lists kept as their text, and an exact `Decimal` from `column_types`. An
+  object of objects, such as a manifest keyed by file name, is read with `key_column: file`, one row
+  per key, in the file's order. Invalid JSON is refused, naming the file, line and column, and so is
+  a key named twice in one object. The saved run records each file's SHA-256.
+- **Fill placeholders in text with `fill()`.** `fill('Fee is {pct} of {base}', 'pct', [pct_text],
+  'base', [base_label])` gives "Fee is 15% of revenue". Every placeholder must be filled: a template
+  written in the file is checked when it loads, and one read from a column stops the step on a row it
+  cannot fill, naming the placeholder and the rows. `{{` and `}}` write a brace. Values must be text;
+  use `format_number()` for figures. A null gives null, as `concat()` does.
+- **read_excel `error_cells: empty | text | refuse`** says what a cell holding an error value such
+  as #N/A reads as: empty (the default, as before), its error text, or a refusal at the first one.
+  Error cells are found in `.xlsx` workbooks only.
+- **write_excel `accept_template_losses`** lists, by name, what a filled template tab may lose, such
+  as `threaded_comments`. A listed kind is dropped instead of refused, and the run's note says what
+  was dropped. Formulas that spill cannot be accepted.
+- **write_excel `hidden_columns`** hides written columns on a sheet entry or a block. Each column
+  keeps its width and its cells.
+
+### Changed
+
+- **read_excel notes error cells it reads as empty**, counted by column. The values are unchanged.
+- **Every refusal of a tab to fill names the kind of loss** to list in `accept_template_losses`.
+- **write_excel says how to round a Decimal that is too long for a cell**: the refusal suggests
+  `round([column], N)` in a step before it, or says when rounding cannot help.
+
+### Fixed
+
+- **`template_values_only` no longer refuses a formula whose saved result is empty text**, such as
+  `=IF(A1>0,"",1)`. It is written as an empty cell. A formula with no saved result is still refused.
+
 ## [0.19.1] - 2026-12-02
 
 S3 for an account that may use only one folder of a bucket.
@@ -983,7 +1022,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.4...v0.19.0
 [0.18.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.3...v0.18.4

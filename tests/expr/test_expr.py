@@ -311,6 +311,10 @@ class TestTheFunctionTable:
             problems.append("is variadic, so it must list exactly one argument for all of them to meet")
         if function.optional and (function.variadic or function.optional >= len(function.params)):
             problems.append("leaves out more arguments than it has, or is variadic, so cannot say which")
+        if function.repeats and (
+            function.variadic or function.optional or not 0 < function.repeats < len(function.params)
+        ):
+            problems.append("repeats a group of arguments, so it needs one argument before the group, and no other shape")
         if function.result != "common" and not isinstance(function.result, Family):
             problems.append(f"gives {function.result!r}, which is neither a family nor 'common'")
         if function.result == "common" and not all(
@@ -728,6 +732,10 @@ class TestSecurity:
 
         ``today`` is the first that takes no argument. It gives the run's date, never a clock's,
         so the same file still gives the same figures for the same date.
+
+        ``fill`` is the first whose arguments come in pairs after the first: a template of text,
+        then a placeholder name and its value for each placeholder. It arrived because a sentence
+        built with concat() from six pieces hides the sentence; a template keeps it readable.
         """
         assert isinstance(ALLOWED_FUNCTIONS, frozenset)
         assert ALLOWED_FUNCTIONS == {
@@ -774,6 +782,7 @@ class TestSecurity:
             "concat",
             "format_number",
             "uuid5",
+            "fill",
         }
         # A column is written [name]; 'col' is an internal rewrite target, not a documented function.
         assert "col" not in ALLOWED_FUNCTIONS
@@ -884,6 +893,10 @@ DTYPE_SWEEP_TEMPLATES: tuple[str, ...] = (
     # itself by raising, and this is the only place that asks whether it gets that far. The
     # namespace is written out because the constant it comes from is defined further down.
     "uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', {c})",
+    # fill() reaches its values through a batch of whole columns, not a kernel, so a dtype that got
+    # that far would not announce itself; this asks whether the template and a value are checked first.
+    "fill({c}, 'a', 'x')",
+    "fill('{{a}}', 'a', {c})",
     "coalesce({c}, 'Z')",
     "coalesce({c}, 0)",
     "coalesce({c}, [code])",
@@ -1230,6 +1243,8 @@ TEXT_OPERATION_TEMPLATES: tuple[str, ...] = (
     "concat({c}, 'x')",
     "concat({c}, [code])",
     "uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', {c})",
+    "fill('<{{a}}>', 'a', {c})",
+    "fill({c}, 'a', 'x')",
     "{c} = 'Beta'",
     "{c} != 'Beta'",
     "{c} < 'Beta'",
