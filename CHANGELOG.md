@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-12-02
+
+Templates with pivot caches: each cache linked to its own rows, and pivot rows copied instead of read,
+so a large template fills about ten times faster.
+
 ### Fixed
 
 - **A workbook with several pivot caches links each cache to its own rows.** Since pivot support
@@ -1189,7 +1194,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.2...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...HEAD
+[0.20.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.2...v0.20.3
 [0.20.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...v0.20.0
