@@ -112,6 +112,7 @@ than the one you are editing. If anything looks impossible, run
 | `rules.py` | Resolving `${rules.*}` references in a step's configuration. |
 | `renames.py` | The one table of names retired in a release and what each is now called. The loader's refusals and the migration read it. |
 | `migrate.py` | `python -m dantron_etl.migrate`: rewrites old pipeline and rules files to the current names by editing their text, so comments and layout survive. |
+| `repair_pivots.py` | `dantron-etl repair-pivots`: relinks each pivot cache in an existing .xlsx to its own records part, which openpyxl's save (and this library before 0.20.3) linked to the first cache's. Edits only the links, byte for byte otherwise; never through openpyxl; refuses what it cannot match for certain. |
 | `loader.py` | `read_pipeline` and `load_pipeline`. Every refusal that can happen before a frame exists: duplicate ids, unknown tools, bad edges, cycles, bad config, unresolved `${rules.*}`, dead-end steps, bad containers. |
 | `walk.py` | Works out a run before it starts: which steps `until=` and `cached=` leave to walk, the frames handed in, and when each frame can be freed. |
 | `trace.py` | What a run leaves behind: `StepEvent`, `PipelineTrace`, `CachedFrame`, and the failures that carry a partial trace. |
