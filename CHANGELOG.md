@@ -7,6 +7,16 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **S3 works for an account kept to one folder of a bucket.** S3 answers a question about a missing
+  file with 'access denied' when the account may not list the whole bucket, so writing a new file
+  under such an account was refused before anything was written. The check now lists the file's own
+  name, which needs only that folder: a new file is written, an existing one is found, and a file
+  outside the folder is still refused.
+- **The list of what a real run will write shows an S3 address as written**, not joined onto the
+  project folder as a local path.
+
 ## [0.19.0] - 2026-12-02
 
 Getting data in from web APIs and in and out of Amazon S3: a new tool, get_api (38 tools now), and

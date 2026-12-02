@@ -474,19 +474,20 @@ class TestAwsErrors:
         assert "111111111111" not in message and "someone" not in message
 
     @pytest.mark.parametrize(("bucket_there", "said"), [(False, "there is no such bucket"), (True, "found no file at")])
-    def test_a_bare_not_found_asks_the_bucket_so_a_missing_bucket_is_not_called_a_missing_file(
+    def test_a_bare_not_found_lists_the_key_so_a_missing_bucket_is_not_called_a_missing_file(
         self, monkeypatch: pytest.MonkeyPatch, bucket_there: bool, said: str
     ) -> None:
-        """S3 answers a HEAD request with a bare 404 for a missing key and a missing bucket alike."""
+        """S3 answers a HEAD request with a bare 404 for a missing key and a missing bucket alike; listing
+        the key tells them apart, and needs only the key's own folder."""
 
         class Client:
             def head_object(self, **kwargs: Any) -> Any:
                 raise client_error("404")
 
-            def head_bucket(self, **kwargs: Any) -> Any:
+            def list_objects_v2(self, **kwargs: Any) -> Any:
                 if not bucket_there:
-                    raise client_error("404")
-                return {}
+                    raise client_error("NoSuchBucket")
+                return {"KeyCount": 0}
 
         monkeypatch.setattr(_s3, "_client", lambda *args: Client())
         assert said in refused(ConfigError, "read_csv", {}, {"path": "s3://b/in/a.csv"})
