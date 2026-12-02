@@ -30,6 +30,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].value_width` | number | optional |  | With 'kind: fields': the width of the value column, in characters. |
 | `sheets[].first` | boolean | optional |  | Set true to put this tab first in the workbook, before any template tab. |
 | `sheets[].sheet_name_from` | string | optional |  | Write one tab per value of this column: each value takes the place of the '*' in 'sheet'. The column is not written. |
+| `sheets[].sheet_name_from_port` | object | optional |  | Take the tab's name from another port, so the tab is named even in a run where its own port has no rows: one value takes the place of the '*' in 'sheet'. |
+| `sheets[].sheet_name_from_port.port` | string | required |  | The port holding the name. |
+| `sheets[].sheet_name_from_port.column` | string | required |  | Its text column holding the name. |
 | `sheets[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
 | `sheets[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
 | `sheets[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
@@ -214,6 +217,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
 | `sheets[].notes_width` | number | optional |  | On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100. |
+| `sheets[].paragraph_heights` | string | optional | `estimate`, `auto` | On a notes tab: 'estimate' (left out) stores a height for each wrapped paragraph, counted by characters; 'auto' stores none, so the spreadsheet fits each row to its text. |
 | `sheets[].overflow` | object | optional |  | With 'streaming': rows past the most a tab holds go on to new tabs, such as {sheet: 'Ledger *', start: 2}. Left out, too many rows stop the run. |
 | `sheets[].overflow.sheet` | string | required |  | The name of each new tab, with one '*' for its number, such as 'Ledger *'. |
 | `sheets[].overflow.start` | integer | optional |  | The number the first new tab gets. Left out, 2. |
@@ -623,6 +627,7 @@ More on some settings:
 - 'first: true' puts a tab before every other, template tabs included.
 - 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
 - A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
+- 'sheet_name_from_port' names one tab from another port: {port: labels, column: month} with sheet 'Billed in *' gives 'Billed in Nov'. The tab is named even in a run where its own port has no rows, so with allow_empty it is written with headings only, never left out. The port must give exactly one name; with file_name_from, a port carrying that column gives each workbook its own. One port may name several tabs.
 - 'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a reader sees where a figure comes from. The flow still works out every figure.
 - A formula rule is of one kind. The commonest: 'value' is a formula over the same row in the expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of another table in the workbook over its rows whose 'match' columns equal this row's: =SUMIFS(...).
 - Each formula is worked out on the rows written, as a spreadsheet would, and the step is refused, naming the row, when it gives another figure than the flow's, by more than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's figure even after a spreadsheet recalculates it.
@@ -674,6 +679,7 @@ More on some settings:
 - 'columns_after_previous' puts a block's headings in the same row as the table before it, that many blank columns right of its last column, so a grid that is wider in one workbook pushes the block further right there. A block takes exactly one of 'at', 'gap_after_previous' and 'columns_after_previous'. Its title rows and band go above its headings, and must fit above that row.
 - 'orientation: columns' writes a table turned: its column names down the first column, as headings, and each row of the port in the next column along. Formats by column or type still apply to that field's cells; 'header' and 'header_styles' style the heading column, 'body' and 'cell_styles' the values, and 'heading_labels' change the headings.
 - A turned table refuses what assumes rows under a heading row: 'table', 'autofilter', 'formulas', 'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', 'drop_empty_columns', 'headings: false', a header 'height', and a format or cell style with 'when'. A formula elsewhere naming a turned table is refused too.
+- On a notes tab, 'paragraph_heights: auto' stores no height for the paragraph rows, so the spreadsheet fits each wrapped row to its text when it opens the file; left out ('estimate'), each wrapped row stores a height counted by characters, for programs that do not fit rows. A style's 'row_height' and the tab's 'row_height' still apply either way.
 - 'fit_min_width' is the least width 'fit_widths' gives a column. 'notes_width' sets a notes tab's column width, 100 when left out, and the paragraph heights follow it.
 - A named text style may set 'row_height' in 'text_styles': every row written in that style (title rows, fixed cells, paragraphs and labels) is at least that many points high. 'header: {height: 30}' makes the heading row at least 30 points high.
 - 'header_band' may take a 'style' of its own for the band row, in place of the headings' look. With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so the band row reads as one bar.

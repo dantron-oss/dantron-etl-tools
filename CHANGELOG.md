@@ -7,6 +7,21 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-02
+
+Two layout gaps found while rebuilding real workbooks on 0.18.0.
+
+### Added
+
+- **A tab named from another port.** `sheet_name_from_port: {port, column}` fills the `*` in a tab's
+  name from one value in another port, such as `Billed in *` and a month label made in the flow.
+  The tab is named even in a month when its own port has no rows, so with `allow_empty` it is
+  written with headings only instead of being left out. With `file_name_from`, a names port carrying
+  that column gives each workbook its own name.
+- **Leave a notes tab's row heights to the spreadsheet.** `paragraph_heights: auto` on a notes tab
+  stores no height for its paragraph rows, so a spreadsheet fits each wrapped row to its text when
+  it opens the file. Left out, the counted estimate is stored as before.
+
 ## [0.18.0] - 2026-12-02
 
 What the writers still lacked to lay out every invoice, statement and workbook without a script:
@@ -877,7 +892,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0

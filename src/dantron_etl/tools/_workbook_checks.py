@@ -139,6 +139,11 @@ def validate_layout(entry: Mapping[str, Any]) -> None:
             f"write_excel was given 'notes_width' on tab {sheet!r}, which is not a notes tab; it sets the width of a "
             f"notes tab's paragraphs. Use 'widths' for a table's columns."
         )
+    if entry.get("paragraph_heights") is not None:
+        raise ConfigError(
+            f"write_excel was given 'paragraph_heights' on tab {sheet!r}, which is not a notes tab; it decides how a "
+            f"notes tab's paragraph rows get their height. Use 'row_height' for a table's rows."
+        )
 
     floor = entry.get("fit_min_width")
     if floor is not None:

@@ -6617,6 +6617,18 @@
                 "required": false,
                 "type": "object"
               },
+              "paragraph_heights": {
+                "default": null,
+                "enum": [
+                  "estimate",
+                  "auto"
+                ],
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "string"
+              },
               "port": {
                 "default": null,
                 "enum": null,
@@ -6798,6 +6810,34 @@
                 "non_empty": true,
                 "required": false,
                 "type": "string"
+              },
+              "sheet_name_from_port": {
+                "default": null,
+                "enum": null,
+                "fields": {
+                  "column": {
+                    "default": null,
+                    "enum": null,
+                    "fields": null,
+                    "items": null,
+                    "non_empty": true,
+                    "required": true,
+                    "type": "string"
+                  },
+                  "port": {
+                    "default": null,
+                    "enum": null,
+                    "fields": null,
+                    "items": null,
+                    "non_empty": true,
+                    "required": true,
+                    "type": "string"
+                  }
+                },
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "object"
               },
               "tab_colour": {
                 "default": null,
