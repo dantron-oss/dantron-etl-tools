@@ -57,7 +57,8 @@ from ._api_landing import (
 )
 from ._csv_text import csv_frame
 from ._declared_types import validate_column_types
-from ._files import file_read, stacked_files
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
+from ._files import MAKE_FOLDERS, make_folders_field, file_read, stacked_files
 from ._http import (
     Client,
     Response,
@@ -448,6 +449,8 @@ class GetApi:
                 description="With 'land_to': true replaces answers already landed in the folder.",
                 default=False,
             ),
+            MAKE_FOLDERS: make_folders_field("land_to"),
+            PERMISSIONS: permissions_field("the landed answers, landing.json and the manifest"),
             "replay_from": ConfigField(
                 type="string",
                 description="A folder answers were landed in. The rows are read from its files, checked against "
@@ -574,6 +577,13 @@ class GetApi:
                 "before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name "
                 "ending in .json or .csv as 'format' says; two requests naming one file are refused before "
                 "any request.",
+                "The 'land_to' folder is made when the folder it goes in exists. With make_folders: true, every "
+                "missing folder above it is made too, once every answer has come back, just before the first is saved.",
+                OWNER_ONLY_NOTE,
+                "permissions: owner_only is used only with 'land_to'. The folder it makes is the owner's alone too. "
+                "A folder already there keeps its permissions, and so do folders make_folders makes above it; the "
+                "landed answers, landing.json and the manifest are the owner's alone either way. It is refused "
+                "with an 's3://' land_to, where the bucket's policy decides.",
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
                 "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
@@ -630,6 +640,8 @@ class GetApi:
                 "max_rows": "For example 1048575.",
                 "land_to": "For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.",
                 "land_name": "For example 'rates.json'.",
+                MAKE_FOLDERS: "Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on "
+                "a period's first run.",
                 "replay_from": "For example 'landed/${rules.period}/rates', the folder a run landed in.",
                 **storage_field_help(writes=True),
             },
@@ -835,6 +847,7 @@ def _check_plan_settings(config: Mapping[str, Any]) -> None:
 
 def _check_landing_settings(config: Mapping[str, Any]) -> None:
     """Refuse landing and replay together, a landing setting without a folder, a bad name, and storage left unused."""
+    refuse_owner_only_on_windows(_TOOL, config)
     land_to, replay_from = config["land_to"], config["replay_from"]
     if land_to is not None and replay_from is not None:
         raise ConfigError(
@@ -843,6 +856,10 @@ def _check_landing_settings(config: Mapping[str, Any]) -> None:
     if land_to is None:
         if config["overwrite"]:
             raise ConfigError(f"{_TOOL} takes 'overwrite' only with 'land_to', the folder answers are landed in")
+        if config.get(MAKE_FOLDERS):
+            raise ConfigError(f"{_TOOL} takes '{MAKE_FOLDERS}' only with 'land_to', the folder answers are landed in")
+        if config.get(PERMISSIONS) is not None:
+            raise ConfigError(f"{_TOOL} takes '{PERMISSIONS}' only with 'land_to', the folder answers are landed in")
         if config["land_name"] is not None and replay_from is None:
             raise ConfigError(
                 f"{_TOOL} takes 'land_name' only with 'land_to', the folder answers are landed in, or 'replay_from'"

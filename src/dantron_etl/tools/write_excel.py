@@ -37,18 +37,23 @@ from ._spreadsheet import (
     unsupported_dtype_reason,
 )
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
-from ._files import refuse_to_overwrite, require_output_folder
+from ._files import MAKE_FOLDERS, MAKE_FOLDERS_HELP, make_folders_field, refuse_to_overwrite, require_output_folder
 from ._per_value import (
     CLEAR_MATCHING_FILES,
     EXCEPT_MATCHING,
     EXCEPT_MATCHING_HELP,
     EXCEPT_MATCHING_NOTE,
     FILE_NAME_FROM,
+    FILE_NAME_PORT,
+    FILE_NAME_PORT_HELP,
+    FILE_NAME_PORT_NOTE,
     check_except_matching,
+    check_file_name_port,
     check_folder,
     check_path,
     clear,
     except_matching_field,
+    file_name_port_field,
     fits,
 )
 from ._storage import (
@@ -221,6 +226,10 @@ class WriteExcel:
             port = source.get("port") if isinstance(source, dict) else None
             if isinstance(port, str) and port and port not in ports:
                 ports.append(port)
+        # The port of one row that names the file may be a table's port, or one read only for the name.
+        naming = config.get(FILE_NAME_PORT)
+        if isinstance(naming, str) and naming and naming not in ports:
+            ports.append(naming)
         return tuple(ports)
 
     def config_template(self) -> Mapping[str, ConfigField]:
@@ -546,10 +555,13 @@ class WriteExcel:
             FILE_NAME_FROM: ConfigField(
                 type="string",
                 description="Write one workbook per value of this column: each value takes the place of "
-                "the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook.",
+                "the '*' in 'path'. Every sheet entry's port must carry it, unless 'file_name_port' names the one "
+                "port to read it from. Left out, one workbook.",
                 required=False,
                 default=None,
             ),
+            FILE_NAME_PORT: file_name_port_field(),
+            MAKE_FOLDERS: make_folders_field(),
             "text_styles": ConfigField(
                 type="object",
                 description="Changes to the named text styles of title rows, notes and labels, for this workbook: "
@@ -960,6 +972,11 @@ class WriteExcel:
                 EXCEPT_MATCHING_NOTE,
                 "With file_name_from, a port with no rows writes no workbook, and needs allow_empty on "
                 "its sheet entry.",
+                FILE_NAME_PORT_NOTE,
+                "With file_name_port, every tab is written whole into the one workbook. The naming port may be a "
+                "sheet entry's port too, written without the naming column, or a port read only for the name.",
+                "The folder of 'path' must already exist, unless make_folders is true: then it is made after "
+                "every check has passed, just before the workbook is saved.",
                 "'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with "
                 "sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The "
                 "columns to its right move left. A rule names a type, such as {type: Float64} for every quarter "
@@ -1022,8 +1039,10 @@ class WriteExcel:
                 "written, so 'path' may not name the same address.",
             ),
             field_help={
-                "path": "For example 'output/monthly_report.xlsx'. The folder must already exist.",
+                "path": "For example 'output/monthly_report.xlsx'. The folder must already exist, unless make_folders is true.",
                 EXCEPT_MATCHING: EXCEPT_MATCHING_HELP,
+                FILE_NAME_PORT: FILE_NAME_PORT_HELP,
+                MAKE_FOLDERS: MAKE_FOLDERS_HELP,
                 "sheets": "For example {port: summary, sheet: Summary}. Each port named here becomes "
                 "an input of this step.",
                 "overwrite": "Set it to true for a flow that runs again and again: without it, the "
@@ -1169,9 +1188,10 @@ class WriteExcel:
             )
 
         column = config.get(FILE_NAME_FROM)
+        check_file_name_port("write_excel", config)
         check_path("write_excel", path, column)
         check_except_matching("write_excel", path, config)
-        require_output_folder("write_excel", path)
+        require_output_folder("write_excel", path, make=bool(config.get(MAKE_FOLDERS)))
         template = config["template"]
         _refuse_template_settings(config)
         # Read only when a setting asks about the template's tabs: a plain run opens the template once.
@@ -1640,8 +1660,12 @@ def _placed(tab: Tab) -> list[Any]:
 
 
 def _as_written(config: Mapping[str, Any], entry: Mapping[str, Any], frame: pl.DataFrame, keep_when: bool = False) -> pl.DataFrame:
-    """A port's rows less the columns that name a file or a tab, and, unless kept, the ones that pick styled rows."""
-    naming = [name for name in (config.get(FILE_NAME_FROM), entry.get(SHEET_NAME_FROM)) if name is not None]
+    """A port's rows less the columns that name a file or a tab, and, unless kept, the ones that pick styled rows.
+
+    With 'file_name_port', only that port loses the column that names the file; every other port is written whole.
+    """
+    file_column = config.get(FILE_NAME_FROM) if config.get(FILE_NAME_PORT) in (None, entry["port"]) else None
+    naming = [name for name in (file_column, entry.get(SHEET_NAME_FROM)) if name is not None]
     frame = frame.drop([name for name in naming if name in frame.columns])
     return frame if keep_when else written_columns(entry, frame)
 

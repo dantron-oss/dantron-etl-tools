@@ -307,7 +307,10 @@ Capabilities that each replace a shape you would otherwise build badly:
   Every check comes before anything is copied, and a file that changes while it is landed stops the
   run. A folder whose manifest another step wrote is refused, even with `overwrite: true`; give this
   step its own with `manifest: files.json`. Not a script that copies the files, whose copy no step
-  records.
+  records. Landed files hold the source's data: `permissions: owner_only`, on `land_files` and on
+  get_api with `land_to`, makes the landing folder the step makes the owner's alone (0700) and
+  every file it lands, the manifest and `landing.json` too (0600). A folder already there keeps its
+  permissions, and so do folders `make_folders` makes above it. Refused on Windows and for `s3://`.
 - **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
   to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
   each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of
@@ -339,6 +342,12 @@ Capabilities that each replace a shape you would otherwise build badly:
   step's (another step's backups, say) are listed in `except_matching: ['report_*_backup.xlsx']`:
   they are never counted as left over and never removed, and a value that would give such a name
   is refused. Not one write step per region, which goes stale the week a region is added.
+- **One file named after a value the rows do not carry** (one workbook named by the month) —
+  `file_name_from: file_name` with `file_name_port: period`, a port of exactly one row, on
+  `write_excel`, `write_csv` or `write_pdf`, and a `*` in `path` (`output/ledger_*.xlsx`). The name
+  is read from that row only; the other ports are written whole and need not carry the column.
+  Zero rows or several are refused before anything is written, and every folder rule of
+  `file_name_from` still applies. Not a cross join adding the column to every port.
 - **A tab of hundreds of thousands of rows** — `write_excel` with `streaming: true`. Rows are
   written a slice at a time, so memory stays flat, and the cells are the same as without it. Add
   `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
@@ -1145,7 +1154,10 @@ Each of these has caught a real pipeline.
   reason upstream looks exactly like a quiet month. Allowed, a file is written with its header and
   a tab with its headings.
 - **A file writer is checked against the disk when the pipeline loads.** The folder of its `path`
-  must already exist. A file already at `path` is refused unless the step says it may be replaced,
+  must already exist, unless the step says `make_folders: true` (`write_csv`, `write_excel`,
+  `write_pdf`; on `get_api` and `land_files` it makes the folders above `land_to` or `folder`). The
+  folder is then made after every check has passed, just before the first write, so a refused step
+  leaves no folder; an `s3://` address needs none. Not a script that makes folders first. A file already at `path` is refused unless the step says it may be replaced,
   so a flow that runs every night needs `overwrite: true` on `write_csv` and `write_excel` from its
   first night, or its second run will not load. On `write_excel` the same word also lets a sheet
   entry replace a tab of the template. To keep a template tab's own cells, pictures and formulas

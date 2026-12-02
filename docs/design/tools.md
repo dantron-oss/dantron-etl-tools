@@ -1662,6 +1662,14 @@ another step names a file the pattern fits is refused when it loads: the per-val
 that file for its own and refuse it, or remove it with `clear_matching_files`. A failure the disk
 raises while writing (a full disk) can still stop the run part way; nothing checkable is left to it.
 
+**`file_name_port` names one file from a port of one row.** A single workbook named by the month
+once took a flow 27 cross-join steps, to add the month's column to every port the step wrote. With
+`file_name_port`, the column is read from that one port, which must hold exactly one row: zero or
+several are refused before anything is written, since either would leave the name unknown. The step
+writes one file; the other ports are written whole and are not split. Everything else above still
+holds for that one name, because it is still a file the pattern claims. `write_csv` and `write_pdf`
+take the name from a port of its own; `write_excel` may also write the naming port as a tab.
+
 **`except_matching` names files in the folder that are not the step's.** Another step, or a person,
 may keep files beside the per-value files whose names fit the same pattern, such as backups:
 `out/report_*_backup.xlsx` beside `out/report_*.xlsx`. Listed in `except_matching`, those names are

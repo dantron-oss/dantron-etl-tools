@@ -509,7 +509,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each workbook. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
-| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
+| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it, unless 'file_name_port' names the one port to read it from. Left out, one workbook. |
+| `file_name_port` | string | optional |  | With 'file_name_from': a port of exactly one row whose 'file_name_from' column names the one file this step writes. The other ports need not carry the column. Left out, the column is read from the rows written, one file per value. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder 'path' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
 | `text_styles` | object | optional |  | Changes to the named text styles of title rows, notes and labels, for this workbook: such as {note: {font_colour: '#404040'}, h2: {size: 11}}. |
 | `text_styles.h1` | object | optional |  | Changes to h1. |
 | `text_styles.h1.bold` | boolean | optional |  | Bold text. |
@@ -605,8 +607,10 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 
 More on some settings:
 
-- `path`: For example 'output/monthly_report.xlsx'. The folder must already exist.
+- `path`: For example 'output/monthly_report.xlsx'. The folder must already exist, unless make_folders is true.
 - `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
+- `file_name_port`: Set it to name one file after a value the rows do not carry, such as path 'out/ledger_*.csv' with file_name_from 'file_name' and file_name_port 'period', a port of one row.
+- `make_folders`: Set it when the folder changes from run to run, such as 'out/2026-01/', so no script has to make it first.
 - `sheets`: For example {port: summary, sheet: Summary}. Each port named here becomes an input of this step.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `template`: For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. It is never written to, so the same template works again next run.
@@ -746,6 +750,9 @@ More on some settings:
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
 - except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
 - With file_name_from, a port with no rows writes no workbook, and needs allow_empty on its sheet entry.
+- file_name_port names a port holding exactly one row, such as a period's one row; its 'file_name_from' column names the one file the step writes, in place of the '*' in 'path'. The other ports are written whole and need not carry that column. Zero rows or several are refused before anything is written. The name is checked as each name of file_name_from is, and the folder too: except_matching, clear_matching_files, a matching file this run does not write, and overwrite.
+- With file_name_port, every tab is written whole into the one workbook. The naming port may be a sheet entry's port too, written without the naming column, or a port read only for the name.
+- The folder of 'path' must already exist, unless make_folders is true: then it is made after every check has passed, just before the workbook is saved.
 - 'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The columns to its right move left. A rule names a type, such as {type: Float64} for every quarter column, or one column. On a table with no rows every listed column holds nothing.
 - Where a column is left out, the width, format, style, wrap and label rules about it do nothing in that file, and a formula rule filling it is skipped there. A formula or ref that reads it is refused before any file is written, naming the file, the tab and the column. A table left with no column is refused.
 - 'hidden_columns' lists written columns to hide, such as [account_key], on a sheet entry or a block. Each hidden column is still written, keeps its width, and a reader can show it again. A name the table does not write is refused, rows or none. A column 'drop_empty_columns' leaves out of a file is not there to hide. A hidden column is hidden down the whole tab, so another table writing into that column without hiding it there is refused, naming both. Refused on a turned table.

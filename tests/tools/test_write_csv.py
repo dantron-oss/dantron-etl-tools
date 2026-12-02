@@ -590,7 +590,7 @@ class TestWriteCsvInTheCatalog:
 
         assert set(template) == {
             "path", "delimiter", "overwrite", "allow_empty", "file_name_from", "clear_matching_files", "except_matching", "permissions",
-            "aws_profile", "s3_encryption", "s3_kms_key_id",
+            "aws_profile", "s3_encryption", "s3_kms_key_id", "file_name_port", "make_folders",
         }
         assert template["allow_empty"].default is False
         assert template["path"].type == "string"
@@ -613,7 +613,9 @@ class TestWriteCsvInTheCatalog:
         tool = WriteCsv()
 
         assert isinstance(tool, Tool)
-        assert tuple(tool.input_ports) == ("rows",)
+        assert tuple(tool.input_ports) == (), "'rows', and a naming port when one is set, come from input_ports_for"
+        assert tool.input_ports_for({"path": "out.csv"}) == ("rows",)
+        assert tool.input_ports_for({"path": "out_*.csv", "file_name_from": "file", "file_name_port": "period"}) == ("rows", "period")
         assert tuple(tool.output_ports) == ("rows", "written"), "a pass-through, so a sink can sit mid-flow, and a receipt"
         assert tool.category == "output"
         assert tool.category in CATEGORIES
