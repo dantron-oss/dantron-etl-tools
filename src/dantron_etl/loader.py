@@ -9,6 +9,7 @@ the frames happen when the step runs.
 
 import difflib
 import os
+import unicodedata
 from datetime import date, datetime
 from collections.abc import Collection, Mapping
 from pathlib import Path
@@ -164,10 +165,11 @@ def _refuse_files_a_pattern_claims(resolved_steps: list[Mapping[str, Any]], tool
 
     A writer whose path holds '*' takes every file its pattern fits as its own: it refuses one it did not
     write, or removes it with clear_matching_files. Another step's file there would be lost, or stop every
-    run. Names are compared ignoring capitals, as Windows and macOS compare them.
+    run. Names are compared ignoring capitals, as Windows and macOS compare them. A path is no longer
+    claimed when every name it can take fits one of the owner's 'except_matching' entries.
     Why: docs/design/tools.md#one-file-per-value
     """
-    claims: list[tuple[str, str]] = []
+    claims: list[tuple[str, str, tuple[str, ...]]] = []
     named: list[tuple[str, str, str]] = []
     for raw in resolved_steps:
         tool = tools_by_step[raw["id"]]
@@ -176,23 +178,49 @@ def _refuse_files_a_pattern_claims(resolved_steps: list[Mapping[str, Any]], tool
             if not (spec.file_path and isinstance(value, str) and value):
                 continue
             if "*" in value and field == "path" and tool.category == "output":
-                claims.append((raw["id"], value))
+                excepts = raw["config"].get(_EXCEPT_MATCHING) or ()
+                claims.append((raw["id"], value, tuple(entry for entry in excepts if isinstance(entry, str))))
             elif not any(mark in value for mark in "*?["):
                 named.append((raw["id"], field, value))
-    for owner, pattern in claims:
+    for owner, pattern, excepts in claims:
         folder = os.path.normcase(os.path.normpath(os.path.dirname(pattern)))
         before, after = (part.casefold() for part in os.path.basename(pattern).split("*", 1))
         others = [(step, field, value) for step, field, value in named if step != owner]
-        others += [(step, "path", value) for step, value in claims if step != owner]
+        others += [(step, "path", value) for step, value, _ in claims if step != owner]
         for step, field, value in others:
             name = os.path.basename(value).casefold().replace("*", "")
             same_folder = os.path.normcase(os.path.normpath(os.path.dirname(value))) == folder
-            if same_folder and name.startswith(before) and name.endswith(after):
-                raise PipelineError(
-                    f"step {step!r} names '{value}' in config field '{field}', which fits '{pattern}', the files step "
-                    f"{owner!r} writes one per value. {owner!r} would count it as its own: refuse it as left over, or "
-                    f"remove it with clear_matching_files. Give one of the two another folder or name"
-                )
+            if not (same_folder and name.startswith(before) and name.endswith(after)):
+                continue
+            if any(_left_out(entry, os.path.basename(value)) for entry in excepts):
+                continue
+            raise PipelineError(
+                f"step {step!r} names '{value}' in config field '{field}', which fits '{pattern}', the files step "
+                f"{owner!r} writes one per value. {owner!r} would count it as its own: refuse it as left over, or "
+                f"remove it with clear_matching_files. Give one of the two another folder or name, or list "
+                f"'{os.path.basename(value)}' in {_EXCEPT_MATCHING!r} of step {owner!r}, to say it is not that step's"
+            )
+
+
+#: The setting of a one-file-per-value writer naming files that fit its path but are not its own.
+_EXCEPT_MATCHING = "except_matching"
+
+
+def _left_out(entry: str, name: str) -> bool:
+    """Whether every name ``name`` can take fits ``entry``, one of an owner's 'except_matching' entries.
+
+    ``name`` is a plain file name, or a pattern with one '*' standing for at least one character. A
+    plain name is left out when it fits the entry. A pattern q1*q2 is left out by an entry e1*e2 when q1
+    starts with e1 and q2 ends with e2, ignoring capitals; a plain entry cannot cover a pattern.
+    """
+    folded, wanted = (unicodedata.normalize("NFC", text).casefold() for text in (name, entry))
+    if "*" not in wanted:
+        return "*" not in folded and folded == wanted
+    first, last = wanted.split("*", 1)
+    if "*" in folded:
+        start, end = folded.split("*", 1)
+        return start.startswith(first) and end.endswith(last)
+    return folded.startswith(first) and folded.endswith(last) and len(folded) > len(first) + len(last)
 
 
 #: The rule a chain passes its date in, which today() must agree with.

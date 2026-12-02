@@ -3931,6 +3931,23 @@
           "required": false,
           "type": "string"
         },
+        "except_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": false,
+          "required": false,
+          "type": "array"
+        },
         "file_name_from": {
           "default": null,
           "enum": null,
@@ -4064,6 +4081,23 @@
           "non_empty": false,
           "required": false,
           "type": "boolean"
+        },
+        "except_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": false,
+          "required": false,
+          "type": "array"
         },
         "file_name_from": {
           "default": null,
@@ -10540,6 +10574,23 @@
           "non_empty": false,
           "required": false,
           "type": "boolean"
+        },
+        "except_matching": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": false,
+          "required": false,
+          "type": "array"
         },
         "file_name_from": {
           "default": null,

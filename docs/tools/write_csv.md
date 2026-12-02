@@ -22,6 +22,8 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 | `allow_empty` | boolean | default `false` |  | Set true to write a table with no rows as a file with only the header. |
 | `file_name_from` | string | optional |  | Write one file per value of this column: each value takes the place of the '*' in 'path'. Left out, one file. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
+| `except_matching` | array | optional |  | With 'file_name_from': file names that fit 'path' but are not this step's, such as ['report_*_backup.xlsx']. They are never counted as left over and never removed. Left out, every file that fits 'path' is this step's. |
+| `except_matching[]` | string | optional |  | A file name, with at most one '*'. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 | `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
 | `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
@@ -33,6 +35,7 @@ More on some settings:
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `file_name_from`: For example 'file_name', a column made in a formula step, with 'path' set to 'output/regions/*.csv'.
 - `clear_matching_files`: Set it when the folder is reused from run to run and a value can drop out, such as a region with nothing this week.
+- `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 - `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
 - `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
@@ -53,6 +56,7 @@ More on some settings:
 - Each file holds its value's rows in the order they arrived. A value that cannot name a file safely is refused before anything is written: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters.
 - Two values that differ only in capitals are refused: on Windows and macOS they are one file, and the second would overwrite the first.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A file this run writes again needs overwrite: true.
+- except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
 - With file_name_from, a table with no rows writes no file, and needs allow_empty.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
