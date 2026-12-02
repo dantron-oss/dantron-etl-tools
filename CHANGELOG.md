@@ -7,6 +7,47 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-02
+
+Chain values worked out from parameters or taken from an earlier pipeline, files read inside zip
+archives, a database connection built from parts with a read-only check, and an old bundle moved
+aside instead of refused.
+
+### Added
+
+- **A chain can work values out from its parameters.** `derived:` gives each one as an expression,
+  such as `period_end: month_end([period])`, so a period's first day, last day and label can never
+  disagree. Each may read the parameters and the derived values above it. Pipelines use them as
+  `${rules.name}`, and a derived date reaches them exactly as a date parameter does. They cannot be
+  given for a run; give the parameters they read. `today()` is refused in them.
+- **A chain can take a value from an earlier pipeline's result.** `from_pipelines:` names the
+  pipeline, the one-row file it writes, the column, and an `example` to check the chain with. Once
+  that pipeline finishes, the value is read, the derived values are worked out again, and the whole
+  chain is checked again before anything else starts. Every pipeline that uses it must run after that
+  pipeline. Zero rows, two rows or a blank value are refused. When that pipeline does not run in this
+  run, the value must be given; a file an earlier run left is never read.
+- **Read files inside zip archives.** A path can name a file inside a zip archive:
+  `sent/2026-03.zip!reports/ledger.xlsx`. `read_csv`, `read_excel` and `read_json` read it where it
+  sits, on disk or in S3, without unpacking it. A pattern such as `sent/*.zip!*.xlsx` reads every
+  matching file in every matching archive, and `list_files` lists them. A missing or damaged archive,
+  a missing or encrypted file, and a zip inside a zip are refused by name. A chain counts a read
+  inside an archive as a read of the archive.
+- **A database connection can be built from parts.** On `read_table`, `write_table` and
+  `publish_tables`, `connection` may be a Postgres address's parts: `host`, `port` and `database`
+  written or named by a variable (`host_from` ...), and `user_from` and `password_from`. The user and
+  password never sit in the file and are never shown.
+- **`read_table` can insist on a read-only login.** `require_read_only: true` stops the step, before a
+  row is read, unless the session cannot write: Postgres must report `transaction_read_only` as `on`,
+  and SQLite must be opened as `file:<path>?mode=ro`. It checks only; it never tries a write.
+- **`package_files` can keep a bundle's name.** `on_existing: move_aside` moves the old folder and its
+  zip into `_replaced_<UTC time>` beside it, then puts the new bundle in its place, all or nothing. A
+  bundle is never deleted or overwritten.
+
+### Changed
+
+- **Writers refuse a path containing `.zip!`.** A file named like `out/a.zip!b.csv` used to be written
+  as is. It is now refused, because nothing is written into an archive.
+
 ## [0.22.0] - 2026-12-02
 
 Grid formulas keyed on row and heading, files and bundles named from one row of data, folders made
@@ -1340,7 +1381,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.1...v0.22.0
 [0.21.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.5...v0.21.0
