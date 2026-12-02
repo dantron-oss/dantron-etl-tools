@@ -69,7 +69,7 @@ class TestSkipFileWhenEmpty:
     def test_last_runs_file_is_removed_not_left_standing_in(self, tmp_path: Path) -> None:
         excel({"overview": OVERVIEW, "detail": DETAIL}, pack(tmp_path / "a.xlsx"))
         config = pack(tmp_path / "a.xlsx", skip_file_when_empty="overview", overwrite=True)
-        assert excel({"overview": OVERVIEW.head(0), "detail": DETAIL}, config)[0]["status"] == "skipped"
+        assert excel({"overview": OVERVIEW.head(0), "detail": DETAIL}, config)[0]["status"] == "removed"
         assert not (tmp_path / "a.xlsx").exists()
 
     def test_without_overwrite_last_runs_file_stops_the_run_as_before(self, tmp_path: Path) -> None:

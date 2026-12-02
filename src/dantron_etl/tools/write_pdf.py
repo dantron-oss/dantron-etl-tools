@@ -31,7 +31,7 @@ from ..authoring import (
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows, write_file
 from ._files import refuse_to_overwrite, require_output_folder
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, name_key, named, split
-from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
+from ._receipts import REMOVED, SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 
 _PAGE_SIZES: Final[tuple[str, ...]] = ("letter", "a4")
 _ORIENTATIONS: Final[tuple[str, ...]] = ("portrait", "landscape")
@@ -384,6 +384,9 @@ class WritePdf:
                 "With 'file_name_from' and no rows at all there is no document to write, and the run stops, "
                 "unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and "
                 "'written' has one row: the configured path, with status 'skipped'.",
+                "Without 'file_name_from', 'allow_empty: true' writes no PDF when every port has no rows. A PDF "
+                "left at 'path' by last run is removed (it needs 'overwrite'), so it cannot stand in for this "
+                "run's, and 'written' says 'removed'; with none there, 'skipped'.",
             ),
             field_help={
                 "path": "For example 'out/invoices/*.pdf' with file_name_from: invoice_file.",
@@ -403,9 +406,8 @@ class WritePdf:
         check_path("write_pdf", path, column)
         require_output_folder("write_pdf", path)
         if column is None:
-            for name in (CLEAR_MATCHING_FILES, "allow_empty"):
-                if config[name]:
-                    raise ConfigError(f"config field '{name}' is only used with '{FILE_NAME_FROM}'")
+            if config[CLEAR_MATCHING_FILES]:
+                raise ConfigError(f"config field '{CLEAR_MATCHING_FILES}' is only used with '{FILE_NAME_FROM}'")
             refuse_to_overwrite("write_pdf", path, "overwrite", config["overwrite"])
         if not 0 <= config["margin"] <= 3:
             raise ConfigError(f"write_pdf was given 'margin' {config['margin']}; give 0 to 3 inches.")
@@ -493,6 +495,10 @@ class WritePdf:
         for path, data in documents:
             write_file(path, data, config)
         if not documents:
+            if config.get(FILE_NAME_FROM) is None and Path(config["path"]).is_file():
+                # Not written this run, so last run's document must not stand in for it.
+                Path(config["path"]).unlink()
+                return Ports({WRITTEN_PORT: receipt([(config["path"], REMOVED)])})
             return Ports({WRITTEN_PORT: receipt([(config["path"], SKIPPED)])})
         return Ports({WRITTEN_PORT: receipt([(path, WRITTEN) for path, _ in documents])})
 
@@ -531,6 +537,10 @@ def _documents(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, byte
     ports = WritePdf().input_ports_for(config)
     column = config.get(FILE_NAME_FROM)
     if column is None:
+        if config["allow_empty"] and all(inputs[port].height == 0 for port in ports):
+            # Nothing to draw this run: no document, once every column is checked.
+            _check_columns({port: inputs[port] for port in ports}, config)
+            return []
         books = [(config["path"], {port: inputs[port] for port in ports})]
     else:
         labels = {block["heading_labels_from"] for block in config["blocks"] if block.get("heading_labels_from")}

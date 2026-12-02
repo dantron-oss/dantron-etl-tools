@@ -33,7 +33,7 @@ from ..authoring import (
     require_columns,
     scratch_path,
 )
-from ._receipts import SKIPPED, WRITTEN
+from ._receipts import REMOVED, SKIPPED, WRITTEN
 
 _ON_EXISTING: Final[tuple[str, ...]] = ("refuse", "new_version")
 _PERMISSIONS: Final[tuple[str, ...]] = ("owner_only",)
@@ -113,8 +113,8 @@ class PackageFiles:
                 "document or zip opens as one; a PDF starts and ends as one; its name holds its "
                 "'must_contain' text, which catches a file left from another period; and no two files "
                 "land on one name, capitals ignored.",
-                "A row whose 'status' is 'skipped', as a writer's receipt says of a file it did not "
-                "write, is left out.",
+                "A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it "
+                "did not write, is left out.",
                 "A bundle already there is never replaced. on_existing: new_version makes the next free "
                 "'<folder>_v2', '_v3' and so on instead of stopping.",
                 "The folder is built beside its place and moved there in one step, so a refusal or a "
@@ -235,13 +235,13 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str | None,
     if "status" in files.columns:
         # A row that only makes a folder is built in the flow, not a writer's receipt, so it may have no status.
         odd = files.filter(
-            (pl.col("status").is_not_null() & ~pl.col("status").is_in([WRITTEN, SKIPPED]))
+            (pl.col("status").is_not_null() & ~pl.col("status").is_in([WRITTEN, SKIPPED, REMOVED]))
             | (pl.col("status").is_null() & ~folder_row)
         )
         if odd.height:
             raise DataError(
                 f"package_files was given a 'status' of {odd['status'][0]!r} on port 'files'; a writer's receipt says "
-                f"'{WRITTEN}' or '{SKIPPED}'",
+                f"'{WRITTEN}', '{SKIPPED}' or '{REMOVED}'",
                 offending=odd,
                 total=files.height,
             )
