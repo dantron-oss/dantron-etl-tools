@@ -7,6 +7,63 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-02
+
+Grid formulas keyed on row and heading, files and bundles named from one row of data, folders made
+when missing, landed files kept to their owner, a date written as text, and JSON keys picked by name.
+
+### Added
+
+- **A grid of SUMIFS keyed on the row and the heading.** `write_excel`'s `across` takes `match` (or
+  `match_this` and `match_other`), so each cell adds up only its row's rows under its column's
+  heading: `=SUMIFS(...,D$4,...,$A5)`. Keys match and are escaped as in `sum_from`, a weighted
+  `across` takes them in both halves, and every cell is still checked against the flow's figure.
+- **A fixed criterion on `sum_from`, `average_from` and `count_from`.** `where: {partner: Partner A}`
+  adds a criterion that is the same on every row, with a `match` or alone, such as a total beside a
+  label. Values are text, whole numbers or true/false. Text matches ignoring capitals, and `* ? ~` or
+  a leading `< > =` match only themselves. A value or column that cannot match is refused before
+  anything is written.
+- **One file named from a port of one row.** `write_csv`, `write_excel` and `write_pdf` take
+  `file_name_port: <port>` with `file_name_from`. The name comes from that port's one row, and the
+  step writes one file. The other ports need not carry the column and are not split by it. Zero rows
+  or several are refused before anything is written. Every check a per-value name gets still applies.
+- **Make a missing output folder.** `make_folders: true` on `write_csv`, `write_excel`, `write_pdf`,
+  `package_files`, `land_files` and `get_api` (`land_to`) makes the folder and any folder above it.
+  It is made only after every check has passed, just before the first write, so a refused step leaves
+  no folder. Left out, a missing folder is refused as before. An `s3://` address needs none.
+- **Landed files can be the owner's alone.** `permissions: owner_only` on `land_files`, and on
+  `get_api` with `land_to`, makes a landing folder the step makes, every landed file, the manifest and
+  `landing.json` open to the account that ran the flow alone, from the moment each is written. A
+  folder already there keeps its permissions. It is refused on Windows, for an `s3://` folder, and on
+  `get_api` without `land_to`.
+- **`package_files` can name its bundle from data.** Write `folder: out/bundles/Bundle_*` with
+  `folder_name_from: name`, and wire one row to the new `folder_name` port. No row or several rows
+  stop the run, and the name must be safe on any computer.
+- **`package_files` checks a file's name against a pattern.** A row's `must_match` is a regular
+  expression its name must match, such as `November|Nov|2026-11`. Every pattern is checked before
+  anything is copied.
+- **`format_date` writes a date as text.** `format_date([report_date], '%Y%m%d')` gives `20261130`,
+  and `'%B'` and `'%b'` give `November` and `Nov`. Names are English on every computer. A part that
+  follows the language settings, a flag such as `%-d`, or a time of day on a date is refused when the
+  file loads.
+- **Read only the keys you name from JSON records.** `get_api` and `read_json` take
+  `fields: [id, database_id]`. Each record keeps only those keys, one column each, in that order; a
+  dotted name such as `owner.name` reads a nested key. An answer that is one object holding lists of
+  objects, such as a saved report's description, is then one row. It was refused before, and still is
+  without `fields`. A named field missing from a record, or holding an object or a list of objects, is
+  refused, naming the record.
+
+### Changed
+
+- **write_csv works out its input ports from its settings**, as the other writers do, so it can read
+  a naming port. Existing pipelines load and run unchanged.
+
+### Fixed
+
+- **A write_excel lookup's key is checked as one column** when a workbook leaves columns out with
+  `drop_empty_columns`. It was read letter by letter, so a dropped key was refused later without
+  naming the workbook.
+
 ## [0.21.1] - 2026-12-02
 
 get_api reads rows given as lists, and checks the rows it read against the source's own count.
@@ -1283,7 +1340,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.1...v0.22.0
 [0.21.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.5...v0.21.0
 [0.20.5]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.4...v0.20.5

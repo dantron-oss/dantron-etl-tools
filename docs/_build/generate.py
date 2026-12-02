@@ -299,6 +299,8 @@ def _argument(parameter: Any) -> str:
         return "a quoted UUID"
     if kind == "DateFormat":
         return "a quoted date format, such as '%d/%m/%Y'"
+    if kind == "TextFormat":
+        return "a quoted format of the parts %Y %y %m %d %B %b %A %a %j %H %M %S %%, such as '%Y%m%d'"
     if kind == "PlaceholderName":
         return "a quoted name of letters, digits and underscores"
     return kind

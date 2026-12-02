@@ -33,6 +33,7 @@ from ..authoring import (
     require_columns,
     scratch_path,
 )
+from ._per_value import refuse_unsafe_file_names
 from ._receipts import REMOVED, SKIPPED, WRITTEN
 from ._storage import is_remote
 
@@ -56,17 +57,36 @@ class PackageFiles:
     output_ports = ("bundled",)
 
     def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
-        """'files', and 'readme' when the README is asked for."""
-        return ("files", "readme") if config.get("readme") is True else ("files",)
+        """'files', 'readme' when the README is asked for, and 'folder_name' when the folder is named from it."""
+        ports = ["files"]
+        if config.get("readme") is True:
+            ports.append("readme")
+        if config.get("folder_name_from") is not None:
+            ports.append(FOLDER_NAME)
+        return tuple(ports)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "folder": ConfigField(
                 type="string",
-                description="The folder to make, such as 'out/bundles/Monthly_2026-11'. Its parent must exist.",
+                description="The folder to make, such as 'out/bundles/Monthly_2026-11'. Its parent must exist, unless "
+                "make_folders is true. With folder_name_from, a '*' in its name, such as 'out/bundles/*', stands for "
+                "the name.",
                 required=True,
                 non_empty=True,
                 file_path=True,
+            ),
+            "folder_name_from": ConfigField(
+                type="string",
+                description="The column on the 'folder_name' port whose one value takes the place of the '*' in "
+                "'folder', such as a name made from the report date. The port must hold exactly one row.",
+                non_empty=True,
+            ),
+            "make_folders": ConfigField(
+                type="boolean",
+                description="Set true to make the folder, and the folders above it, when it is not there. It is made "
+                "only once every check has passed.",
+                default=False,
             ),
             "on_existing": ConfigField(
                 type="string",
@@ -103,20 +123,35 @@ class PackageFiles:
             detailed_description=(
                 "Use package_files to put a run's deliverables into one folder, ready to send: each file "
                 "copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its "
-                "'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', and "
-                "'must_contain', text its name must hold. Wire the 'written' receipts of the steps that "
-                "wrote the files into it, joined with union, so this step runs after them. A row with no "
-                "'path' and a 'folder' makes that folder in the bundle, empty."
+                "'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', "
+                "'must_contain', text its name must hold, and 'must_match', a pattern its name must match. "
+                "Wire the 'written' receipts of the steps that wrote the files into it, joined with union, so this step runs after them. A row with no "
+                "'path' and a 'folder' makes that folder in the bundle, empty. To name the bundle from data, "
+                "write 'folder' with a '*', such as 'out/bundles/*', and name a column of the 'folder_name' "
+                "port in folder_name_from."
             ),
-            examples=(_bundle_example(), _empty_folder_example()),
+            examples=(_bundle_example(), _empty_folder_example(), _named_folder_example()),
             notes=(
                 "package_files works on this computer only, for now. A 'folder' or a file on the 'files' port "
                 "that is an address in storage, such as 's3://bucket/key', is refused. Package the files "
                 "locally, then write the zip where it is needed.",
                 "Every file is checked before anything is copied: it is there and is a file; a workbook, "
                 "document or zip opens as one; a PDF starts and ends as one; its name holds its "
-                "'must_contain' text, which catches a file left from another period; and no two files "
-                "land on one name, capitals ignored.",
+                "'must_contain' text, which catches a file left from another period; it matches its "
+                "'must_match' pattern; and no two files land on one name, capitals ignored.",
+                "'must_contain' is text the file's name must hold, and 'must_match' a regular expression the "
+                "name must match somewhere in it, such as 'November|Nov|2026-11|202611'. Both compare "
+                "capitals exactly; write (?i) at the start of a pattern to ignore them. A row may have both, "
+                "and then both must hold. Every pattern is checked before anything is copied.",
+                "folder_name_from names the bundle from data: 'folder' holds one '*', in the folder's own "
+                "name, such as 'out/bundles/Bundle_*', and the one row of the 'folder_name' port gives the "
+                "text for it. No row or several rows stop the run. The text must be safe as a name on any "
+                "computer: no '/', '..', characters Windows refuses, device names such as CON, or a full "
+                "stop or space at the end. A '*' without folder_name_from is refused, and so is the "
+                "setting without a '*'.",
+                "make_folders: true makes the folder that 'folder' goes in, and the folders above it, when "
+                "they are not there. They are made only after every check has passed, so a refused step "
+                "leaves no folder behind. Left out, the folder 'folder' goes in must exist.",
                 "A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it "
                 "did not write, is left out.",
                 "A bundle already there is never replaced. on_existing: new_version makes the next free "
@@ -137,18 +172,22 @@ class PackageFiles:
                 "has no source, the folder with '/' at the end, 0 bytes and no checksum, and the zip holds "
                 "it as a folder. A row with neither 'path' nor 'folder' is refused.",
                 "A folder made empty must stay empty: a file, or another folder, placed inside it is "
-                "refused, and so is the same folder twice. Such a row may not have a 'name' or a "
-                "'must_contain', which describe a file. Its 'status' may be empty; 'skipped' leaves it out.",
+                "refused, and so is the same folder twice. Such a row may not have a 'name', a "
+                "'must_contain' or a 'must_match', which describe a file. Its 'status' may be empty; "
+                "'skipped' leaves it out.",
             ),
             field_help={
                 "folder": "Put the period in the name, such as 'out/bundles/Monthly_${rules.period}', so each "
                 "run makes its own.",
                 "readme": "The 'readme' port has a 'text' column. Build the lines in the flow.",
+                "folder_name_from": "Build the one row in the flow, such as a formula giving "
+                "concat('Bundle_', format_date([report_date], '%Y%m%d')), or a case_when choosing the name.",
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
-        """Refuse owner-only permissions on Windows, a folder with no parent, and one already there to refuse."""
+        """Refuse owner-only permissions on Windows, a '*' and folder_name_from apart, a folder with no parent,
+        and one already there to refuse."""
         if config.get("permissions") == "owner_only" and os.name == "nt":
             raise ConfigError(
                 "package_files cannot set 'permissions: owner_only' on Windows, which has no owner-only setting "
@@ -159,12 +198,17 @@ class PackageFiles:
                 f"package_files makes its bundle on this computer only, for now, but config field 'folder' is "
                 f"'{config['folder']}', an address in storage. Name a folder in the project"
             )
+        _check_star(config)
         folder = Path(config["folder"])
-        if not folder.parent.is_dir():
+        if config["make_folders"]:
+            _refuse_a_file_above(folder)
+        elif not folder.parent.is_dir():
             raise ConfigError(
                 f"package_files cannot make '{folder}': the folder '{folder.parent}' it goes in does not exist. "
-                f"Create it first, or change config field 'folder'"
+                f"Create it first, set make_folders: true, or change config field 'folder'"
             )
+        if config.get("folder_name_from") is not None:
+            return
         if config["on_existing"] == "refuse":
             for target in (folder, _zip_of(folder)) if config["zip"] else (folder,):
                 if target.exists():
@@ -174,12 +218,16 @@ class PackageFiles:
                     )
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        """Check every file and every name before anything is copied."""
+        """Check every file and every name, and the folder's name, before anything is copied."""
+        _free_folder(_named_folder(inputs, config), config)
         _planned(inputs, config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         planned = _planned(inputs, config)
-        folder = _free_folder(Path(config["folder"]), config)
+        folder = _free_folder(_named_folder(inputs, config), config)
+        if config["make_folders"]:
+            # Every check has passed: only now is the folder it goes in made.
+            folder.parent.mkdir(parents=True, exist_ok=True)
         building = Path(tempfile.mkdtemp(prefix=f".{folder.name}.", dir=folder.parent))
         try:
             # A temporary folder is made for its owner only; the bundle gets the usual permissions unless asked.
@@ -210,6 +258,70 @@ class PackageFiles:
         return Ports({"bundled": pl.DataFrame(receipt, schema=_RECEIPT, orient="row")})
 
 
+FOLDER_NAME: Final[str] = "folder_name"
+
+
+def _check_star(config: Mapping[str, Any]) -> None:
+    """Refuse a '*' in 'folder' and folder_name_from apart, more than one '*', or a '*' above the folder's own name."""
+    folder, column = config["folder"], config.get("folder_name_from")
+    if column is None:
+        if "*" in folder:
+            raise ConfigError(
+                f"package_files' config field 'folder' is '{folder}', which holds a '*'. A '*' stands for a name read "
+                f"from data: name its column in folder_name_from, or write the folder without a '*'"
+            )
+        return
+    if "*" not in folder:
+        raise ConfigError(
+            f"package_files' config field folder_name_from names column {column!r}, but 'folder' is '{folder}', "
+            f"which holds no '*' for the name to fill. Write it as 'out/bundles/*', or leave folder_name_from out"
+        )
+    if folder.count("*") > 1 or "*" in str(Path(folder).parent) or any(mark in folder for mark in "?["):
+        raise ConfigError(
+            f"with folder_name_from, package_files' config field 'folder' must hold one '*', in the folder's own "
+            f"name, such as 'out/bundles/*' or 'out/bundles/Bundle_*'; got '{folder}'"
+        )
+
+
+def _refuse_a_file_above(folder: Path) -> None:
+    """With make_folders, refuse a file where a folder above the bundle would have to be made."""
+    for above in folder.parents:
+        if above.exists():
+            if not above.is_dir():
+                raise ConfigError(
+                    f"package_files cannot make the folders for '{folder}': '{above}' is a file, not a folder. "
+                    f"Change config field 'folder'"
+                )
+            return
+
+
+def _named_folder(inputs: Ports, config: Mapping[str, Any]) -> Path:
+    """The folder to make: 'folder' as given, or with folder_name_from its '*' filled from the one row given.
+
+    The name is checked as the writers check a file name made from a value: safe on any computer.
+    """
+    column = config.get("folder_name_from")
+    if column is None:
+        return Path(config["folder"])
+    frame = inputs[FOLDER_NAME]
+    require_columns(frame, [column], "folder_name_from", FOLDER_NAME)
+    if frame.schema[column] != pl.String:
+        raise ConfigError(
+            f"package_files' config field folder_name_from names column {column!r} on port '{FOLDER_NAME}', which "
+            f"holds {frame.schema[column]}, but a folder's name is text. Make it with a formula, for example "
+            f"format_date([report_date], '%Y%m%d')"
+        )
+    if frame.height != 1:
+        raise DataError(
+            f"package_files needs exactly one row on port '{FOLDER_NAME}' to name the folder '{config['folder']}', "
+            f"but it holds {frame.height}. Keep one row in a step before this one",
+            offending=frame if frame.height else None,
+            total=frame.height,
+        )
+    refuse_unsafe_file_names("package_files", frame, column)
+    return Path(config["folder"].replace("*", frame[column][0]))
+
+
 def _zip_of(folder: Path) -> Path:
     return folder.with_name(folder.name + ".zip")
 
@@ -236,9 +348,11 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str | None,
     """
     files = inputs["files"]
     require_columns(files, ["path"], "files", "files")
-    for name in ("path", "folder", "name", "must_contain", "status"):
+    for name in ("path", "folder", "name", "must_contain", "must_match", "status"):
         if name in files.columns and files.schema[name] != pl.String:
             raise ConfigError(f"package_files needs column {name!r} on port 'files' to hold text; it holds {files.schema[name]}")
+    # Every row's pattern, a skipped row's too, so a pattern that cannot work is found on the first run.
+    patterns = _patterns(files)
     no_path = _missing("path")
     folder_row = no_path & ~_missing("folder") if "folder" in files.columns else pl.lit(False)
     if "status" in files.columns:
@@ -293,7 +407,7 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str | None,
         else:
             source = Path(row["path"])
             inside = _inside(row, source)
-            _refuse_unusable(source, inside, row, files)
+            _refuse_unusable(source, inside, row, files, patterns)
             source_text = row["path"]
             offending = files.filter(pl.col("path") == row["path"])
         key = inside.rstrip("/").casefold()
@@ -323,7 +437,7 @@ def _is_blank(value: str | None) -> bool:
 
 def _empty_folder(row: Mapping[str, Any], files: pl.DataFrame) -> str:
     """The place of a folder to make empty, ending in '/', or a refusal of a file's setting on its row."""
-    for name in ("name", "must_contain"):
+    for name in ("name", "must_contain", "must_match"):
         if not _is_blank(row.get(name)):
             raise DataError(
                 f"package_files was given a row with no 'path' and 'folder' {row['folder']!r}, which makes an empty "
@@ -378,7 +492,32 @@ def _refuse_unsafe(inside: str, source: str) -> None:
         )
 
 
-def _refuse_unusable(source: Path, inside: str, row: Mapping[str, Any], files: pl.DataFrame) -> None:
+def _patterns(files: pl.DataFrame) -> dict[str, re.Pattern[str]]:
+    """Every row's 'must_match' compiled, before any file is looked at; a pattern that does not compile is refused.
+
+    Python's own `re`, a row at a time: this checks a handful of file names, not a column of data.
+    """
+    if "must_match" not in files.columns:
+        return {}
+    compiled: dict[str, re.Pattern[str]] = {}
+    for written in files["must_match"].drop_nulls().unique(maintain_order=True).to_list():
+        if not written:
+            continue
+        try:
+            compiled[written] = re.compile(written)
+        except re.error as failure:
+            raise DataError(
+                f"package_files was given the 'must_match' pattern {written!r} on port 'files', which is not a "
+                f"regular expression ({failure}). Correct it, or use 'must_contain' for plain text",
+                offending=files.filter(pl.col("must_match") == written),
+                total=files.height,
+            ) from None
+    return compiled
+
+
+def _refuse_unusable(
+    source: Path, inside: str, row: Mapping[str, Any], files: pl.DataFrame, patterns: Mapping[str, re.Pattern[str]]
+) -> None:
     """Refuse a file that is not there, is damaged, or lacks the text its name must hold."""
     offending = files.filter(pl.col("path") == row["path"])
 
@@ -390,6 +529,12 @@ def _refuse_unusable(source: Path, inside: str, row: Mapping[str, Any], files: p
     must = row.get("must_contain")
     if must and must not in PurePosixPath(inside).name:
         refuse(f"its name '{PurePosixPath(inside).name}' does not hold '{must}', so it may be a file left from another run")
+    pattern = row.get("must_match")
+    if pattern and not patterns[pattern].search(PurePosixPath(inside).name):
+        refuse(
+            f"its name '{PurePosixPath(inside).name}' does not match the 'must_match' pattern '{pattern}', so it may be "
+            f"a file left from another run"
+        )
     suffix = source.suffix.lower()
     if suffix in _ZIP_BASED:
         try:
@@ -525,6 +670,35 @@ def _empty_folder_example() -> WorkedExample:
         explanation="The second row has no 'path', so it makes the folder 'Late notices' with nothing in it, and the "
         "README says why. Its 'bundled' row has no source, 0 bytes and no checksum.",
         inputs=Ports({"files": files, "readme": pl.DataFrame({"text": [text]})}),
+        outputs=Ports({"bundled": bundled}),
+        check_row_order=True,
+        setup=_bundle_setup,
+    )
+
+
+def _named_folder_example() -> WorkedExample:
+    files = pl.DataFrame(
+        {
+            "path": [f"{SCRATCH_TOKEN}/payments_2026-11.csv", f"{SCRATCH_TOKEN}/summary_2026-11.csv"],
+            "must_match": ["2026-11|202611|Nov", "2026-11|202611|Nov"],
+        }
+    )
+    bundled = pl.DataFrame(
+        [
+            (f"{SCRATCH_TOKEN}/payments_2026-11.csv", "payments_2026-11.csv", 20, hashlib.sha256(b"partner,amount\nA,10\n").hexdigest()),
+            (f"{SCRATCH_TOKEN}/summary_2026-11.csv", "summary_2026-11.csv", 9, hashlib.sha256(b"total\n10\n").hexdigest()),
+        ],
+        schema=_RECEIPT,
+        orient="row",
+    )
+    return WorkedExample(
+        scenario="name the bundle from the report date, in a folder made for it",
+        configuration={"folder": f"{SCRATCH_TOKEN}/bundles/Bundle_*", "folder_name_from": "name", "make_folders": True},
+        explanation="The one row of 'folder_name' gives '20261130', so the bundle is 'bundles/Bundle_20261130', and "
+        "make_folders makes 'bundles' first. A step before this one would build the name, such as "
+        "format_date([report_date], '%Y%m%d'). Each file's name matches its 'must_match' pattern, so "
+        "neither is a file from another month.",
+        inputs=Ports({"files": files, FOLDER_NAME: pl.DataFrame({"name": ["20261130"]})}),
         outputs=Ports({"bundled": bundled}),
         check_row_order=True,
         setup=_bundle_setup,

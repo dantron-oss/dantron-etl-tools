@@ -23,11 +23,14 @@ from .arguments import (
     DateFormat,
     Namespace,
     Param,
+    TIME_PARTS,
     Pattern,
     PlaceholderName,
     QuotedText,
+    TextFormat,
     Value,
     WholeNumber,
+    date_parts,
     probe_pattern,
 )
 from . import exact
@@ -278,6 +281,25 @@ def _parse_date(text: pl.Expr, format_: str) -> pl.Expr:
 
 def _unreadable(text: pl.Expr, format_: str) -> pl.Expr:
     return text.is_not_null() & _parse_date(text, format_).is_null()
+
+
+def _format_date(subject: pl.Expr, format_: str, *, dtype: pl.DataType | None = None) -> pl.Expr:
+    """A date or timestamp written as text in the format; null stays null.
+
+    A timestamp in a time zone is written in its own zone, as year() reads it. Month and day names are
+    English on every computer: the engine writes them itself and never reads the language settings.
+    """
+    if dtype == pl.Null:
+        return subject.cast(pl.String)
+    if dtype is not None and not isinstance(dtype, (pl.Date, pl.Datetime)):
+        raise Refusal(f"format_date() writes a date or a timestamp as text, but its first argument holds {dtype}")
+    times = sorted({f"'%{part}'" for part in date_parts(format_) if part in TIME_PARTS})
+    if dtype == pl.Date and times:
+        raise Refusal(
+            f"format_date() was given the format '{format_}', which writes a time of day ({', '.join(times)}), but its "
+            f"first argument holds dates, and a date has no time. Leave the time out, or give it a timestamp"
+        )
+    return subject.dt.strftime(format_)
 
 
 def _add_months(subject: pl.Expr, count: pl.Expr, *, dtype: pl.DataType | None = None) -> pl.Expr:
@@ -792,6 +814,16 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
                 "case_when rung of their own before the rung that reads them"
             ),
         ),
+    ),
+    Function(
+        "format_date",
+        params=(Value(Family.DATE, "writes a date as text"), TextFormat()),
+        result=Family.TEXT,
+        result_dtype=pl.String(),
+        to_polars=_format_date,
+        typed=True,
+        summary="A date or timestamp written as text in a stated format: '%B' gives November, '%b' Nov, '%Y%m%d' 20261130.",
+        example="format_date([report_date], '%Y%m%d')",
     ),
     Function(
         "abs",

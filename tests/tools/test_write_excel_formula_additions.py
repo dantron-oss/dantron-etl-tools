@@ -76,6 +76,7 @@ def refusal(error: type[Exception], frames: dict[str, pl.DataFrame], config: dic
 _TOKEN = re.compile(
     r"""\s*(?:
     (?P<string>"(?:[^"]|"")*")
+    |(?P<logical>TRUE|FALSE)(?![A-Z0-9(])
     |(?P<range>(?:'(?:[^']|'')+'!)?\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+)
     |(?P<cell>(?:'(?:[^']|'')+'!)?\$?[A-Z]+\$?\d+(?![A-Z(]))
     |(?P<function>[A-Z]+)\(
@@ -166,6 +167,8 @@ class Spreadsheet:
             return text[1:-1].replace('""', '"')
         if kind == "number":
             return float(text)
+        if kind == "logical":
+            return text == "TRUE"
         if kind == "cell":
             return self._cell(text)
         if kind == "range":
@@ -295,6 +298,9 @@ def _as_number(text: str) -> float | None:
 
 def _meets(cell: Any, criterion: Any) -> bool:
     """Whether a cell meets a SUMIFS criterion, read as a spreadsheet reads it."""
+    if isinstance(criterion, bool):
+        # TRUE or FALSE matches a true/false cell holding it, never an empty cell or a number.
+        return isinstance(cell, bool) and cell is criterion
     if not isinstance(criterion, str):
         return isinstance(cell, (int, float)) and not isinstance(cell, bool) and cell == criterion
     operator = next((one for one in _COMPARISONS if criterion.startswith(one)), "")
@@ -403,6 +409,10 @@ class TestTheSpreadsheetHere:
         assert Spreadsheet(book, "T").evaluate("=ROUND(B1/3,2)") == 0.67
         assert Spreadsheet(book, "T").evaluate('=COUNTIFS(A1:A2,"q*")') == 2.0
         assert Spreadsheet(book, "T").evaluate('=COUNTIFS(A1:A2,"q2",B1:B2,2)') == 0.0
+        book["T"]["C1"], book["T"]["C2"] = True, False
+        assert Spreadsheet(book, "T").evaluate("=SUMIFS(B1:B2,C1:C2,TRUE)") == 2.0
+        assert Spreadsheet(book, "T").evaluate("=SUMIFS(B1:B2,C1:C2,FALSE,A$1:A$2,$A2)") == 4.0
+        assert Spreadsheet(book, "T").evaluate("=SUMIFS(B1:B2,B1:B2,TRUE)") == 0.0, "TRUE matches no number"
 
 
 # ---------------------------------------------------------------------------

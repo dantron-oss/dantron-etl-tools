@@ -9,7 +9,7 @@ Why: docs/design/tools.md#read_json
 """
 
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
@@ -39,17 +39,22 @@ from ._files import (
     stacked_files,
 )
 from ._json_records import (
+    FIELDS_FIELD_HELP,
+    FIELDS_NOTE,
     HOLDS_RECORDS,
     OBJECT_OF_OBJECTS,
     RepeatedKey,
     check_column_name_settings,
+    check_fields,
     column_names,
+    fields_setting,
     flattened,
     found_at,
     kind_of,
     named_rows,
     not_one_record,
     parse,
+    picked_fields,
     records_frame,
     records_hint,
 )
@@ -70,6 +75,7 @@ _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".json",)
 
 _EXAMPLE_LIST_PATH: Final[str] = f"{SCRATCH_TOKEN}/invoices.json"
 _EXAMPLE_MANIFEST_PATH: Final[str] = f"{SCRATCH_TOKEN}/manifest.json"
+_EXAMPLE_REPORT_PATH: Final[str] = f"{SCRATCH_TOKEN}/report.json"
 
 
 class ReadJson:
@@ -124,6 +130,7 @@ class ReadJson:
                 "name, such as 'name'. Left out, the list holds the names as text.",
                 non_empty=True,
             ),
+            "fields": fields_setting("file"),
             "key_column": ConfigField(
                 type="string",
                 description="When the records are an object of objects: the column each record's key goes in. "
@@ -182,7 +189,7 @@ class ReadJson:
                 "which is one row, or, with 'key_column', an object of objects, each key kept in that "
                 "column. The rows go to `rows`."
             ),
-            examples=(_list_example(), _manifest_example()),
+            examples=(_list_example(), _manifest_example(), _fields_example()),
             notes=(
                 "The file must end in .json and hold UTF-8 text. A byte order mark is accepted and dropped.",
                 "Text that is not valid JSON stops the run, naming the file, the line and the column. So "
@@ -211,6 +218,9 @@ class ReadJson:
                 "a record that is not a list, and a name that is missing, not text, blank or given twice are "
                 "refused, naming the row. No rows with names present is an empty table with those columns, "
                 "under allow_empty.",
+                FIELDS_NOTE,
+                "'fields' with 'key_column' is refused: an object of objects gives each inner object's keys. "
+                "Keep the columns you need with select_columns after this step.",
                 "'key_column' with a list of records is refused, because a list has no keys. A "
                 "'key_column' that is also a field of a record is refused, naming the record.",
                 "Types are worked out from every record: whole numbers, decimals (Float64), true/false or "
@@ -242,6 +252,7 @@ class ReadJson:
                 "\"rows\": [[\"North\", 1234.56]]}} with records_at: data.rows.",
                 "column_name_key": "For example 'name', for cols holding [{\"name\": \"region\"}, {\"name\": "
                 "\"amount\"}]. Required when the names are objects; refused when they are text.",
+                "fields": FIELDS_FIELD_HELP,
                 "key_column": "For example 'file', for {\"a.csv\": {...}, \"b.csv\": {...}}. It is the first "
                 "column.",
                 "column_types": "For example [{column: invoiced_on, type: Date}, {column: amount, type: "
@@ -264,6 +275,11 @@ class ReadJson:
                 f"{_TOOL} takes 'key_column' or 'column_names_at', not both: key_column reads an object of objects, "
                 "column_names_at a list of rows that are lists"
             )
+        if key_column is not None and config["fields"] is not None:
+            raise ConfigError(
+                f"{_TOOL} takes 'key_column' or 'fields', not both: an object of objects read with key_column gives "
+                "each inner object's keys. Keep the columns you need with select_columns after this step"
+            )
         if key_column is not None:
             check_output_column(pl.DataFrame(), key_column, "key_column", replace=None)
             if key_column == config.get("file_column"):
@@ -278,6 +294,7 @@ class ReadJson:
                 f"{_TOOL} with allow_empty: true needs 'column_types' listing every column, so a file with no "
                 "records still gives the table its columns"
             )
+        check_fields(_TOOL, config, "file")
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
@@ -342,13 +359,21 @@ def _read_file(data: bytes, name: str, config: Mapping[str, Any]) -> pl.DataFram
             raise ConfigError(f"{_TOOL} found no {records_at!r} (records_at) in '{name}'; the file has: {has}")
         records = named_rows(rows, names, f"records_at {records_at!r} in '{name}'", _refusal)
     else:
-        records = _records(document, config["records_at"], config["key_column"], name)
+        records = _records(document, config["records_at"], config["key_column"], name, config["fields"])
     if not records and not config["allow_empty"]:
         raise ConfigError(
             f"{_TOOL} found no records in '{name}'. If none is a correct answer, set allow_empty: true and list "
             "every column in column_types"
         )
-    return records_frame(_TOOL, records, config["column_types"] or [], config["allow_empty"], source="file", names=names)
+    return records_frame(
+        _TOOL,
+        records,
+        config["column_types"] or [],
+        config["allow_empty"],
+        source="file",
+        names=names,
+        fields=config["fields"],
+    )
 
 
 def _refusal(text: str) -> ConfigError:
@@ -383,8 +408,13 @@ def _document(data: bytes, name: str) -> Any:
         raise ConfigError(f"{_TOOL} cannot read '{name}': it is nested too deeply to read") from None
 
 
-def _records(document: Any, records_at: str | None, key_column: str | None, name: str) -> list[Any]:
-    """The records in one file: a list of objects, or an object of objects read with ``key_column``."""
+def _records(
+    document: Any, records_at: str | None, key_column: str | None, name: str, fields: Sequence[str] | None = None
+) -> list[Any]:
+    """The records in one file: a list of objects, or an object of objects read with ``key_column``.
+
+    With ``fields``, one object is always one record, and each record keeps only those keys.
+    """
     if records_at is None:
         found, place = document, f"'{name}'"
     else:
@@ -404,9 +434,11 @@ def _records(document: Any, records_at: str | None, key_column: str | None, name
                 raise ConfigError(
                     f"{_TOOL} found {kind_of(record)} as record {index + 1} at {place}; each record must be an object"
                 )
-        return found
+        return found if fields is None else picked_fields(found, fields, place, _refusal)
     if isinstance(found, dict) and key_column is not None:
         return _keyed_records(found, key_column, place)
+    if isinstance(found, dict) and fields is not None:
+        return picked_fields([found], fields, place, _refusal, one_object_at=records_at or "")
     if isinstance(found, dict):
         problem = not_one_record(found, records_at=records_at)
         if problem is None:
@@ -516,6 +548,26 @@ def _manifest_example() -> WorkedExample:
         ),
         check_row_order=True,
         setup=lambda: _write_example(_EXAMPLE_MANIFEST_PATH, _MANIFEST),
+    )
+
+
+_REPORT: Final[bytes] = (
+    b'{"id": 7, "name": "Invoices by region", "database_id": 2, "parameters": [],\n'
+    b' "result_metadata": [{"name": "region"}, {"name": "amount"}]}\n'
+)
+
+
+def _fields_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="read only some keys of one object",
+        configuration={"path": _EXAMPLE_REPORT_PATH, "fields": ["id", "database_id"]},
+        explanation="The file is one object describing a saved report. Its lists of objects would stop it "
+        "being read as one record, but fields names only 'id' and 'database_id', so it is one row with those "
+        "two columns, in that order.",
+        inputs=Ports({}),
+        outputs=Ports({"rows": pl.DataFrame({"id": [7], "database_id": [2]})}),
+        check_row_order=True,
+        setup=lambda: _write_example(_EXAMPLE_REPORT_PATH, _REPORT),
     )
 
 

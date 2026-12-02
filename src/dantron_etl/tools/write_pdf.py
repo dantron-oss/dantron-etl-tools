@@ -29,18 +29,24 @@ from ..authoring import (
     require_columns,
 )
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows, write_file
-from ._files import refuse_to_overwrite, require_output_folder
+from ._files import MAKE_FOLDERS, MAKE_FOLDERS_HELP, make_folders_field, refuse_to_overwrite, require_output_folder
 from ._per_value import (
     CLEAR_MATCHING_FILES,
     EXCEPT_MATCHING,
     EXCEPT_MATCHING_HELP,
     EXCEPT_MATCHING_NOTE,
     FILE_NAME_FROM,
+    FILE_NAME_PORT,
+    FILE_NAME_PORT_HELP,
+    FILE_NAME_PORT_NOTE,
     check_except_matching,
+    check_file_name_port,
     check_folder,
     check_path,
     clear,
     except_matching_field,
+    file_name_port_field,
+    name_from_port,
     name_key,
     named,
     split,
@@ -77,6 +83,22 @@ _DEFAULT_FONT: Final[float] = 9
 _COLOUR_LENGTH: Final[int] = 7
 
 
+def _document_ports(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """The letterhead's port, if any, then each block's, each followed by its heading labels' port,
+    in the order written. Malformed ones skipped."""
+    ports: list[str] = []
+    heading = config.get("letterhead")
+    if isinstance(heading, dict) and isinstance(heading.get("port"), str) and heading["port"]:
+        ports.append(heading["port"])
+    for block in config.get("blocks") or ():
+        if not isinstance(block, dict):
+            continue
+        for name in ("port", "heading_labels_from"):
+            if isinstance(block.get(name), str) and block[name]:
+                ports.append(block[name])
+    return tuple(ports)
+
+
 class WritePdf:
     """Draw one PDF, or one per value of a column, from a letterhead and blocks of tables and text."""
 
@@ -87,18 +109,11 @@ class WritePdf:
     output_ports = (WRITTEN_PORT,)
 
     def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
-        """The letterhead's port, if any, then each block's, each followed by its heading labels' port,
-        in the order written. Malformed ones skipped."""
-        ports: list[str] = []
-        heading = config.get("letterhead")
-        if isinstance(heading, dict) and isinstance(heading.get("port"), str) and heading["port"]:
-            ports.append(heading["port"])
-        for block in config.get("blocks") or ():
-            if not isinstance(block, dict):
-                continue
-            for name in ("port", "heading_labels_from"):
-                if isinstance(block.get(name), str) and block[name]:
-                    ports.append(block[name])
+        """The document's ports, then the port 'file_name_port' names, if any and not already one of them."""
+        ports = list(_document_ports(config))
+        port = config.get(FILE_NAME_PORT)
+        if isinstance(port, str) and port and port not in ports:
+            ports.append(port)
         return tuple(ports)
 
     def config_template(self) -> Mapping[str, ConfigField]:
@@ -128,8 +143,10 @@ class WritePdf:
             ),
             FILE_NAME_FROM: ConfigField(
                 type="string",
-                description="Write one PDF per value of this column. Every port must carry it. Left out, one PDF.",
+                description="Write one PDF per value of this column. Every port must carry it, unless "
+                "'file_name_port' names the one port to read it from. Left out, one PDF.",
             ),
+            FILE_NAME_PORT: file_name_port_field(),
             CLEAR_MATCHING_FILES: ConfigField(
                 type="boolean",
                 description="With 'file_name_from': remove every file matching 'path' before writing.",
@@ -143,6 +160,7 @@ class WritePdf:
                 default=False,
             ),
             "overwrite": ConfigField(type="boolean", description="Set true to replace a file already there.", default=False),
+            MAKE_FOLDERS: make_folders_field(),
             PERMISSIONS: permissions_field("each PDF"),
             "page_size": ConfigField(type="string", description="'letter' or 'a4'.", default="letter", enum=_PAGE_SIZES),
             "orientation": ConfigField(type="string", description="'portrait' or 'landscape'.", default="portrait", enum=_ORIENTATIONS),
@@ -419,6 +437,11 @@ class WritePdf:
                 "a safe file name, and a matching file this run does not write stops the run unless "
                 "clear_matching_files is true.",
                 EXCEPT_MATCHING_NOTE,
+                FILE_NAME_PORT_NOTE,
+                "With 'file_name_port' every port is drawn whole into the one document, the naming port "
+                "excepted: it gives the name only, and is a port of its own.",
+                "The folder of 'path' must already exist, unless 'make_folders' is true: then it is made "
+                "after every check has passed, just before the PDF is written.",
                 "With 'file_name_from' and no rows at all there is no document to write, and the run stops, "
                 "unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and "
                 "'written' has one row: the configured path, with status 'skipped'.",
@@ -433,6 +456,8 @@ class WritePdf:
                 "path": "For example 'out/invoices/*.pdf' with file_name_from: invoice_file.",
                 "logo": "For example 'config/assets/logo.png'.",
                 EXCEPT_MATCHING: EXCEPT_MATCHING_HELP,
+                FILE_NAME_PORT: FILE_NAME_PORT_HELP,
+                MAKE_FOLDERS: MAKE_FOLDERS_HELP,
                 "logo_width": "For example 1.5, with 'logo_height' left out to keep the picture's shape.",
                 "allow_empty": "Set it when a month may have no documents, such as no partner owed a statement.",
                 **storage_field_help(writes=True),
@@ -452,9 +477,10 @@ class WritePdf:
         path, column = config["path"], config.get(FILE_NAME_FROM)
         if not path.lower().endswith(".pdf"):
             raise ConfigError(f"write_pdf writes .pdf files; got path '{path}'")
+        check_file_name_port("write_pdf", config, _document_ports(config))
         check_path("write_pdf", path, column)
         check_except_matching("write_pdf", path, config)
-        require_output_folder("write_pdf", path)
+        require_output_folder("write_pdf", path, make=bool(config.get(MAKE_FOLDERS)))
         if column is None:
             if config[CLEAR_MATCHING_FILES]:
                 raise ConfigError(f"config field '{CLEAR_MATCHING_FILES}' is only used with '{FILE_NAME_FROM}'")
@@ -496,7 +522,7 @@ class WritePdf:
                     )
             if block.get("title") is not None and block.get("title_from") is not None:
                 raise ConfigError(f"write_pdf was given both 'title' and 'title_from' on {where}; a block has one title. Keep one.")
-            if block.get("title_from") is not None and block["title_from"] == column:
+            if block.get("title_from") is not None and block["title_from"] == column and config.get(FILE_NAME_PORT) is None:
                 raise ConfigError(
                     f"write_pdf was given 'title_from' {column!r} on {where}, which is 'file_name_from' and so not in a "
                     f"document's rows; copy it to another column with a formula step, and name that."
@@ -566,7 +592,8 @@ class WritePdf:
             if config.get(FILE_NAME_FROM) is None and not is_remote(path) and Path(path).is_file():
                 Path(path).unlink()
                 return Ports({WRITTEN_PORT: receipt([(path, REMOVED)])})
-            return Ports({WRITTEN_PORT: receipt([(config["path"], SKIPPED)])})
+            value = name_from_port("write_pdf", inputs, config)
+            return Ports({WRITTEN_PORT: receipt([(config["path"] if value is None else named(config["path"], value), SKIPPED)])})
         return Ports({WRITTEN_PORT: receipt([(path, WRITTEN) for path, _ in documents])})
 
 
@@ -599,16 +626,18 @@ def _documents(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, byte
     """Each document's path and its drawn bytes, in the order the values first appear.
 
     With 'file_name_from', a heading labels port without that column gives all its rows to every
-    document. With no rows at all, 'allow_empty' gives no documents, once every column is checked.
+    document. With 'file_name_port', one document of every port's rows, named by that port's one value.
+    With no rows at all, 'allow_empty' gives no documents, once every column is checked.
     """
-    ports = WritePdf().input_ports_for(config)
+    ports = _document_ports(config)
     column = config.get(FILE_NAME_FROM)
-    if column is None:
+    value = name_from_port("write_pdf", inputs, config)
+    if column is None or value is not None:
         if config["allow_empty"] and all(inputs[port].height == 0 for port in ports):
             # Nothing to draw this run: no document, once every column is checked.
             _check_columns({port: inputs[port] for port in ports}, config)
             return []
-        books = [(config["path"], {port: inputs[port] for port in ports})]
+        books = [(config["path"] if value is None else named(config["path"], value), {port: inputs[port] for port in ports})]
     else:
         labels = {block["heading_labels_from"] for block in config["blocks"] if block.get("heading_labels_from")}
         whole = {port for port in labels if column not in inputs[port].columns}

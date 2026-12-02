@@ -57,7 +57,8 @@ from ._api_landing import (
 )
 from ._csv_text import csv_frame
 from ._declared_types import validate_column_types
-from ._files import file_read, stacked_files
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
+from ._files import MAKE_FOLDERS, make_folders_field, file_read, stacked_files
 from ._http import (
     Client,
     Response,
@@ -74,16 +75,21 @@ from ._http import (
     shown,
 )
 from ._json_records import (
+    FIELDS_FIELD_HELP,
+    FIELDS_NOTE,
     HOLDS_RECORDS,
     OBJECT_OF_OBJECTS,
     check_column_name_settings,
+    check_fields,
     column_names,
+    fields_setting,
     found_at,
     json_text,
     kind_of,
     named_rows,
     not_one_record,
     parse,
+    picked_fields,
     records_frame,
     records_hint,
 )
@@ -215,6 +221,7 @@ class GetApi:
                 "name, such as 'name'. Left out, the list holds the names as text.",
                 non_empty=True,
             ),
+            "fields": fields_setting("answer"),
             "total_at": ConfigField(
                 type="string",
                 description="Where the first answer of each request says how many records the source has, such as "
@@ -442,6 +449,8 @@ class GetApi:
                 description="With 'land_to': true replaces answers already landed in the folder.",
                 default=False,
             ),
+            MAKE_FOLDERS: make_folders_field("land_to"),
+            PERMISSIONS: permissions_field("the landed answers, landing.json and the manifest"),
             "replay_from": ConfigField(
                 type="string",
                 description="A folder answers were landed in. The rows are read from its files, checked against "
@@ -510,6 +519,7 @@ class GetApi:
                 "and a name that is missing, not text, blank or given twice are refused, naming the page and "
                 "the row. Every page and request must give the same names; ones that differ are refused. No "
                 "rows with names present is an empty table with those columns, under allow_empty.",
+                FIELDS_NOTE,
                 "total_at: '@odata.count' checks the rows against the source's own count. The first answer "
                 "of each request must hold a whole number there; later pages' numbers are ignored. Once "
                 "every page of the request is read, its rows must equal that number, or the run stops before "
@@ -567,6 +577,13 @@ class GetApi:
                 "before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name "
                 "ending in .json or .csv as 'format' says; two requests naming one file are refused before "
                 "any request.",
+                "The 'land_to' folder is made when the folder it goes in exists. With make_folders: true, every "
+                "missing folder above it is made too, once every answer has come back, just before the first is saved.",
+                OWNER_ONLY_NOTE,
+                "permissions: owner_only is used only with 'land_to'. The folder it makes is the owner's alone too. "
+                "A folder already there keeps its permissions, and so do folders make_folders makes above it; the "
+                "landed answers, landing.json and the manifest are the owner's alone either way. It is refused "
+                "with an 's3://' land_to, where the bucket's policy decides.",
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
                 "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
@@ -609,6 +626,7 @@ class GetApi:
                 "\"rows\": [[\"North\", 1234.56]]}} with records_at: data.rows.",
                 "column_name_key": "For example 'name', for cols holding [{\"name\": \"region\"}, {\"name\": "
                 "\"amount\"}]. Required when the names are objects; refused when they are text.",
+                "fields": FIELDS_FIELD_HELP,
                 "total_at": "For example '@odata.count', for {\"@odata.count\": 2, \"value\": [...]} asked with "
                 "$count=true.",
                 "paging": "For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.",
@@ -622,6 +640,8 @@ class GetApi:
                 "max_rows": "For example 1048575.",
                 "land_to": "For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.",
                 "land_name": "For example 'rates.json'.",
+                MAKE_FOLDERS: "Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on "
+                "a period's first run.",
                 "replay_from": "For example 'landed/${rules.period}/rates', the folder a run landed in.",
                 **storage_field_help(writes=True),
             },
@@ -758,11 +778,13 @@ def _check_format(config: Mapping[str, Any]) -> None:
     """Refuse settings that read an answer as JSON when it is CSV, and column names with nowhere to apply."""
     check_column_name_settings(_TOOL, config)
     if config["format"] != _CSV:
+        check_fields(_TOOL, config, "answer")
         return
     for field, why in (
         ("column_names_at", "a CSV answer's header line names its columns"),
         ("column_name_key", "a CSV answer's header line names its columns"),
         ("total_at", "a CSV answer holds no total beside its rows"),
+        ("fields", "keep a CSV answer's columns with select_columns after this step"),
     ):
         if config[field] is not None:
             raise ConfigError(f"{_TOOL} with format: csv has no {field!r}, which is read from a JSON answer; {why}")
@@ -825,6 +847,7 @@ def _check_plan_settings(config: Mapping[str, Any]) -> None:
 
 def _check_landing_settings(config: Mapping[str, Any]) -> None:
     """Refuse landing and replay together, a landing setting without a folder, a bad name, and storage left unused."""
+    refuse_owner_only_on_windows(_TOOL, config)
     land_to, replay_from = config["land_to"], config["replay_from"]
     if land_to is not None and replay_from is not None:
         raise ConfigError(
@@ -833,6 +856,10 @@ def _check_landing_settings(config: Mapping[str, Any]) -> None:
     if land_to is None:
         if config["overwrite"]:
             raise ConfigError(f"{_TOOL} takes 'overwrite' only with 'land_to', the folder answers are landed in")
+        if config.get(MAKE_FOLDERS):
+            raise ConfigError(f"{_TOOL} takes '{MAKE_FOLDERS}' only with 'land_to', the folder answers are landed in")
+        if config.get(PERMISSIONS) is not None:
+            raise ConfigError(f"{_TOOL} takes '{PERMISSIONS}' only with 'land_to', the folder answers are landed in")
         if config["land_name"] is not None and replay_from is None:
             raise ConfigError(
                 f"{_TOOL} takes 'land_name' only with 'land_to', the folder answers are landed in, or 'replay_from'"
@@ -1175,7 +1202,7 @@ def _parse(client: Client, body: bytes, config: Mapping[str, Any], label: str, u
         rows, place = _found_records(client, document, config["records_at"], where)
         records = named_rows(rows, names, place, client.refusal)
         return _Parsed(document, records, None, len(records), names)
-    records = _records(client, document, config["records_at"], where)
+    records = _records(client, document, config["records_at"], where, config["fields"])
     return _Parsed(document, records, None, len(records))
 
 
@@ -1202,7 +1229,9 @@ def _frame(
         frame = _csv_rows(reads, requests, column_types, config["allow_empty"])
     else:
         records = [record for read in reads for record in read.records or []]
-        frame = records_frame(_TOOL, records, column_types, config["allow_empty"], source="response", names=names)
+        frame = records_frame(
+            _TOOL, records, column_types, config["allow_empty"], source="response", names=names, fields=config["fields"]
+        )
     column = config["request_column"]
     if column is None:
         return frame
@@ -1466,13 +1495,19 @@ def _value_at(document: Any, path: str, field: str, client: Client, label: str) 
     return str(value)
 
 
-def _records(client: Client, document: Any, records_at: str | None, where: str) -> list[Any]:
+def _records(
+    client: Client, document: Any, records_at: str | None, where: str, fields: Sequence[str] | None = None
+) -> list[Any]:
     """The records in one answer: a list of objects, or one object read as one record.
 
     Refused when they are not there, or are something else. The rule for one object is read_json's.
+    With ``fields``, one object is always one record, and each record keeps only those keys.
     """
     records, place = _found_records(client, document, records_at, where)
-    if isinstance(records, dict):
+    one_object = isinstance(records, dict)
+    if one_object and fields is not None:
+        return picked_fields([records], fields, place, client.refusal, one_object_at=records_at or "")
+    if one_object:
         records = _one_record(client, records, records_at, place)
     if not isinstance(records, list):
         hint = ". Name where the list is in records_at" if records_at is None else ""
@@ -1482,7 +1517,7 @@ def _records(client: Client, document: Any, records_at: str | None, where: str) 
             raise client.refusal(
                 f"found {kind_of(record)} as record {index + 1} on {where}; each record must be an object"
             )
-    return records
+    return records if fields is None else picked_fields(records, fields, place, client.refusal)
 
 
 def _found_records(client: Client, document: Any, records_at: str | None, where: str) -> tuple[Any, str]:

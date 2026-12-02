@@ -43,6 +43,7 @@ CALLS: dict[str, list[str]] = {
     "month_end": ["[d]"],
     "month_start": ["[d]"],
     "parse_date": ["[t]", "'%d/%m/%Y'"],
+    "format_date": ["[d]", "'%Y%m%d'"],
     "abs": ["[x]"],
     "floor": ["[x]"],
     "ceil": ["[x]"],

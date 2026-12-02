@@ -296,15 +296,21 @@ Capabilities that each replace a shape you would otherwise build badly:
   values and the names sit elsewhere in the answer (`{"data": {"cols": [{"name": "region"}], "rows":
   [["North"]]}}`), set `records_at: data.rows`, `column_names_at: data.cols` and `column_name_key:
   name`. `total_at: '@odata.count'` checks the rows against the count the source states in each
-  request's first answer and stops the run when they differ. Not a script that downloads a file for
-  `read_csv`, whose request no step records.
+  request's first answer and stops the run when they differ. `fields: [id, database_id]` reads only
+  those keys of each record, in that order (dotted names reach into nested objects), so an answer
+  that is one object holding lists of objects, such as a saved report's description, is one row; a
+  field missing from a record, or holding an object or a list of objects, is refused. Not a script
+  that downloads a file for `read_csv`, whose request no step records.
 - **A file a run uses, kept as it came** (a rates sheet someone sent, a file from an inbox) —
   `land_files`, fed the rows of `list_files`. Each file is copied byte for byte into `folder`, with
   the manifest get_api's `land_to` writes, so `read_json` with `key_column: file` reads either one.
   Every check comes before anything is copied, and a file that changes while it is landed stops the
   run. A folder whose manifest another step wrote is refused, even with `overwrite: true`; give this
   step its own with `manifest: files.json`. Not a script that copies the files, whose copy no step
-  records.
+  records. Landed files hold the source's data: `permissions: owner_only`, on `land_files` and on
+  get_api with `land_to`, makes the landing folder the step makes the owner's alone (0700) and
+  every file it lands, the manifest and `landing.json` too (0600). A folder already there keeps its
+  permissions, and so do folders `make_folders` makes above it. Refused on Windows and for `s3://`.
 - **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
   to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
   each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of
@@ -319,7 +325,9 @@ Capabilities that each replace a shape you would otherwise build badly:
   single object is one row, such as `records_at: card.csv` on `{"card.csv": {"rows": 3}}`, unless
   it holds a list that is empty or holds objects: that list is most likely the records, and the
   refusal names its path for `records_at`. Rows written as lists, with the names elsewhere, read
-  with `column_names_at` and `column_name_key`, as in get_api. Not `read_csv`, which refuses `.json`.
+  with `column_names_at` and `column_name_key`, as in get_api. `fields: [id, owner.name]` reads only
+  those keys, as in get_api; then one object is one row whatever lists its other keys hold. Not
+  `read_csv`, which refuses `.json`.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
@@ -334,6 +342,12 @@ Capabilities that each replace a shape you would otherwise build badly:
   step's (another step's backups, say) are listed in `except_matching: ['report_*_backup.xlsx']`:
   they are never counted as left over and never removed, and a value that would give such a name
   is refused. Not one write step per region, which goes stale the week a region is added.
+- **One file named after a value the rows do not carry** (one workbook named by the month) —
+  `file_name_from: file_name` with `file_name_port: period`, a port of exactly one row, on
+  `write_excel`, `write_csv` or `write_pdf`, and a `*` in `path` (`output/ledger_*.xlsx`). The name
+  is read from that row only; the other ports are written whole and need not carry the column.
+  Zero rows or several are refused before anything is written, and every folder rule of
+  `file_name_from` still applies. Not a cross join adding the column to every port.
 - **A tab of hundreds of thousands of rows** — `write_excel` with `streaming: true`. Rows are
   written a slice at a time, so memory stays flat, and the cells are the same as without it. Add
   `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
@@ -349,7 +363,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   them. It checks every file before copying any, writes a README and a zip, and makes
   `<folder>_v2` rather than replacing a bundle already there. Not a project script that copies files.
   A row with no `path` and a `folder` makes that folder empty in the bundle, so the README can say
-  a section had nothing this month.
+  a section had nothing this month. To name the bundle from data, write `folder: out/bundles/Bundle_*`
+  with `folder_name_from: name`, and wire one row to the `folder_name` port (built with
+  `format_date`, or chosen by `case_when`). A row's `must_match` is a regular expression its
+  name must match, such as `'November|Nov|2026-11'`. `make_folders: true` makes the folders above
+  the bundle, once every check has passed.
 - **Grid columns in calendar order** (`Jan 2026`, `Feb 2026`, ... rather than text order) —
   `cross_tab` with `names_order_from: month_start`, a column holding each label's date. Each label
   must have one date. Not `names` typed out, which has to be edited every period.
@@ -357,6 +375,16 @@ Capabilities that each replace a shape you would otherwise build badly:
   dates) — name the `cross_tab` columns as ISO dates (`2026-03-31`) and give the `write_excel` sheet
   entry or block `date_headings: {format: "mmm yy"}`. The column keeps its name for every rule. Not
   `heading_labels`, which writes text.
+- **A grid of live SUMIFS in a workbook** (each partner's amount per month, every cell a formula a
+  reader can click) — build the grid's figures in the flow (`group_by`, then `cross_tab`), and give
+  the `write_excel` rule `across: {port: lines, heading_match: month, sum: amount, match: [partner]}`.
+  Each cell is `=SUMIFS(...,Lines!$B$2:$B$99,D$4,Lines!$A$2:$A$99,$A5)`: the month from its heading,
+  the partner from its row. Every cell is checked against the flow's figure. Not a `value` formula
+  typed per column.
+- **A total cell beside a label, with a fixed criterion** (Partner A's amount on a summary tab) —
+  `sum_from: {port: lines, column: amount, where: {partner: Partner A}}`, with `when` picking the
+  row. `where` also adds to a `match`, and works on `average_from` and `count_from`. Not a helper
+  column holding "Partner A" on every row just to match on.
 - **A PDF table whose title changes from one document to the next** — `write_pdf` with
   `title_from: <column>` on the table block, the column made in a `formula` step. Not one block per
   title.
@@ -495,7 +523,7 @@ fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 
 Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `day_of_week`,
 `add_months`, `add_days`, `months_between`, `days_between`, `make_date`, `month_end`, `month_start`,
-`parse_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
+`parse_date`, `format_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
 `format_number`, `uuid5`, `fill`, `today`.
@@ -530,6 +558,15 @@ the month. `parse_date(text, format)` reads text as a date in a format written i
 `'%d/%m/%Y'`. A null stays null. Text that does not match the format, or names no real date, stops
 the step and names the values: it never becomes a blank date. A format without a day, such as
 `'%Y-%m'`, is refused when the file loads; write `parse_date(concat([period], '-01'), '%Y-%m-%d')`.
+
+`format_date(date, format)` writes a date or timestamp as text, the other way round:
+`format_date([report_date], '%Y%m%d')` gives `20261130`. A month's name comes from `'%B'`
+(`November`) or `'%b'` (`Nov`); there is no separate `month_name`. Month and day names are English
+on every computer. The format may use `%Y` `%y` `%m` `%d` `%B` `%b` `%A` `%a` `%j` `%H` `%M` `%S`
+and `%%`. Any other part is refused when the file loads: `%c` and `%p` follow the computer's
+language settings, and `%-d` is read by some computers and not others. So is a time of day (`%H`,
+`%M`, `%S`) on a `Date`, which has none. A null stays null; a timestamp in a time zone is written
+in its own zone.
 
 **Numbers.** `floor` and `ceil` go down or up to a whole number and keep the number's type, so a
 `Decimal` stays a `Decimal`. `sign` gives -1, 0 or 1. `mod(a, b)` is the remainder with the sign of
@@ -1117,7 +1154,10 @@ Each of these has caught a real pipeline.
   reason upstream looks exactly like a quiet month. Allowed, a file is written with its header and
   a tab with its headings.
 - **A file writer is checked against the disk when the pipeline loads.** The folder of its `path`
-  must already exist. A file already at `path` is refused unless the step says it may be replaced,
+  must already exist, unless the step says `make_folders: true` (`write_csv`, `write_excel`,
+  `write_pdf`; on `get_api` and `land_files` it makes the folders above `land_to` or `folder`). The
+  folder is then made after every check has passed, just before the first write, so a refused step
+  leaves no folder; an `s3://` address needs none. Not a script that makes folders first. A file already at `path` is refused unless the step says it may be replaced,
   so a flow that runs every night needs `overwrite: true` on `write_csv` and `write_excel` from its
   first night, or its second run will not load. On `write_excel` the same word also lets a sheet
   entry replace a tab of the template. To keep a template tab's own cells, pictures and formulas

@@ -9,6 +9,7 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 ## Ports
 
 - **Reads:** `rows`
+  (a step reads the ports its own settings name; these are the example's)
 - **Gives:** `rows`, `written`
 
 ## Settings
@@ -22,8 +23,10 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 | `allow_empty` | boolean | default `false` |  | Set true to write a table with no rows as a file with only the header. |
 | `file_name_from` | string | optional |  | Write one file per value of this column: each value takes the place of the '*' in 'path'. Left out, one file. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
+| `file_name_port` | string | optional |  | With 'file_name_from': a port of exactly one row whose 'file_name_from' column names the one file this step writes. The other ports need not carry the column. Left out, the column is read from the rows written, one file per value. |
 | `except_matching` | array | optional |  | With 'file_name_from': file names that fit 'path' but are not this step's, such as ['report_*_backup.xlsx']. They are never counted as left over and never removed. Left out, every file that fits 'path' is this step's. |
 | `except_matching[]` | string | optional |  | A file name, with at most one '*'. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder 'path' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 | `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
 | `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
@@ -35,7 +38,9 @@ More on some settings:
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `file_name_from`: For example 'file_name', a column made in a formula step, with 'path' set to 'output/regions/*.csv'.
 - `clear_matching_files`: Set it when the folder is reused from run to run and a value can drop out, such as a region with nothing this week.
+- `file_name_port`: Set it to name one file after a value the rows do not carry, such as path 'out/ledger_*.csv' with file_name_from 'file_name' and file_name_port 'period', a port of one row.
 - `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
+- `make_folders`: Set it when the folder changes from run to run, such as 'out/2026-01/', so no script has to make it first.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 - `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
 - `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
@@ -51,13 +56,15 @@ More on some settings:
 - A List, Struct or Duration column is refused rather than turned into text.
 - A table with no rows stops the run unless 'allow_empty' is true, because an empty file caused by a failure upstream looks like a quiet month.
 - Allowed, an empty table is written as a header-only file, so the delivery is visibly empty, not missing.
-- The folder must already exist. All checks happen before the file is opened, so a refusal leaves no half-written file.
+- The folder must already exist, unless make_folders is true: then it, and any folder above it, is made after every check has passed, just before the file is opened. All checks happen first, so a refusal leaves no half-written file and no new folder.
 - file_name_from writes one file per value of a text column, the value taking the place of the '*' in 'path': 'out/reports/*.csv' and the value 'Acme_2026-06' give 'out/reports/Acme_2026-06.csv'. The column names the file and is not written into it.
 - Each file holds its value's rows in the order they arrived. A value that cannot name a file safely is refused before anything is written: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters.
 - Two values that differ only in capitals are refused: on Windows and macOS they are one file, and the second would overwrite the first.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A file this run writes again needs overwrite: true.
 - except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
 - With file_name_from, a table with no rows writes no file, and needs allow_empty.
+- file_name_port names a port holding exactly one row, such as a period's one row; its 'file_name_from' column names the one file the step writes, in place of the '*' in 'path'. The other ports are written whole and need not carry that column. Zero rows or several are refused before anything is written. The name is checked as each name of file_name_from is, and the folder too: except_matching, clear_matching_files, a matching file this run does not write, and overwrite.
+- With file_name_port, 'rows' is written whole, any 'file_name_from' column in it included, and a table with no rows, allowed, is a header-only file under that name.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
@@ -178,6 +185,51 @@ Rows out:
 | {scratch}/report_Birch_2026-06.csv | written |
 
 Two values in 'file' give two files: report_Acme_2026-06.csv with rows r1 and r3, and report_Birch_2026-06.csv with row r2. The 'file' column names each file and is not written into it. All the rows pass on through 'rows'; 'written' names both files.
+
+## Example 4
+
+write one file named from a port of one row, into a folder made for it
+
+```yaml fragment
+tool: write_csv
+config:
+  path: '{scratch}/2026-01/ledger_*.csv'
+  file_name_from: file
+  file_name_port: period
+  make_folders: true
+```
+
+Rows in:
+
+`rows`
+
+| key | amount |
+|---|---|
+| r1 | 1234.56 |
+| r2 | -5.5 |
+
+`period`
+
+| period | file |
+|---|---|
+| 2026-01 | 2026-01 |
+
+Rows out:
+
+`rows`
+
+| key | amount |
+|---|---|
+| r1 | 1234.56 |
+| r2 | -5.5 |
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/2026-01/ledger_2026-01.csv | written |
+
+'period' has one row, so its 'file' column names the one file: ledger_2026-01.csv. The rows do not carry that column and are written whole. The folder 2026-01 is not there yet, so make_folders makes it just before the file is written.
 
 ---
 
