@@ -189,6 +189,8 @@ A chain is checked and its order printed by default; nothing runs. With --write,
 every pipeline in it will write, asks you to type the chain's name, and runs them for real,
 side by side where the order allows. --set, --from and --until are for chains only.
 
+When a run finishes, the lines its show_message steps show are printed last.
+
 positional arguments:
   pipeline            the pipeline's or chain's name, or the path to a pipeline's .yaml file
 

@@ -15,7 +15,7 @@ cells in another format, which this does not read.
 import io
 import re
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -155,10 +155,13 @@ def handle_error_cells(
     handling: str,
     shown: str,
     found: Found,
+    columns: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """The rows read from one sheet, with its error cells handled as 'error_cells' says.
 
-    `frame` is the sheet as read, its rows not yet dropped; `read_options` how it was read.
+    `frame` is the sheet as read, its rows not yet dropped; `read_options` how it was read. With
+    `columns`, only error cells in those columns are handled: the others are in columns the step
+    leaves out.
     """
     if not frame.width:
         return frame
@@ -187,6 +190,7 @@ def handle_error_cells(
     masks = {
         name: marked.to_series(index).cast(pl.String).str.starts_with(_MARK).fill_null(False) & frame[name].is_null()
         for index, name in enumerate(frame.columns)
+        if columns is None or name in columns
     }
     hit = {name: mask for name, mask in masks.items() if mask.any()}
     if not hit:

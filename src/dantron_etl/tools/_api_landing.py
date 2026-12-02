@@ -26,7 +26,7 @@ import polars as pl
 
 from ..authoring import ConfigError, DataError
 from ._archives import archive_of, in_archive
-from ._file_access import made_folder, opened_for_writing
+from ._file_access import made_folders, opened_for_writing
 from ._files import MAKE_FOLDERS, refuse_a_file_in_the_way
 from ._per_value import refuse_unsafe_file_names
 from ._storage import address, is_remote, read_bytes, remove_if_there, stored_size, upload
@@ -283,29 +283,36 @@ def write_landing(
     *,
     manifest: str = MANIFEST,
     settings: bytes | None = None,
+    manifest_at: str | None = None,
 ) -> None:
     """Write a landing: each file, then the settings file if there is one, then the manifest last.
 
     ``put(name, path)`` writes the file ``name`` at ``path``. The manifest goes first, so no manifest
     ever lists a file being replaced. The folder is made here, just before the first file, with every
-    folder above it when ``config`` says 'make_folders'. With 'permissions: owner_only' the folder it
-    makes is its owner's alone, and so is every file written; folders above it get the usual
-    permissions. With 'overwrite' in ``config``, a file the old manifest listed that this landing does
-    not write goes too, so it does not linger. Shared by get_api and land_files.
+    folder above it when ``config`` says 'make_folders'. With 'permissions: owner_only' every folder
+    it makes is its owner's alone, and so is every file written. With 'overwrite' in ``config``, a
+    file the old manifest listed that this landing does not write goes too, so it does not linger.
+    Shared by get_api and land_files.
+
+    ``manifest_at`` is a path to write the manifest at instead of the folder. The folder then gets
+    only the landed files, and nothing else in it is removed: the old manifest does not say which
+    folder its files were landed in.
     """
     remote = is_remote(folder)
-    old = _listed_before(tool, field, folder, manifest, config) if config.get("overwrite") else []
-    for name in (manifest, *([SETTINGS] if settings is not None else []), *[name for name in old if name not in names]):
+    manifest_path = joined(folder, manifest) if manifest_at is None else manifest_at
+    old = _listed_before(tool, field, folder, manifest, config) if config.get("overwrite") and manifest_at is None else []
+    _remove(tool, manifest_path, is_remote(manifest_path), config)
+    for name in ([SETTINGS] if settings is not None else []) + [name for name in old if name not in names]:
         _remove(tool, joined(folder, name), remote, config)
     if not remote:
-        if config.get(MAKE_FOLDERS):
-            Path(folder).parent.mkdir(parents=True, exist_ok=True)
-        made_folder(Path(folder), config)
+        made_folders(Path(folder), config, above=bool(config.get(MAKE_FOLDERS)))
+    if manifest_at is not None and not is_remote(manifest_at) and config.get(MAKE_FOLDERS):
+        made_folders(Path(manifest_at).parent, config)
     for name in names:
         put(name, joined(folder, name))
     if settings is not None:
         _write(tool, joined(folder, SETTINGS), settings, remote, config)
-    _write(tool, joined(folder, manifest), _json_bytes(dict(entries)), remote, config, atomic=True)
+    _write(tool, manifest_path, _json_bytes(dict(entries)), is_remote(manifest_path), config, atomic=True)
 
 
 def landing_settings(

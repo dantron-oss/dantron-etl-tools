@@ -9,15 +9,22 @@ Use read_excel to start a flow from an Excel workbook. Name the sheet in 'sheet'
 ## Ports
 
 - **Reads:** nothing
+  (a step reads the ports its own settings name; these are the example's)
 - **Gives:** `rows`
 
 ## Settings
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `path` | string | optional |  | The workbook to read. It must end in .xlsx or .xls. Give this or 'paths_matching'. |
+| `path` | string | optional |  | The workbook to read. It must end in .xlsx or .xls. Give this, 'paths_matching' or 'paths_from'. |
 | `paths_matching` | string | optional |  | A pattern instead of one workbook, such as 'in/sales_*.xlsx': every workbook it matches is read, in name order, and the rows are stacked. |
-| `file_column` | string | optional |  | With 'paths_matching': the name of a column saying which workbook each row came from. |
+| `paths_from` | object | optional |  | The files to read, one per row of an input port, such as the rows list_files gives after a filter. Every file is read, in the rows' order, and the rows are stacked. Give this, 'path' or 'paths_matching'. |
+| `paths_from.port` | string | required |  | The input port. |
+| `paths_from.column` | string | required |  | The text column holding each file's path. |
+| `file_column` | string | optional |  | With 'paths_matching' or 'paths_from': the name of a column saying which workbook each row came from. |
+| `columns` | array | optional |  | Only these columns, in this order, from every workbook. Other columns are left out. Left out, every column is read. |
+| `columns[]` | string | optional |  | One column name, exactly as the header has it. |
+| `missing_columns` | string | default `refuse` | `refuse`, `fill_blank` | With 'columns': what to do when a file lacks one of them. 'refuse' (left out) stops the run, naming the file; 'fill_blank' leaves that file's rows blank in it. |
 | `sheet` | string | optional |  | The name of the one sheet to read, such as 'Sales'. Give this or 'sheets_matching'. |
 | `sheets_matching` | string | optional |  | A pattern instead of a name: every sheet whose name matches is read, and the sheets are stacked in workbook order. |
 | `sheet_column` | string | optional |  | With 'sheets_matching': the name of a column saying which sheet each row came from. |
@@ -33,7 +40,10 @@ More on some settings:
 
 - `path`: For example 'data/sales.xlsx', 'data/sales.xls' or 's3://example-bucket/in/sales.xlsx'.
 - `paths_matching`: For example 'inbox/sales_*.xlsx'.
+- `paths_from`: For example {port: paths, column: path}, with that port wired to list_files' rows after a filter.
 - `file_column`: For example 'file'. It is added after the other columns.
+- `columns`: For example [invoice, amount], to read those two columns from workbooks that hold more.
+- `missing_columns`: For example fill_blank, when a workbook made by hand may lack a column the others have.
 - `sheet`: For example 'Sales'. It must match exactly.
 - `skip_rows`: For example 3, to skip a title block. Not negative.
 - `header_row_containing`: For example ['Store Name', 'Sales Total']. Two or three headings that only the header row holds are enough.
@@ -57,7 +67,7 @@ More on some settings:
 - A cell of only spaces reads as null.
 - The header row is refused, not repaired, if a heading is blank or repeated. The number 2026 and the text '2026' count as repeated.
 - A heading that is a date or true/false is refused, because it cannot name a column.
-- There is no cell range. skip_rows reaches a header below a title block; to narrow columns or rows, use select_columns or filter afterwards.
+- There is no cell range. skip_rows reaches a header below a title block; to narrow rows, use filter afterwards, and to narrow columns, 'columns'.
 - When the title block above the header is a different height from file to file, use header_row_containing instead of skip_rows. The header is the first row that holds every heading listed, in any column and any order. Rows above it are never read.
 - A heading in header_row_containing must match a cell exactly, capitals and spaces included. A sheet with no such row is refused; if a row holds the headings once capitals and spaces are ignored, the refusal names it.
 - Rows below the header are all read, a total row included. Drop one with filter, for example on a column the total row leaves blank.
@@ -73,6 +83,11 @@ More on some settings:
 - Every workbook must give the same columns, in any order; one that differs is refused, naming it. file_column holds each workbook's name, and the saved run records each one's name, rows and SHA-256 hash.
 - as_text reads the sheet four times (as text, figures, true/false and dates) and takes each cell from the right reading, so a large sheet takes a few times longer.
 - The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes back 99999999999.990005493.
+- columns: [invoice, amount] keeps only those columns, in that order, from every workbook. A column a workbook has and the list does not is left out: its values are not checked or typed, so a hand-made extra column, such as a note, does not stop the run. The header is still checked whole.
+- A listed column a workbook lacks stops the run, naming the workbook, the column and the columns it has. With missing_columns: fill_blank, that workbook's rows are blank in it instead, and take the type the other workbooks give it. A column no workbook has is refused even then: it is most likely a typo.
+- With 'columns', a row is still dropped only when it is blank in every column of the sheet, so leaving columns out never drops a row. With sheets_matching, a column counts as in the workbook when any matched sheet has it.
+- paths_from reads the workbook each row of a port names, such as list_files' rows after a filter that picks them by name. Each row holds one path, never a pattern: a workbook here, an s3:// address, or a workbook inside a zip archive, as list_files writes them. They are read in the rows' order, each exactly as naming it in 'path' would, and stacked as paths_matching stacks them.
+- With paths_from, file_column holds each path as the row wrote it. A path is read from the folder the run started in, as list_files lists it. No rows, a blank path, a path given twice and a workbook that is not there are refused, naming them.
 - A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.xlsx'. A pattern may match archives and files: 'sent/*.zip!*.xlsx'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
@@ -232,6 +247,44 @@ Rows out:
 | 1000 | -1234.56 |
 
 The path is the archive, '!', then the workbook's path inside it. The workbook is read from the archive in memory; nothing is unpacked to disk.
+
+## Example 7
+
+read the same columns from workbooks a step before picked, one of them made by hand
+
+```yaml fragment
+tool: read_excel
+config:
+  paths_from:
+    port: paths
+    column: path
+  sheet: Ledger
+  columns:
+  - invoice
+  - amount
+  file_column: file
+```
+
+Rows in:
+
+`paths`
+
+| path |
+|---|
+| {scratch}/in/2026-01.xlsx |
+| {scratch}/in/2026-02.zip!ledger.xlsx |
+
+Rows out:
+
+`rows`
+
+| invoice | amount | file |
+|---|---|---|
+| INV-1 | 1234.56 | {scratch}/in/2026-01.xlsx |
+| INV-2 | 100.1 | {scratch}/in/2026-01.xlsx |
+| INV-3 | -50.0 | {scratch}/in/2026-02.zip!ledger.xlsx |
+
+Each row of 'paths' names one workbook, as list_files writes it: one on its own, one inside a zip archive. 'columns' keeps invoice and amount, in that order, from each; the note column the first workbook has is left out. 'file' holds each path as its row wrote it.
 
 ---
 

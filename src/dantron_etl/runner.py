@@ -8,6 +8,7 @@ per step, and it hands each event to a ``sink`` as it happens. ``until=`` runs o
 Why: docs/design/loading-and-running.md#the-runner
 """
 
+import dataclasses
 import logging
 import time
 from collections.abc import Callable, Collection, Mapping
@@ -24,7 +25,7 @@ from .boundary import run_tool
 from .config import with_base_dir
 from .contract import Tool, call_tool_code, input_ports_for
 from .errors import RunError, ToolError
-from .expr import run_date
+from .expr import moment_now, run_date, run_moment
 from .ports import FileRead, Ports
 from .registry import REGISTRY, ToolRegistry
 from .spec import Pipeline, PortRef
@@ -127,6 +128,9 @@ def run_pipeline(
     while building a flow, not to publish figures; :attr:`PipelineTrace.cached` says whether a run
     used one.
 
+    The run's moment, which every ``run_started()`` gives, is the one the pipeline was loaded with,
+    or the clock read once when the run starts. :attr:`PipelineTrace.run_started` holds it.
+
     Why: docs/design/loading-and-running.md#the-runner
     """
     if retain not in _RETAIN_MODES:
@@ -155,6 +159,13 @@ def run_pipeline(
             f"none. Load the pipeline with as_of=..., or run it with the command, which takes the date in the "
             f"project's time_zone or from --as-of"
         )
+
+    # The moment every run_started() in the run gives: the one the pipeline was given, or the clock now.
+    # Taken before the cache is checked, since a step calling it is fingerprinted with it.
+    # Why: docs/design/expressions.md#run_started
+    moment = spec.run_started if spec.run_started is not None else moment_now()
+    if spec.run_started is None:
+        spec = dataclasses.replace(spec, run_started=moment)
 
     supplied_frames = resolve_sources(spec, tools_by_step, sources or {})
     cached_frames = resolve_cached(spec, tools_by_step, cached or {})
@@ -198,6 +209,7 @@ def run_pipeline(
             cached=tuple(resumed_from),
             run_id=run_id,
             as_of=spec.as_of if dated else None,
+            run_started=moment,
         )
 
     for step_id in order:
@@ -266,8 +278,9 @@ def run_pipeline(
                 config = dict(step.config)
                 if folder is not None:
                     config = with_base_dir(call_tool_code(tool, "config_template", tool.config_template), config, folder)
-                # Every today() compiled while the step runs gives the run's date.
-                with run_date(spec.as_of) if spec.as_of is not None else nullcontext():
+                # Every today() compiled while the step runs gives the run's date, and every
+                # run_started() the moment the run started.
+                with run_date(spec.as_of) if spec.as_of is not None else nullcontext(), run_moment(moment):
                     result = run_tool(tool, Ports(input_frames), config)
             except ToolError as failure:
                 message = f"step {step_id!r} ({tool.name}) failed: {failure}"

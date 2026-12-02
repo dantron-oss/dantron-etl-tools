@@ -17,6 +17,7 @@ import polars as pl
 
 from ..authoring import ConfigError, DataError
 from ._declared_types import declared_series
+from ._picked_columns import COLUMNS, MISSING_COLUMNS, REFUSE, check_has_columns
 
 # A number written with a zero in front of another digit, which reading it as a number would drop.
 _LEADING_ZERO: Final[str] = r"^[-+]?0\d"
@@ -32,9 +33,13 @@ _QUOTE: Final[str] = '"'
 def csv_frame(tool: str, data: bytes, path: str, config: Mapping[str, Any]) -> pl.DataFrame:
     """One file's bytes read as the settings say. ``path`` is how the file is named in a refusal.
 
-    ``config`` holds read_csv's settings: delimiter, encoding, has_header, skip_rows and column_types.
-    ``tool`` names the step's tool in every refusal.
+    ``config`` holds read_csv's settings: delimiter, encoding, has_header, skip_rows and column_types,
+    and, for read_csv, 'columns' and 'missing_columns'. With 'columns', a listed column the file
+    lacks is refused unless 'missing_columns' is 'fill_blank', and only the listed columns are
+    typed: the others come back as text, for the caller to drop with ``kept``. ``tool`` names the
+    step's tool in every refusal.
     """
+    wanted = config.get(COLUMNS)
     delimiter = config["delimiter"]
     encoding = config["encoding"]
     has_header = config["has_header"]
@@ -69,8 +74,10 @@ def csv_frame(tool: str, data: bytes, path: str, config: Mapping[str, Any]) -> p
         columns = [f"column_{index + 1}" for index in range(expected_fields)]
         data_records = records
 
+    check_has_columns(tool, f"'{path}'", wanted, columns, config.get(MISSING_COLUMNS, REFUSE))
     declared_by_column = {entry["column"]: entry for entry in column_types}
-    unknown = [name for name in declared_by_column if name not in columns]
+    # A listed column this file lacks is filled later, with the type the other files give it.
+    unknown = [name for name in declared_by_column if name not in columns and (wanted is None or name not in wanted)]
     if unknown:
         raise ConfigError(
             f"{tool} declares column_types for column(s) {', '.join(unknown)} not present in the "
@@ -84,7 +91,10 @@ def csv_frame(tool: str, data: bytes, path: str, config: Mapping[str, Any]) -> p
 
     line_numbers = [line_number for line_number, _ in data_records]
     series = [
-        declared_series(tool, name, grid[name], declared_by_column[name])
+        # A column 'columns' leaves out is not typed, so nothing in it can stop the run; the caller drops it.
+        pl.Series(name, grid[name], dtype=pl.String)
+        if wanted is not None and name not in wanted
+        else declared_series(tool, name, grid[name], declared_by_column[name])
         if name in declared_by_column
         else _infer_series(tool, name, grid[name], line_numbers)
         for name in columns

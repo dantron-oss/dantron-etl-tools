@@ -38,7 +38,7 @@ from .dates import MAX_YEAR, MIN_YEAR, count_between, date_or_null, days_in_mont
 from .errors import Refusal
 from .families import Family
 from .formatting import rounded_half_away, written_as_text
-from .today import TODAY, date_for_today
+from .today import RUN_STARTED, TODAY, date_for_today, moment_for_run_started
 
 
 @dataclass(frozen=True)
@@ -107,6 +107,11 @@ class Function:
 def _today() -> pl.Expr:
     """The run's date, the same on every row and in every step. Why: docs/design/expressions.md#today"""
     return pl.lit(date_for_today(), dtype=pl.Date)
+
+
+def _run_started() -> pl.Expr:
+    """The moment the run started, the same on every row and in every step. Why: docs/design/expressions.md#run_started"""
+    return pl.lit(moment_for_run_started(), dtype=pl.Datetime("us"))
 
 
 def _coalesce(*parts: pl.Expr) -> pl.Expr:
@@ -642,6 +647,16 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
         summary="The date the run was given: taken once when the run starts, in the project's time zone, "
         "or set with --as-of.",
         example="today()",
+    ),
+    Function(
+        RUN_STARTED,
+        params=(),
+        result=Family.DATE,
+        result_dtype=pl.Datetime("us"),
+        to_polars=_run_started,
+        summary="The moment the run started, by the computer's clock, to the second, the same in every row and "
+        "step: Alteryx's DateTimeNow, read once for the run. --as-of does not move it.",
+        example="run_started()",
     ),
     Function(
         "year",

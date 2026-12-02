@@ -260,8 +260,9 @@ class TestEveryReaderAndWriterIsUnderstood:
         # these do; a new one must be added here on purpose, or given a setting _targets knows.
         # package_files is given its files through a port, from the writers before it in the same
         # pipeline, and its folder ends a run: no later pipeline reads a bundle. get_api reads from the
-        # web, and post_api and put_api send to it, never a file or table of the project.
-        assert touch_nothing == ["list_to_rows", "package_files", "post_api", "put_api"]
+        # web, and post_api and put_api send to it, never a file or table of the project. show_message
+        # writes nothing: its lines are printed and kept with the run.
+        assert touch_nothing == ["list_to_rows", "package_files", "post_api", "put_api", "show_message"]
         # get_api and land_files touch only their landing folders: get_api's land_to and replay_from,
         # land_files' folder. tests/chains/test_chain_landing.py pins what each one means.
         assert landing == ["get_api", "land_files"]

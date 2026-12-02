@@ -49,6 +49,27 @@ from ._files import (
     stacked_files,
     validate_delimiter,
 )
+from ._paths_from import (
+    PATHS_FROM,
+    PATHS_FROM_FIELD_HELP,
+    check_listed_files,
+    listed_paths,
+    path_bytes,
+    paths_from_field,
+    paths_from_notes,
+    paths_from_port,
+)
+from ._picked_columns import (
+    COLUMNS,
+    MISSING_COLUMNS,
+    Picked,
+    check_columns_settings,
+    columns_field,
+    columns_notes,
+    filled,
+    kept,
+    missing_columns_field,
+)
 
 _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
 
@@ -77,14 +98,20 @@ class ReadCsv:
     name = "read_csv"
     description = "Read a CSV or other delimited text file into a table."
     category = "input"
+    # Empty: with 'paths_from' the port holding the paths is named in the settings, through input_ports_for.
     input_ports = ()
     output_ports = ("rows",)
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
+        """The port 'paths_from' names, or none."""
+        return paths_from_port(config)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "path": ConfigField(
                 type="string",
-                description="The file to read. It must end in .csv or .tsv. Give this or 'paths_matching'.",
+                description="The file to read. It must end in .csv or .tsv. Give this, 'paths_matching' or "
+                "'paths_from'.",
                 required=False,
                 default=None,
                 non_empty=True,
@@ -99,12 +126,16 @@ class ReadCsv:
                 non_empty=True,
                 file_path=True,
             ),
+            PATHS_FROM: paths_from_field(),
             "file_column": ConfigField(
                 type="string",
-                description="With 'paths_matching': the name of a column saying which file each row came from.",
+                description="With 'paths_matching' or 'paths_from': the name of a column saying which file each row "
+                "came from.",
                 required=False,
                 default=None,
             ),
+            COLUMNS: columns_field("file"),
+            MISSING_COLUMNS: missing_columns_field(),
             "delimiter": ConfigField(
                 type="string",
                 description="The character between fields. Left out, a comma.",
@@ -215,13 +246,20 @@ class ReadCsv:
                 "which version of each file the figures came from.",
                 "A name starting '~$', the lock file a spreadsheet program leaves while a file is open, "
                 "is refused rather than skipped.",
+                *columns_notes("file"),
+                "With 'columns', column_types may name only listed columns. A file lacking a column column_types "
+                "names is filled with blanks of that type under fill_blank.",
+                *paths_from_notes("file"),
                 archive_note(".csv"),
                 *STORAGE_NOTES,
             ),
             field_help={
                 "path": "For example 'data/orders.csv' or 's3://example-bucket/in/orders.csv'. It must end in .csv or .tsv.",
                 "paths_matching": "For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.",
+                PATHS_FROM: PATHS_FROM_FIELD_HELP,
                 "file_column": "For example 'file'. It is added after the other columns.",
+                COLUMNS: "For example [invoice, amount], to read those two columns from files that hold more.",
+                MISSING_COLUMNS: "For example fill_blank, when a file made by hand may lack a column the others have.",
                 "delimiter": "For example ';' or a tab. One character.",
                 "encoding": "For example 'cp1252' for a file saved by older Windows programs.",
                 "column_types": "For example [{column: zip, type: String}, {column: price, type: Decimal, "
@@ -233,9 +271,10 @@ class ReadCsv:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse the wrong extension, a bad delimiter, a negative skip, and a bad column_types list."""
-        check_addresses("read_csv", config, ("path", "paths_matching"))
+        # A path on the port may be an address, so a sign-in setting is not refused as unused there.
+        check_addresses("read_csv", config, ("path", "paths_matching"), any_address=config.get(PATHS_FROM) is not None)
         check_archive_settings("read_csv", config, reads=("path", "paths_matching"))
-        if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) is None:
+        if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) == "path":
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
                 raise ConfigError(f"read_csv only reads {' or '.join(_ACCEPTED_EXTENSIONS)} files; got path '{path}'")
@@ -243,9 +282,14 @@ class ReadCsv:
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
         validate_column_types("read_csv", config["column_types"] or [])
+        check_columns_settings("read_csv", config, added=("file_column",))
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
+        if config.get(PATHS_FROM) is not None:
+            paths = listed_paths("read_csv", inputs, config, _ACCEPTED_EXTENSIONS)
+            check_listed_files("read_csv", paths, config, refuse_empty=True)
+            return
         pattern = config.get("paths_matching")
         if in_archive(pattern):
             for one in matching_entries("read_csv", "paths_matching", pattern, config):
@@ -276,24 +320,36 @@ class ReadCsv:
             raise ConfigError(f"read_csv found no bytes in '{config['path']}'")
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        pattern = config.get("paths_matching")
-        if pattern is None:
+        wanted = config.get(COLUMNS)
+        if config.get("path") is not None:
             path = config["path"]
             data = _bytes(path, config)
-            return Ports({"rows": csv_frame("read_csv", data, path, config)})
-        frames: list[tuple[str, pl.DataFrame]] = []
+            ((_, rows),) = filled("read_csv", [(path, *kept(csv_frame("read_csv", data, path, config), wanted))], wanted)
+            return Ports({"rows": rows})
+        picked: list[Picked] = []
         files: list[FileRead] = []
-        for name, source in _sources(pattern, config):
+        for name, source in _sources(inputs, config):
             data = source()
-            frame = csv_frame("read_csv", data, name, config)
+            frame, lacking = kept(csv_frame("read_csv", data, name, config), wanted)
             check_output_column(frame, config["file_column"], "file_column", replace=None)
-            frames.append((name, frame))
+            picked.append((name, frame, lacking))
             files.append(file_read(name, data, frame.height))
+        frames = filled("read_csv", picked, wanted)
         return Ports({"rows": stacked_files("read_csv", frames, config["file_column"])}, files_read=files)
 
 
-def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
-    """Each file the pattern matches, by the name it is shown by, with a way to read its bytes."""
+def _sources(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
+    """Each file to read, by the name it is shown by, with a way to read its bytes.
+
+    The files the pattern in 'paths_matching' matches, in name order, or the files 'paths_from' names,
+    in row order, each shown by its path as the row wrote it.
+    """
+    if config.get(PATHS_FROM) is not None:
+        return [
+            (path, lambda path=path: path_bytes("read_csv", path, config))
+            for path in listed_paths("read_csv", inputs, config, _ACCEPTED_EXTENSIONS)
+        ]
+    pattern = config["paths_matching"]
     if in_archive(pattern):
         return [(one.shown, one.read) for one in matching_entries("read_csv", "paths_matching", pattern, config)]
     if is_remote(pattern):

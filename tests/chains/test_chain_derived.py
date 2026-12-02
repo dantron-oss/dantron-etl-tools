@@ -10,7 +10,7 @@ The rules pinned here, each with its mirror case:
 - A parameter read only by derived values counts as used; a parameter read by nothing is still refused.
   A derived value no pipeline uses is refused like an unused parameter.
 - Every refusal names the derived value and its expression: an unknown name (listing those it may
-  read), a list parameter, a name that is also a parameter, a name ${rules.name} cannot hold, today(),
+  read), a list parameter, a name that is also a parameter, a name ${rules.name} cannot hold,
   text that is not an expression, an expression that does not compile on the values' types, a result
   that is null (showing the values read), and a result of a type a parameter cannot hold.
 - A value given for a derived name is refused, on load, by run_member, from the command line and
@@ -208,7 +208,6 @@ class TestRefusedInTheFile:
             ("end", "month_end([codes])", "[codes], which is a list"),
             ("period", "month_end([period])", "period is both a parameter and a derived value"),
             ("'a}b'", "month_end([period])", "is not a name a pipeline can use as ${rules.name}"),
-            ("end", "add_days(today(), 1)", "calls today(). A chain's values must not change"),
             ("end", "month_end([period]", "is not an expression the library can read"),
         ],
     )

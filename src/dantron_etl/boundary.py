@@ -9,12 +9,13 @@ Why: docs/design/core.md#the-boundary
 
 import copy
 from collections.abc import Mapping
+from contextlib import nullcontext
 from typing import Any
 
 from .config import apply_defaults, expression_values, validate_against_template
 from .contract import Tool, call_tool_code, input_ports_for
 from .errors import ConfigError, PortError
-from .expr import calls_today, the_run_date
+from .expr import calls_today, moment_now, run_moment, the_run_date, the_run_moment
 from .ports import Ports
 from .status import STATUS_LEVELS, STATUS_SCHEMA
 
@@ -69,9 +70,11 @@ def run_tool(tool: Tool, inputs: Ports, config: Mapping[str, Any]) -> Ports:
     # A polars clone shares the data and costs almost nothing.
     # Why: docs/design/core.md#tools-get-a-copy-of-their-inputs
     given = Ports({name: frame.clone() for name, frame in inputs.items()}, notes=inputs.notes, status=inputs.status)
-    call_tool_code(tool, "validate_inputs", lambda: tool.validate_inputs(given, filled_config))
-
-    result = call_tool_code(tool, "execute", lambda: tool.execute(given, filled_config))
+    # Outside a run, a step run on its own is a run of its own: run_started() gives the clock read once
+    # here, never the stand-in a file is checked with. Why: docs/design/expressions.md#run_started
+    with run_moment(moment_now()) if the_run_moment() is None else nullcontext():
+        call_tool_code(tool, "validate_inputs", lambda: tool.validate_inputs(given, filled_config))
+        result = call_tool_code(tool, "execute", lambda: tool.execute(given, filled_config))
     if not isinstance(result, Ports):
         raise PortError(
             f"{tool.name!r} handed back {type(result).__name__} rather than Ports; a tool must return "

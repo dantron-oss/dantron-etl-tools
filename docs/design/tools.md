@@ -1483,6 +1483,20 @@ the bytes that were compared.
 **An output step, so a preview never lands.** get_api is a reader and lands during a preview; a
 land_files step is held back like every writer.
 
+**`manifest_to` puts the record somewhere else, never nowhere.** A consumer needed to put one report
+into a delivery folder that others read, with nothing else added. The manifest is the evidence of
+what was copied, so it is moved, not dropped. Inside the folder is refused, so the folder really gets
+only the files. With `manifest_to`, `overwrite: true` replaces the manifest and any landed name, but
+removes nothing else from the folder: the old manifest records each file's source, not the folder it
+went to, so a file it lists may be someone else's in a different folder. A file the earlier run
+landed and this one does not stays in the folder, unlisted.
+
+**Every folder a step makes with `owner_only` is the owner's alone.** Until 0.24.0 only the landing
+folder was; folders `make_folders` made above it, and every folder a writer made, followed the umask
+(usually 0755), so the names of the folders, often a period or a partner, could be listed by others.
+Now every folder the step makes is 0700, set with chmod after it is made, so a umask cannot change
+it. A folder already there is never touched: it may be shared on purpose.
+
 ## package_files
 
 **It runs after the writers because they hand it their receipts.** A writer used to end a flow, so
@@ -1814,3 +1828,29 @@ transaction leave only the second.
 
 **The receipt is one row,** the time and a row count per table. One pass-through port per table would be
 ports nobody wires; a count per table is what someone comparing tonight with last night reads.
+
+## show_message
+
+**The lines are a frame, not a side channel.** The step returns what it shows on a port, `shown`,
+with one text column, `line`. So the lines are kept with the run like any other frame, drawn in the
+step's panel, and read back from the trace for the command to print. Nothing reaches the terminal that
+is not in the saved run. The "... and N more" line and "(no lines)" are rows of `shown` too, so the port
+holds exactly what was printed.
+
+**It is an output tool that writes nothing.** It ends a flow, as a writer does, so a pipeline can end
+in it without being a dead end. But a preview runs it, and a real run does not list it among what it
+writes. The run code knows it by name (`SHOWS_ONLY` in `viewer/messages.py`).
+
+**Printed only when the run finishes.** A run that stops prints what it printed before, and no more.
+Half a run's messages would read like the figures of a whole one. In a chain, each pipeline that
+finished prints its messages at the end, in the chain's order, even when another pipeline failed:
+each of those runs is whole.
+
+**The step id is in the heading, not in the line.** A tool is not told its step's id, so the "more"
+line says "this step's input has every one", and the heading above it names the step.
+
+**A null is refused; empty text is a blank line.** A missing value would print as nothing, and the
+reader would not know a line was missing. Control characters other than tab are taken out of every
+line, so a value cannot move the cursor or recolour the terminal it is printed in.
+
+**Its input port is `rows`,** like every other tool that reads one table.

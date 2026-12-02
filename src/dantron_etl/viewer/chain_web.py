@@ -246,15 +246,16 @@ def start_chain(state: Any, project: Project, body: Mapping[str, Any]) -> None:
     plan = chain_plan(project, name, parameters)
     if plan["problem"] is not None:
         raise ChainRefused(409, plan["problem"], plan=plan)
-    if digest != plan["digest"]:
-        raise ChainRefused(409, "what this chain runs or writes has changed since it was shown. Look again.", plan=plan)
     # The date today() gives is part of what was confirmed: a run confirmed just before midnight must not
-    # run on the next day's date. The run is handed the date shown.
+    # run on the next day's date. The run is handed the date shown. Checked before the digest: a derived
+    # value calling today() changes the digest at midnight too, and the date is what to say.
     shown_today = (plan["today"] or {}).get("date")
     if body.get("today") != shown_today:
         raise ChainRefused(
             409, f"The date today() gives is now {shown_today}, not the date that was shown. Look again.", plan=plan
         )
+    if digest != plan["digest"]:
+        raise ChainRefused(409, "what this chain runs or writes has changed since it was shown. Look again.", plan=plan)
     as_of = (date.fromisoformat(shown_today), plan["today"]["time_zone"]) if shown_today else (None, None)
     by = f"chain '{name}'"
     refused = state.hold([f"chain:{name}", *(f"pipeline:{one}" for one in plan["order"])], by)

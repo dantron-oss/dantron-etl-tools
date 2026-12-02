@@ -73,6 +73,7 @@ CALLS: dict[str, list[str]] = {
     "uuid5": ["'6ba7b810-9dad-11d1-80b4-00c04fd430c8'", "[t]"],
     "fill": ["[t]", "'a'", "[t]", "'b'", "[t]"],  # a template from a column, so no pair is refused as unused
     "today": [],  # no argument to make null
+    "run_started": [],  # no argument to make null
 }
 
 # A null is skipped by these, so the answer is the other value; or (nullif's second) compared with nothing.

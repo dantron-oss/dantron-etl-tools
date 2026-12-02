@@ -47,7 +47,7 @@ More on some settings:
 
 ## Notes
 
-- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. Every folder the step makes, with make_folders too, is the owner's alone as well; a folder already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - A file already at 'path' is refused unless 'overwrite' is true. 'overwrite: true' with no file there is fine.
 - The file is UTF-8 with no byte order mark, and lines end with a line feed. Neither can be changed: unlike reading, writing chooses rather than discovers.
 - A null and empty text are both written as an empty field, and read_csv reads both back as null. That difference is lost.

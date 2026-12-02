@@ -115,7 +115,8 @@ def _parser() -> argparse.ArgumentParser:
         "name before it goes ahead.\n\n"
         "A chain is checked and its order printed by default; nothing runs. With --write, it lists what\n"
         "every pipeline in it will write, asks you to type the chain's name, and runs them for real,\n"
-        "side by side where the order allows. --set, --from and --until are for chains only.",
+        "side by side where the order allows. --set, --from and --until are for chains only.\n\n"
+        "When a run finishes, the lines its show_message steps show are printed last.",
         f"{COMMAND} run weekly_report --write --set week=2026-W48",
     )
     run.add_argument("pipeline", help="the pipeline's or chain's name, or the path to a pipeline's .yaml file")
@@ -538,7 +539,7 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
 
     name = arguments.pipeline
     try:
-        plan = load_chain(project, name, _settings(arguments.set))
+        plan = load_chain(project, name, _settings(arguments.set), as_of=arguments.as_of)
         covered = plan.select(arguments.start_from, arguments.until)
         day, zone = chain_date(project, plan, covered, arguments.as_of)
     except (ChainError, ProjectError) as error:
@@ -598,7 +599,8 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         lines.append("Worked out from them:")
         for key, value in plan.derived.items():
             expression = plan.chain.derived[key].expression
-            lines.append(f"  {key}: {value} = {expression}, used by {', '.join(plan.users(key))}")
+            again = ", worked out again when the run starts" if plan.chain.reads_run_started(key) else ""
+            lines.append(f"  {key}: {value} = {expression}{again}, used by {', '.join(plan.users(key))}")
     at_once = "1 pipeline at a time" if plan.max_parallel == 1 else f"up to {plan.max_parallel} pipelines at a time"
     lines.append(f"Runs {at_once}, in this order:")
     width = max(len(name) for name in plan.order)
@@ -630,6 +632,13 @@ def _chain_report(run: ChainRun) -> int:
     if run.message:
         print(run.message, file=stream)
     print(f"The chain's run is saved in {run.saved}. To look at it: {COMMAND} view")
+    from .viewer.messages import messages_text
+
+    # Only a pipeline that finished has messages. Each shows them, in the chain's order, even when another failed.
+    for member in run.members:
+        if member.messages:
+            print(f"From {member.pipeline}:")
+            print(messages_text(member.messages, indent="  "))
     return 0 if run.outcome == "finished" else 1
 
 
@@ -674,7 +683,7 @@ def _print_event(event: StepEvent) -> None:
 
 
 def _report(record: RunRecord) -> int:
-    """Print how a run ended and where it is saved. Returns the exit code."""
+    """Print how a run ended and where it is saved, then what its show_message steps showed. Returns the exit code."""
     if record.held_back:
         print(f"Held back, nothing written: {', '.join(record.held_back)}")
     if record.outcome == "failed":
@@ -684,6 +693,10 @@ def _report(record: RunRecord) -> int:
     else:
         print(f"Finished: {record.steps_ran} of {record.steps_total} steps ran.")
     print(f"The run is saved in {record.directory}. To look at it: {COMMAND} view")
+    if record.messages:  # only a run that finished has them
+        from .viewer.messages import messages_text
+
+        print(messages_text(record.messages))
     return 0 if record.outcome == "finished" else 1
 
 

@@ -3,6 +3,9 @@
 Only a small part of the language is taken, the part a database answers the way this library does:
 
 - a column compared with a value written in the condition, such as ``[posted_on] >= date'2026-01-01'``;
+- a column compared with a value worked out from the run's date alone, such as
+  ``[loaded_at] >= add_days(today(), -120)``. This library works the value out and sends it like a
+  date written out, so the database's own clock is never read;
 - ``in`` and ``not in`` over a list of values;
 - ``is null`` and ``is not null``;
 - a true/false column on its own;
@@ -34,12 +37,12 @@ from typing import Any, Final, NamedTuple
 
 import polars as pl
 
-from .compiler import build
+from .compiler import build, single_value
 from .errors import error
 from .parse import front_door
-from .scan import COLUMN_FN
+from .scan import COLUMN_FN, Scanned
 from .spelling import MISSING, OPERATOR_SYMBOLS, Spelling
-from .today import TODAY, date_for_today
+from .today import RUN_STARTED, TODAY
 
 #: The databases a condition can be written for.
 SQL_DIALECTS: Final[tuple[str, ...]] = ("postgres", "sqlite")
@@ -80,7 +83,7 @@ def sql_condition(
         raise ValueError(f"dialect {dialect!r} is not one of {', '.join(SQL_DIALECTS)}")
     build(text, None)  # every refusal the language makes anywhere, such as [code] = null
     tree, scanned, _ = front_door(text, None)
-    builder = _Builder(text, Spelling(text, scanned), dialect, dict(column_types or {}))
+    builder = _Builder(text, scanned, dialect, dict(column_types or {}))
     sql = builder.condition(tree.body)
     return SqlCondition(sql, tuple(builder.parameters))
 
@@ -88,11 +91,12 @@ def sql_condition(
 class _Builder:
     """Walks a checked tree and writes the clause, collecting each bound value as it goes."""
 
-    __slots__ = ("_column_types", "_dialect", "_spelling", "_text", "parameters")
+    __slots__ = ("_column_types", "_dialect", "_scanned", "_spelling", "_text", "parameters")
 
-    def __init__(self, text: str, spelling: Spelling, dialect: str, column_types: dict[str, pl.DataType]) -> None:
+    def __init__(self, text: str, scanned: Scanned, dialect: str, column_types: dict[str, pl.DataType]) -> None:
         self._text = text
-        self._spelling = spelling
+        self._scanned = scanned
+        self._spelling = Spelling(text, scanned)
         self._dialect = dialect
         self._column_types = column_types
         self.parameters: list[Any] = []
@@ -201,9 +205,11 @@ class _Builder:
 
     def _value(self, node: ast.expr) -> Any:
         value = self._spelling.literal(node)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == TODAY and not node.args:
-            # The run's date is one value for the whole run, so it is sent like a date written out.
-            return date_for_today()
+        if value is MISSING and _calls(node, TODAY) and not _calls(node, COLUMN_FN) and not _calls(node, RUN_STARTED):
+            # The run's date is one value for the whole run. A value worked out from it alone, such as
+            # add_days(today(), -120), is worked out here, by this library, and sent like a date written out.
+            # Why: docs/design/sql-target.md#the-runs-date
+            return self._worked_out(node)
         if value is MISSING and isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             raise self._refuse(
                 f"{self._spelling.render(node)} uses the function {node.func.id}(). Functions are not asked of a "
@@ -218,6 +224,23 @@ class _Builder:
             raise self._refuse(
                 f"{self._spelling.render(node)} is not a value written in the condition. A condition read at the "
                 f"database compares a column with a number, text, a date, true or false, written as it is"
+            )
+        return value
+
+    def _worked_out(self, node: ast.expr) -> Any:
+        """The one value ``node`` gives, worked out from the run's date the way a step works it out."""
+        shown = self._spelling.render(node)
+        try:
+            found = single_value(self._text, self._scanned, node)
+        except pl.exceptions.PolarsError as failure:
+            raise self._refuse(f"{shown} cannot be worked out: {failure}") from None
+        value = found.item()
+        if value is None:
+            raise self._refuse(f"{shown} gives no value, and a condition read at the database needs one")
+        if isinstance(value, float):
+            raise self._refuse(
+                f"{shown} gives {value!r}, a float. Each database rounds a float its own way, so only a whole "
+                f"number, text, a date or true or false worked out from today() is sent"
             )
         return value
 
@@ -246,3 +269,11 @@ class _Builder:
 
     def _refuse(self, problem: str) -> Exception:
         return error(self._text, f"{problem}. {_FILTER_AFTER}")
+
+
+def _calls(node: ast.expr, name: str) -> bool:
+    """Whether ``node`` calls the function ``name`` anywhere inside it."""
+    return any(
+        isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name) and inner.func.id == name
+        for inner in ast.walk(node)
+    )
