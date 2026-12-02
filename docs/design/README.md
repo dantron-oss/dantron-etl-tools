@@ -145,6 +145,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [cross_tab](tools.md#cross_tab)
 - [unpivot](tools.md#unpivot)
 - [read_csv](tools.md#read_csv)
+- [get_api](tools.md#get_api)
 - [read_excel](tools.md#read_excel)
 - [package_files](tools.md#package_files)
 - [write_pdf](tools.md#write_pdf)

@@ -6,7 +6,8 @@ capitals, and a table written without a schema matches the same table in any sch
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
 For the same reason, a list_files step given its patterns in rows ('patterns_from') is taken to read
 any file at all: its patterns are not known until it runs, so it must run after every pipeline in
-the chain that writes a file.
+the chain that writes a file. A step that reads from the web, such as get_api, names no file or table
+of the project, so it touches nothing here.
 
 Why: docs/design/chains.md#after-is-written-down-and-checked-against-the-hand-offs
 """
