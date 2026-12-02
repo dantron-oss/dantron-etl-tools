@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..chains import ChainError, ChainPlan, ChainRun, chain_runs, load_chain
+from ..chains.plan import SET_WHEN_RUN_STARTS
 from ..cli import COMMAND
 from ..chains.chain_file import read_chain_file, run_order
 from .assets import escape as _e
@@ -178,7 +179,7 @@ def _edge(before: str, one: str, place: Mapping[str, tuple[int, int]], plan: Cha
     start_x, start_y, end_x, end_y = x1 + BOX_W, y1 + BOX_H / 2, x2, y2 + BOX_H / 2
     bend = (end_x - start_x) / 2
     path = f"M{start_x},{start_y} C{start_x + bend},{start_y} {end_x - bend},{end_y} {end_x - 2},{end_y}"
-    passed = [handoff.target.shown for handoff in plan.handoffs_between(before, one)] if plan else []
+    passed = [plan.shown(handoff.target.shown) for handoff in plan.handoffs_between(before, one)] if plan else []
     passed = list(dict.fromkeys(passed))
     kind = "passes" if passed else "order"
     if not passed:
@@ -248,6 +249,8 @@ def _values(plan: ChainPlan | None) -> str:
         )
     for key, value in plan.derived.items():
         expression = plan.chain.derived[key].expression
+        # A value from run_started() is not known until the run starts: never show the moment of the plan.
+        value = SET_WHEN_RUN_STARTS if plan.set_when_run_starts(key) else value
         rows.append(
             f'<tr class="derived" data-value="{_e(key)}"><td><code>{_e(key)}</code></td><td>{_e(value)}'
             f'<p class="note">worked out from <code>{_e(expression)}</code></p></td>'
@@ -298,16 +301,16 @@ def _handoffs(plan: ChainPlan | None) -> str:
     parts = []
     if plan.handoffs:
         rows = "".join(
-            f"<tr><td>{_e(h.writer)}</td><td>{_e(h.target.shown)}</td><td>{_e(h.reader)}</td></tr>" for h in plan.handoffs
+            f"<tr><td>{_e(h.writer)}</td><td>{_e(plan.shown(h.target.shown))}</td><td>{_e(h.reader)}</td></tr>" for h in plan.handoffs
         )
         parts.append(
             "<section><h2>What passes between them</h2><table><thead><tr><th>Written by</th><th>File or table</th>"
             f"<th>Read by</th></tr></thead><tbody>{rows}</tbody></table></section>"
         )
     if plan.outside:
-        items = "".join(f"<li><code>{_e(t.shown)}</code>, read by {_e(', '.join(r))}</li>" for t, r in plan.outside)
+        items = "".join(f"<li><code>{_e(plan.shown(t.shown))}</code>, read by {_e(', '.join(r))}</li>" for t, r in plan.outside)
         parts.append(f"<section><h2>Read from outside the chain</h2><ul>{items}</ul></section>")
     if plan.results:
-        items = "".join(f"<li><code>{_e(t.shown)}</code>, written by {_e(w)}</li>" for t, w in plan.results)
+        items = "".join(f"<li><code>{_e(plan.shown(t.shown))}</code>, written by {_e(w)}</li>" for t, w in plan.results)
         parts.append(f"<section><h2>Written and not read again inside the chain</h2><ul>{items}</ul></section>")
     return "".join(parts)

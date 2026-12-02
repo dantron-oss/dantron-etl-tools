@@ -148,13 +148,17 @@ def chain_plan(project: Project, name: str, parameters: Mapping[str, str]) -> di
 
 
 def _from_root(plan: ChainPlan, write: Any) -> str:
-    """A file a write names, from the project folder when it is inside it, as the action's output shows it."""
+    """A file a write names, from the project folder when it is inside it, as the action's output shows it.
+
+    A part of the name worked out from run_started() is marked as set when the run starts.
+    """
+    target = plan.shown(str(write.target))
     if write.kind != "file":
-        return str(write.target)
+        return target
     try:
-        return Path(write.target).relative_to(plan.project.root).as_posix()
+        return Path(target).relative_to(plan.project.root).as_posix()
     except ValueError:
-        return str(write.target)
+        return target
 
 
 def _shown(plan: ChainPlan) -> dict[str, Any]:
@@ -164,7 +168,10 @@ def _shown(plan: ChainPlan) -> dict[str, Any]:
             "title": member.title,
             "after": list(member.after),
             "writes": [
-                {"step": w.step, "tool": w.tool, "kind": w.kind, "target": _from_root(plan, w), "detail": w.detail}
+                {
+                    "step": w.step, "tool": w.tool, "kind": w.kind,
+                    "target": _from_root(plan, w), "detail": plan.shown(w.detail),
+                }
                 for w in member.write_list
             ],
         }
@@ -176,7 +183,13 @@ def _shown(plan: ChainPlan) -> dict[str, Any]:
         "values": {key: text_of(value) for key, value in plan.values.items()},
         "asked": list(plan.asked),
         "derived": [
-            {"name": key, "value": text_of(value), "expression": plan.chain.derived[key].expression}
+            {
+                "name": key,
+                # A value from run_started() is not known until the run starts: never the moment of the plan.
+                "value": None if plan.set_when_run_starts(key) else text_of(value),
+                "set_when_run_starts": plan.set_when_run_starts(key),
+                "expression": plan.chain.derived[key].expression,
+            }
             for key, value in plan.derived.items()
         ],
         "taken": [

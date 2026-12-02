@@ -1350,6 +1350,15 @@
           "required": false,
           "type": "integer"
         },
+        "retry_on_timeout": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
         "s3_encryption": {
           "default": null,
           "enum": [

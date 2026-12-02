@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import threading
+import time
 from collections.abc import Callable, Iterator
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -294,7 +295,7 @@ class ApiServer:
     """
 
     def __init__(self) -> None:
-        self.routes: dict[str, list[tuple[int, dict[str, str], bytes]]] = {}
+        self.routes: dict[str, list[tuple[int, dict[str, str], bytes, float]]] = {}
         self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
         server = self
 
@@ -305,16 +306,23 @@ class ApiServer:
                 server.requests.append((self.command, self.path, dict(self.headers.items()), body))
                 queue = server.routes.get(self.path)
                 if not queue:
-                    status, headers, answer = 404, {}, b"no such address"
+                    status, headers, answer, delay = 404, {}, b"no such address", 0.0
                 else:
-                    status, headers, answer = queue.pop(0) if len(queue) > 1 else queue[0]
-                self.send_response(status)
-                headers = {"Content-Type": "application/json", **headers}
-                for name, value in headers.items():
-                    self.send_header(name, value)
-                self.send_header("Content-Length", str(len(answer)))
-                self.end_headers()
-                self.wfile.write(answer)
+                    status, headers, answer, delay = queue.pop(0) if len(queue) > 1 else queue[0]
+                if delay:
+                    time.sleep(delay)  # an answer slower than the client's timeout
+                try:
+                    self.send_response(status)
+                    headers = {"Content-Type": "application/json", **headers}
+                    for name, value in headers.items():
+                        self.send_header(name, value)
+                    self.send_header("Content-Length", str(len(answer)))
+                    self.end_headers()
+                    self.wfile.write(answer)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    if not delay:
+                        raise
+                    # The client stopped waiting for a slow answer and went away, as the test meant it to.
 
             do_GET = _reply  # noqa: N815 - the name http.server calls
             do_POST = _reply  # noqa: N815
@@ -335,11 +343,18 @@ class ApiServer:
         return self.base + target
 
     def answer(
-        self, target: str, body: Any = None, *, status: int = 200, headers: dict[str, str] | None = None, raw: bytes | None = None
+        self,
+        target: str,
+        body: Any = None,
+        *,
+        status: int = 200,
+        headers: dict[str, str] | None = None,
+        raw: bytes | None = None,
+        delay: float = 0.0,
     ) -> None:
-        """Add an answer for ``target``: ``body`` as JSON, or ``raw`` bytes as they are."""
+        """Add an answer for ``target``: ``body`` as JSON, or ``raw`` bytes as they are, after ``delay`` seconds."""
         payload = raw if raw is not None else json.dumps(body).encode()
-        self.routes.setdefault(target, []).append((status, headers or {}, payload))
+        self.routes.setdefault(target, []).append((status, headers or {}, payload, delay))
 
     def close(self) -> None:
         self._server.shutdown()
