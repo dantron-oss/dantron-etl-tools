@@ -57,6 +57,7 @@
     "regex_replace": 3,
     "right": 2,
     "round": 2,
+    "run_started": 0,
     "sign": 1,
     "split_part": 3,
     "starts_with": 2,

@@ -169,12 +169,19 @@ pipelines:
 - A parameter read only by derived values counts as used. A derived value no pipeline uses is
   refused.
 - Refused, naming the value and its expression: a name it cannot read (the refusal lists those it
-  can), a derived value further down, a list parameter, `today()` (give the date as a parameter), an
+  can), a derived value further down, a list parameter, an
   expression that does not read or does not fit the values' types, and a result with no value, such
   as a date that cannot be read. The result must be text, a whole number, a number, true or false, a
   date, or a date and time.
 - An expression that starts with `[` must be in quotes, or YAML reads it as a list:
   `end: '[start] + 1'`.
+- `today()` gives the chain's one date, the same date every pipeline's `today()` gets: the date
+  given with `--as-of`, or today in the project's `time_zone`. A derived value calling it makes the
+  chain need a date, as a pipeline calling it does: `read_from: add_days(today(), -120)`.
+- `run_started()` gives the moment the chain's run started, read once and handed to every pipeline:
+  `try_folder: format_date(run_started(), '%Y%m%d_%H%M%S')` names one folder that every pipeline in
+  the run writes into. The plan shows the value it would have now; the run works it out again when
+  it starts, and the confirmation still matches.
 - The plan, the chain's page and the saved chain run show each derived value with its expression.
   The page has no field for one.
 
@@ -287,7 +294,7 @@ checked the same way as `--set`, so a value of the wrong kind is refused by name
 runs.
 
 - **Check** shows what a run with those values would do: the values, the order, every file and table
-  each pipeline writes, and the date today() gives when a pipeline calls it. It runs nothing. When
+  each pipeline writes, and the date today() gives when a pipeline or a derived value calls it. It runs nothing. When
   the chain cannot run as written, it says why.
 - **Real run** lists every write of every pipeline and asks you to type the chain's name. The chain
   then runs exactly as `dantron-etl run <chain> --write` runs it: the same order, the same
@@ -376,6 +383,11 @@ once the pipeline the value comes from has finished, read it with
 `take_value(ROOT, plan.chain.from_pipelines["as_at"])`, check the chain again with
 `load_chain(ROOT, CHAIN, {**parameters, "as_at": value})`, and pass that value to the tasks that use
 it. `run_member` refuses a task that uses the value without it, and never reads the file itself.
+
+A chain whose pipelines or derived values call `today()` or `run_started()` should read the date and
+the moment once in the flow, and pass them to every task: `run_member(..., as_of=day,
+run_started=moment)`, with `moment = datetime.now().replace(microsecond=0)`. Left out, each task
+reads its own clock, and two tasks can disagree.
 
 ## From Python
 

@@ -528,7 +528,7 @@ Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `da
 `parse_date`, `format_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`, `fill`, `today`.
+`format_number`, `uuid5`, `fill`, `today`, `run_started`.
 
 **The run's date.** `today()` gives the date the run was given, the same in every row and every
 step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
@@ -538,6 +538,22 @@ the run; `--as-of 2026-11-30` gives a date instead, to repeat a past run. A pipe
 hold `as_of` (as a chain's parameter often does), the two must be the same date or the run is
 refused. A cached frame from a step that calls `today()` carries the date, so a resumed run on
 another date is refused. In Python, give the date to `load_pipeline(..., as_of=date(2026, 11, 30))`.
+In `read_table`'s `where`, `today()` and a value worked out from it alone are worked out here and
+sent as a value, never the database's own clock: `[loaded_at] >= add_days(today(), -120)` reads the
+last 120 days. In a chain's `derived` values, `today()` gives the chain's one date.
+
+**The moment the run started.** `run_started()` gives the moment the run started, by the computer's
+clock, to the whole second, as a date and time with no zone: Alteryx's `DateTimeNow`, but read once
+for the whole run, so every row and every step gives the same moment. `--as-of` does not move it;
+use it where the real clock is the point. `format_date(run_started(), '%Y%m%d_%H%M%S')` names a
+folder for each try, `20261202_133646`. Its date is `make_date(year(run_started()),
+month(run_started()), day(run_started()))`; compare that with a date column, since a date compared
+with the moment itself counts as midnight. It is never asked for. A chain reads it once and gives
+every pipeline and every derived value the same moment, and a chain's digest covers a derived
+value from it by its expression, so a plan confirmed a minute before it runs still matches. The run
+saves it (`run_started` in `run.json`). A step calling it is fingerprinted with it, so a cached
+frame from another run is refused. It is not taken in `read_table`'s `where`. In Python,
+`load_pipeline(..., run_started=datetime(2026, 12, 2, 13, 36, 46))` fixes it.
 
 **Dates.** `months_between(start, end, counting)` and `days_between(start, end, counting)` count
 whole months or days between two dates, signed, with `counting` either `'inclusive'` (both ends
@@ -1452,7 +1468,8 @@ pipelines:
 - **A value that follows from the parameters is `derived`**, never a second parameter typed by
   hand: `period_end: month_end([period])`, one expression of the language each, reading parameters
   and derived values above it. Pipelines use it as `${rules.period_end}`. It cannot be given for a
-  run; `today()` is refused in it.
+  run. Its `today()` gives the chain's one date, and its `run_started()` the moment the chain's run
+  started, the same as in every pipeline.
 - **A value one pipeline works out for a later one is `from_pipelines`**: `as_at: {pipeline:
   find_as_at, file: out/as_at.csv, column: as_at, example: 2026-03-14}`. The chain is checked with the
   example; in a real run the value is read from that one-row file once `find_as_at` has finished,

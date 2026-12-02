@@ -264,7 +264,11 @@ def combine_rules(entry: PipelineEntry, own: Mapping[str, Any], given: Mapping[s
 
 
 def read_entry(
-    project: Project, entry: PipelineEntry, rules: Mapping[str, Any], as_of: date | None = None
+    project: Project,
+    entry: PipelineEntry,
+    rules: Mapping[str, Any],
+    as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> Pipeline:
     """Load a pipeline with the rule values given, from the project's folder.
 
@@ -273,19 +277,23 @@ def read_entry(
     The working folder belongs to the whole process, so a lock is held while it is changed.
     """
     with _CHDIR_LOCK, contextlib.chdir(project.root):
-        return read_pipeline(entry.path, rules=dict(rules), as_of=as_of)
+        return read_pipeline(entry.path, rules=dict(rules), as_of=as_of, run_started=run_started)
 
 
 def load_entry(
-    project: Project, entry: PipelineEntry, given: Mapping[str, Any] | None = None, as_of: date | None = None
+    project: Project,
+    entry: PipelineEntry,
+    given: Mapping[str, Any] | None = None,
+    as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> Pipeline:
     """Load a pipeline with its rules, ready to run.
 
     ``given`` holds rule values a chain hands this run; see :func:`pipeline_rules`. ``as_of`` is the
-    date today() gives. This may run project code. See :func:`read_entry` for the folder the pipeline is
-    read from.
+    date today() gives, and ``run_started`` the moment run_started() gives. This may run project code.
+    See :func:`read_entry` for the folder the pipeline is read from.
     """
-    return read_entry(project, entry, pipeline_rules(project, entry, given), as_of)
+    return read_entry(project, entry, pipeline_rules(project, entry, given), as_of, run_started)
 
 
 # ---------------------------------------------------------------------------

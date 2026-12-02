@@ -152,8 +152,25 @@ pipeline of the chain writes, once it has finished.
 **Why derived values.** A month-end chain typed its period, its first day, its last day, a label and
 the next period's start by hand. A mismatch between them is a wrong month that nothing reports.
 Worked out from one value, they cannot disagree. The expression language is reused, whitelist and
-all: no new syntax, no new evaluator. `today()` is refused, so a chain's values do not change with
-the day it is checked on. A derived value cannot be given for a run: the values it reads can.
+all: no new syntax, no new evaluator. A derived value cannot be given for a run: the values it reads
+can.
+
+<a id="the-chains-clock"></a>
+
+**The chain's clock.** `today()` in a derived value gives the chain's one date, the date every
+pipeline's `today()` gets: `--as-of`, or today in the project's time zone, read once when the chain
+is planned. A derived value calling it makes the chain dated, exactly as a pipeline calling it does.
+`run_started()` gives the moment the chain's run started. The parent reads the clock once, works the
+derived values out with it, and hands it to every pipeline's process, so a folder named for the
+moment is the same folder in every pipeline. (0.23.0 refused `today()` here, so a chain's values
+would not change with the day; a dated chain already carried one date for all its pipelines, so the
+derived value now takes that date instead.)
+
+**The digest and the moment.** A value from `run_started()` is different in every run, so a plan
+shown and then run would never match. The digest covers such a value by its expression, and what a
+pipeline given one writes is worked out with one fixed moment. Changing the expression still
+changes the digest. A value from `today()` is covered by its value: the page checks the date shown
+first, and hands that date to the run.
 
 **Why values from a pipeline.** One pipeline works out a value, such as the latest date in a
 table, that a later one needs as a setting. Before anything runs the chain is checked with an

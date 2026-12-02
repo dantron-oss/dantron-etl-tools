@@ -360,7 +360,41 @@ on different days and leave nothing to say why, so the date is a fact of the run
   windows in one run if the two differed. They must be equal, checked when the pipeline loads and when
   the chain starts, or nothing runs.
 - **In `read_table`'s `where`**, `today()` is sent to the database as the date it gives, like a date
-  written out. The recheck in memory uses the same date.
+  written out, and so is a value worked out from it alone, such as `add_days(today(), -120)`: this
+  library works it out and sends the answer. The database's own clock is never asked. The recheck in
+  memory uses the same date. See [the run's date](sql-target.md#the-runs-date).
+- **In a chain's derived value**, `today()` gives the chain's one date, the one every pipeline gets.
+  See [the chain's clock](chains.md#the-chains-clock).
+
+<a id="run_started"></a>
+
+## run_started()
+
+`run_started()` gives the moment the run started, by the computer's clock, to the whole second:
+local wall-clock time with no zone, a `Datetime`. It is Alteryx's `DateTimeNow`, read once for the
+run rather than once per row or per tool.
+
+- **Why a second clock.** `today()` is the date a run is *for*, and `--as-of` moves it to repeat a
+  past run. Some flows also need the real moment: to name a folder for each try
+  (`format_date(run_started(), '%Y%m%d_%H%M%S')` gives `20261202_133646`), or to compare a target
+  date with the real today. `--as-of` never moves `run_started()`; that is the point of it.
+- **Taken once.** The runner reads the clock once when a run starts, and every step gives that
+  moment, so two steps never disagree by a second. A chain reads it once in the parent, works its
+  derived values out with it, and hands it to every pipeline's process. A preview is a run and gets
+  its own moment.
+- **Never asked for.** Unlike the date, it is always known, so no flow is refused for want of it. A
+  step run on its own, outside a run, reads the clock once for that step. While a file is only
+  checked, a stand-in moment is used to check types; it never reaches a figure, because every run
+  and every lone step sets the real one first.
+- **Recorded.** The trace holds it (`PipelineTrace.run_started`), `run.json` saves it as
+  `run_started`, the chain's run saves it, and the page names it when a step calls the function.
+- **Part of the resume check.** A step calling it is fingerprinted with the moment, so a frame from
+  another run is refused on resume. A flow that never calls it keeps its fingerprint.
+- **Its date.** There is no `to_date`. `make_date(year(run_started()), month(run_started()),
+  day(run_started()))` gives the date, which compares with a date column as a date. Comparing a date
+  with `run_started()` itself compares with the moment, so the date counts as midnight.
+- **Not in `read_table`'s `where`.** A database is asked only about the run's date. The real clock
+  goes in a `filter` after the read.
 
 ## An empty list
 

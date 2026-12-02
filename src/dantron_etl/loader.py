@@ -19,7 +19,7 @@ from typing import Any
 from .config import apply_defaults, validate_against_template
 from .contract import TERMINAL_CATEGORIES, call_tool_code, input_ports_for
 from .errors import ConfigError, ExecutionError, PipelineError, RegistryError, ToolError, name_choices
-from .expr import ExpressionError
+from .expr import ExpressionError, check_moment
 from .registry import REGISTRY, ToolRegistry
 from .renames import MIGRATE_COMMAND, find_renames, rename_document, summarise
 from .rules import resolve_rules
@@ -34,6 +34,7 @@ def load_pipeline(
     rules: Mapping[str, Any] | None = None,
     registry: ToolRegistry | None = None,
     as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> Pipeline:
     """Build a :class:`Pipeline` from a pipeline document already in memory.
 
@@ -43,6 +44,9 @@ def load_pipeline(
     - ``registry``: the tools to look names up in. Defaults to the shipped ``REGISTRY``.
     - ``as_of``: the date every ``today()`` in the flow gives. A flow that calls ``today()`` must be
       given one before it runs. When the rules hold an ``as_of`` too, the two must be the same date.
+    - ``run_started``: the moment every ``run_started()`` in the flow gives: local wall-clock time,
+      with no zone, to the whole second. Left out, the run reads the clock once when it starts. A
+      chain gives each of its pipelines the moment the chain started.
 
     Raises a :class:`ToolError` (usually :class:`PipelineError` or :class:`ConfigError`) naming the
     first fault found. The checks run in a fixed order: the file's keys, duplicate ids, unknown
@@ -52,7 +56,7 @@ def load_pipeline(
 
     Why: docs/design/loading-and-running.md#the-order-of-the-loaders-checks
     """
-    return _load_explained(document, rules, registry, source=None, as_of=as_of)
+    return _load_explained(document, rules, registry, source=None, as_of=as_of, run_started=run_started)
 
 
 def _load_explained(
@@ -61,6 +65,7 @@ def _load_explained(
     registry: ToolRegistry | None,
     source: str | None,
     as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> Pipeline:
     """Load the document. If it is refused and uses retired names, explain that instead.
 
@@ -70,7 +75,7 @@ def _load_explained(
     Why: docs/design/loading-and-running.md#a-refusal-that-mentions-old-names
     """
     try:
-        return _load_pipeline(document, rules, registry, as_of)
+        return _load_pipeline(document, rules, registry, as_of, run_started)
     except (ToolError, ExpressionError) as error:
         found = find_renames(document, registry)
         if not any(item.retired for item in found):
@@ -81,7 +86,7 @@ def _load_explained(
             *(f"  - {line}" for line in summarise(found)),
         ]
         try:
-            _load_pipeline(rename_document(document, found), rules, registry, as_of)
+            _load_pipeline(rename_document(document, found), rules, registry, as_of, run_started)
         except (ToolError, ExpressionError) as remaining:
             lines += ["Once renamed, it is still refused for another reason:", f"  {remaining}"]
         raise type(error)("\n".join(lines)) from error
@@ -92,6 +97,7 @@ def _load_pipeline(
     rules: Mapping[str, Any] | None,
     registry: ToolRegistry | None,
     as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> Pipeline:
     rules = rules if rules is not None else {}
     active_registry = registry if registry is not None else REGISTRY
@@ -153,8 +159,19 @@ def _load_pipeline(
 
     if as_of is not None and (not isinstance(as_of, date) or isinstance(as_of, datetime)):
         raise PipelineError(f"as_of is the date today() gives, written as a date; got {as_of!r}")
+    if run_started is not None:
+        try:
+            check_moment(run_started)
+        except (TypeError, ValueError) as reason:
+            raise PipelineError(f"run_started is the moment run_started() gives: {reason}") from None
     pipeline = Pipeline(
-        name=document["name"], steps=steps, lanes=lanes, containers=containers, registry=active_registry, as_of=as_of
+        name=document["name"],
+        steps=steps,
+        lanes=lanes,
+        containers=containers,
+        registry=active_registry,
+        as_of=as_of,
+        run_started=run_started,
     )
     _refuse_two_dates(pipeline, rules)
     return pipeline
@@ -271,6 +288,7 @@ def read_pipeline(
     rules: Mapping[str, Any] | None = None,
     registry: ToolRegistry | None = None,
     as_of: date | None = None,
+    run_started: datetime | None = None,
 ) -> Pipeline:
     """Read a pipeline from a YAML file and build a :class:`Pipeline`.
 
@@ -281,7 +299,7 @@ def read_pipeline(
     import yaml
 
     document = yaml.load(Path(path).read_text(encoding="utf8"), Loader=yaml_loader())
-    return _load_explained(document, rules, registry, source=str(path), as_of=as_of)
+    return _load_explained(document, rules, registry, source=str(path), as_of=as_of, run_started=run_started)
 
 
 def yaml_loader() -> Any:
