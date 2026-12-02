@@ -28,6 +28,9 @@ _SHAPES = {
     "tray": '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/>',
     # Input: a page of lines, a sheet, a database, a typed list, the web.
     "file_lines": _PAGE + '<path d="M9 13h6M9 17h6"/>',
+    "file_braces": _PAGE
+    + '<path d="M10.5 11c-1 0-1.5.5-1.5 1.5v1c0 .6-.4 1-1 1 .6 0 1 .4 1 1v1c0 1 .5 1.5 1.5 1.5'
+    + 'M13.5 11c1 0 1.5.5 1.5 1.5v1c0 .6.4 1 1 1-.6 0-1 .4-1 1v1c0 1-.5 1.5-1.5 1.5"/>',
     "sheet": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 15h18M9 4v16M15 4v16"/>',
     "database": (
         '<ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13"/>'
@@ -108,6 +111,7 @@ _BY_TOOL = {
     "list_to_rows": "list",
     "read_csv": "file_lines",
     "read_excel": "sheet",
+    "read_json": "file_braces",
     "read_table": "database",
     "cast_columns": "type",
     "filter": "funnel",
