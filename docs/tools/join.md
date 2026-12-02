@@ -25,6 +25,7 @@ Use join to bring columns from one table onto the rows of another, matching on a
 | `how` | string | default `inner` | `inner`, `left`, `cross` | Which rows go to `joined`: only the pairs ('inner'), every left row ('left'), or every left row paired with every right row, with no key ('cross'). |
 | `max_right_rows` | integer | optional |  | With 'cross' only, and then required: the most rows the right input may hold. More stops the run. |
 | `allow_empty` | boolean | default `false` |  | With 'cross' only: let an empty input give an empty `joined` instead of stopping the run. |
+| `expect` | string | optional | `one_to_one`, `many_to_one`, `one_to_many` | How the keys must relate, left to right: 'many_to_one' (each key at most once on the right), 'one_to_many' (at most once on the left) or 'one_to_one' (both). A repeat stops the run before joining. Left out, nothing is checked. |
 
 More on some settings:
 
@@ -35,6 +36,7 @@ More on some settings:
 - `suffix`: For example '_order'. Key columns never get it. If the new name is taken too, the step is refused.
 - `max_right_rows`: For example 1 for a table of this run's settings, or 12 for the months of a year.
 - `allow_empty`: Leave it off unless an empty side is a normal run, such as nothing typed for a list.
+- `expect`: For example 'many_to_one' when the right input is a reference table, such as one rate per partner. Read it as 'many left rows to one right row'.
 
 ## Notes
 
@@ -43,7 +45,11 @@ More on some settings:
 - A row whose key is null never pairs, as with SQL's JOIN, so it goes to its own side's unpaired port.
 - remove_duplicates treats null keys the opposite way: two nulls count as the same value there, as with SQL's DISTINCT.
 - A key that appears twice on the right gives each matching left row two copies.
-- A copied amount is repeated on each copy, never split, so a total after a join is right only if the key is unique on the right. Check that before the join.
+- A copied amount is repeated on each copy, never split, so a total after a join is right only if the key is unique on the right. 'expect: many_to_one' checks that.
+- 'expect' says how the keys relate, left to right, and stops the run before joining when the rows break it. 'many_to_one': each key appears at most once on the right. 'one_to_many': at most once on the left. 'one_to_one': at most once on each side. Left out, nothing is checked, and a repeated key copies rows as above.
+- Set 'expect: many_to_one' on a join against a reference table, such as rates, terms or a list of partners, where each key should appear once. Then a repeat in that table stops the run, naming the key, instead of doubling the amounts it touches.
+- 'expect' counts a key as the join compares it. A null key pairs with nothing, so two rows with a null key are not a repeat. The refusal names the side, the first repeated keys and how many rows each has.
+- 'expect' is refused with 'how: cross', which reads no key. Use 'max_right_rows' there to limit the right side.
 - Rows come out in a fixed order: left order, a left row's copies in right order, and each unpaired port in its own side's order.
 - That order keeps written files stable between runs; a step that needs a meaningful order still needs a sort.
 - The two columns of a key pair must hold comparable types. Whole numbers of different sizes pair; a whole number against a Float64, or a date against a timestamp, is refused before any row moves. Use cast_columns first.
@@ -161,6 +167,60 @@ Rows out:
 The key keeps its left name, 'period_start', on 'joined'; the right's 'period' is dropped there. Both sides have an 'amount' column, so the right one becomes 'amount_right'. The unpaired ports keep each side's own columns, 'period' included.
 
 ## Example 3
+
+bring a rate onto each invoice from a table that should hold one rate per partner
+
+```yaml fragment
+tool: join
+config:
+  keys:
+  - partner
+  how: left
+  expect: many_to_one
+```
+
+Rows in:
+
+`left`
+
+| invoice | partner |
+|---|---|
+| INV-1 | Partner A |
+| INV-2 | Partner B |
+| INV-3 | Partner A |
+
+`right`
+
+| partner | rate |
+|---|---|
+| Partner A | 0.05 |
+| Partner C | 0.1 |
+
+Rows out:
+
+`joined`
+
+| invoice | partner | rate |
+|---|---|---|
+| INV-1 | Partner A | 0.05 |
+| INV-2 | Partner B | null |
+| INV-3 | Partner A | 0.05 |
+
+`left_only`
+
+| invoice | partner |
+|---|---|
+| INV-2 | Partner B |
+
+`right_only`
+
+| partner | rate |
+|---|---|
+| Partner C | 0.1 |
+
+Many invoices may share a partner, but each partner must be in the rate table once. It is, so every invoice keeps one row. Partner B has no rate, so its rate is empty. Had Partner A been in the rate table twice, the run would have stopped before joining, naming Partner A.
+
+## Example 4
 
 every customer with every month, so a month with no sales can show a zero later
 

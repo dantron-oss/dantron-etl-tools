@@ -1445,8 +1445,8 @@
             "required": false,
             "type": "string"
           },
-          "non_empty": true,
-          "required": true,
+          "non_empty": false,
+          "required": false,
           "type": "array"
         }
       },
@@ -1468,6 +1468,19 @@
           "non_empty": false,
           "required": false,
           "type": "boolean"
+        },
+        "expect": {
+          "default": null,
+          "enum": [
+            "one_to_one",
+            "many_to_one",
+            "one_to_many"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
         },
         "how": {
           "default": "inner",
@@ -8580,6 +8593,15 @@
                 "required": false,
                 "type": "object"
               },
+              "streaming": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "boolean"
+              },
               "tab_colour": {
                 "default": null,
                 "enum": null,
@@ -8948,6 +8970,15 @@
                   "required": false,
                   "type": "string"
                 },
+                "font_name": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
+                  "required": false,
+                  "type": "string"
+                },
                 "italic": {
                   "default": null,
                   "enum": null,
@@ -9083,6 +9114,15 @@
                   "fields": null,
                   "items": null,
                   "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_name": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
                   "required": false,
                   "type": "string"
                 },
@@ -9224,6 +9264,15 @@
                   "required": false,
                   "type": "string"
                 },
+                "font_name": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
+                  "required": false,
+                  "type": "string"
+                },
                 "italic": {
                   "default": null,
                   "enum": null,
@@ -9359,6 +9408,15 @@
                   "fields": null,
                   "items": null,
                   "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_name": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
                   "required": false,
                   "type": "string"
                 },
@@ -9500,6 +9558,15 @@
                   "required": false,
                   "type": "string"
                 },
+                "font_name": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
+                  "required": false,
+                  "type": "string"
+                },
                 "italic": {
                   "default": null,
                   "enum": null,
@@ -9635,6 +9702,15 @@
                   "fields": null,
                   "items": null,
                   "non_empty": false,
+                  "required": false,
+                  "type": "string"
+                },
+                "font_name": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
                   "required": false,
                   "type": "string"
                 },

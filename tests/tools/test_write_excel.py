@@ -1539,6 +1539,7 @@ class TestWriteExcelInTheCatalog:
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
             "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height", "template_tab", "clear",
             "fit_min_width", "notes_width", "drop_empty_columns", "heading_labels", "heading_labels_from", "orientation", "overflow", "sheet_name_from_port", "paragraph_heights", "blank_headings_styled", "hidden_columns", "date_headings",
+            "streaming",
         }
         assert entry.fields["port"].required is True and entry.fields["port"].non_empty is True
         assert entry.fields["sheet"].required is True and entry.fields["sheet"].non_empty is True
@@ -2506,6 +2507,7 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
             "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height", "template_tab", "clear",
             "fit_min_width", "notes_width", "drop_empty_columns", "heading_labels", "heading_labels_from", "orientation", "overflow", "sheet_name_from_port", "paragraph_heights", "blank_headings_styled", "hidden_columns", "date_headings",
+            "streaming",
         }
 
         formats = entry.fields["formats"]

@@ -70,7 +70,7 @@ A table you cannot name a grain and a key for is not designed yet.
 For each join, write:
 
 - the key, which must be columns both sides **already carry**;
-- the shape: one-to-one, one-to-many or many-to-one;
+- the shape: one-to-one, one-to-many or many-to-one, which then goes in the join's `expect`;
 - what each output means and whether it is used: `joined`, `left_only`, `right_only`.
 
 If the two sides share no key, **the plan is wrong, not the tool.** Some table was built without the
@@ -109,7 +109,9 @@ partner. Acceptance is all three of:
 
 Every `group_by` groups by the real identity of what it totals (partner, period, contract), never
 "everything". Every table keeps the columns that identify it until nothing later needs them. If a
-later step joins a total back, that total must still carry its key.
+later step joins a total back, that total must still carry its key. Leaving `by` out, for one row
+over every row, is for a control total checked by `assert_rows` or a figure shown on its own, never
+for a total joined back later.
 
 ### Never use a made-up key
 
@@ -138,6 +140,13 @@ is right in two cases only:
   of doubling every figure.
 
 Anything with a key of its own, a period, a partner, a contract, is joined on that key.
+
+### Say what a join against a reference table expects
+
+A join against a table that should hold each key once (rates, terms, a roster of partners) sets
+`expect: many_to_one`. A repeat in that table then stops the run, naming the key, instead of copying
+every matching row and doubling its amounts. `one_to_many` and `one_to_one` say the same of the left
+side and of both.
 
 ### A workaround is a stop sign
 
@@ -302,7 +311,8 @@ Capabilities that each replace a shape you would otherwise build badly:
 - **Records in a JSON file** (an export, a manifest, a saved API answer) — `read_json`, Alteryx's
   Input Data for JSON. It reads JSON as `get_api` does: `records_at`, dotted columns, lists kept as
   text, an exact `Decimal` from `column_types`. An object of objects keyed by name
-  (`{"a.csv": {...}, "b.csv": {...}}`) is read with `key_column: file`, one row per key. Not
+  (`{"a.csv": {...}, "b.csv": {...}}`) is read with `key_column: file`, one row per key. Any other
+  single object is one row, such as `records_at: card.csv` on `{"card.csv": {"rows": 3}}`. Not
   `read_csv`, which refuses `.json`.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
@@ -321,6 +331,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
   on to `Ledger 2`, `Ledger 3` and so on. A template, blocks and formulas that read other rows are
   refused with it. Not a CSV handed over instead, and not a split into tabs made in a script.
+  When the long tab sits in a pack with a notes cover or a tab of blocks, put `streaming: true` on
+  that tab's sheet entry instead: it alone is streamed, and the other tabs keep every setting.
+- **One tab name, filled from different ports in different files** — two sheet entries naming the
+  same tab, each with `omit_when_empty: true`. Each workbook takes the tab from the entry with rows
+  there, with that entry's settings; both with rows is refused. Not two write steps.
 - **A deliverable folder, checked, never replacing one sent** — `package_files`, fed the
   `written` receipts of the steps that wrote the files (joined with `union`), so it runs after
   them. It checks every file before copying any, writes a README and a zip, and makes

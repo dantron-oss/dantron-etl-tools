@@ -20,6 +20,17 @@ an amount on that row is repeated, not split. Picking one match would need a rul
 does not give. Keeping the key unique is the caller's job (remove_duplicates or assert_rows before
 the join). The repetition stays visible so a reader sees it before trusting a total.
 
+**`expect` states the relationship, and is not the default.** A flow with hundreds of joins against
+reference tables (rates, terms, rosters) needs each one to say "this table holds each key once", and
+an assert_rows before every join is a step per join. `expect: many_to_one` says it on the join
+itself, read left to right as pandas' `merge(validate=...)`; `one_to_many` and `one_to_one` are the
+other two. It is checked before any row is joined, and keys are counted as the join compares them:
+a null key pairs with nothing, so it is never a repeat, and exact keys are counted at the places the
+pair is compared at. A breach is a data error, naming the side, the first repeated keys and how many
+rows each has. Leaving it out keeps the join exactly as it was, because changing every existing flow
+was not asked for; the help recommends `many_to_one` for reference tables. It is refused with `how:
+cross`, which has no key, and has `max_right_rows` for the same worry.
+
 **A null key never pairs.** This follows SQL's `=`: a missing key is missing information, and pairing
 two of them would invent a relationship. On dirty data it would also pair every null-keyed row on one
 side with every null-keyed row on the other, turning a small gap into a large wrong number.
@@ -68,6 +79,13 @@ other side would leave the run quietly. When it is allowed, the other side's row
 unpaired port, which keeps the rule that every row is on `joined` or on its own unpaired port.
 
 ## group_by
+
+**`by` left out gives one row over every row.** This is SQL's aggregate with no GROUP BY: always one
+row, even from no rows, where the counts are 0, `join_text` is empty text and the rest are null, as
+for any group with no values. Before it, a flow added a constant column to group on, which the
+manual forbids. `by: []` is refused rather than read the same way: an empty list most often comes
+from a list of columns that came through empty, and reading it as "every row" would quietly merge
+every group into one.
 
 **Aggregates are settings, not expression functions.** The expression language works one row at a
 time and does not list `sum`. Allowing `sum([amount])` in one setting only would make a second
@@ -400,6 +418,47 @@ cells, header bands, notes and fields tabs, every formula but 'value', refs) is 
 approximated. The saved file is rewritten part by part, so its bytes are as stable as the normal
 writer's. 'overflow' carries rows past the most a tab holds on to numbered tabs, each laid out like
 the first, rather than refusing the run or cutting rows.
+
+### One long tab streamed beside tabs built in memory
+
+A real pack is rarely one plain tab. It is a cover of notes, a tab of blocks, and one tab of a quarter
+of a million lines. Streaming the whole workbook refuses the first two, so before 0.20.1 such a pack
+was built wholly in memory: an hour and several gigabytes a quarter. 'streaming: true' on one sheet
+entry streams that tab alone.
+
+openpyxl keeps a workbook either in memory or write-only, never both. Its write-only sheet, though,
+is a sheet object of its own, which writes its rows to a temporary file as they come. So the step
+builds the workbook in memory as usual, and puts a write-only sheet where the streamed tab goes, in
+the place of an empty tab made the usual way (so a template tab of that name is replaced in its place,
+and refused without 'overwrite'). The streamed tab's looks are worked out on a scratch tab of the
+same workbook, so every style it uses is one of that workbook's own styles: there is nothing to merge.
+
+Splicing a separately written sheet into the saved zip, the other way considered, would have meant
+merging two style tables and renumbering every cell's style, and rewriting the relationships and
+content types by hand. Letting openpyxl save both kinds of sheet keeps all of that in one place. Its
+writer asks the workbook, not the sheet, whether a sheet is write-only, so the step saves with a
+writer that asks the sheet. The saved file is then rewritten part by part, as a streamed workbook's
+is: the streamed tab's part is copied a piece at a time with its formula figures filled in, and each
+tab built in memory gets its figures as the normal writer gives them.
+
+A formula on another tab may read the streamed table: its range is known from the rows, which the
+flow holds anyway. A table whose tab has 'overflow' is refused to such a formula, since its rows may
+run on to tabs no single range covers. 'overflow' is refused with a template, whose tabs could take a
+new tab's name. A test writes every streaming case both ways and compares every cell.
+
+### One tab from different ports in different workbooks
+
+One step may write workbooks of two kinds, where a tab of the same name holds different columns:
+'Lines' from one port in kind-A files and from another in kind-B files. Two sheet entries naming one
+tab were refused, since in one workbook one frame would be lost. With 'omit_when_empty: true' on both,
+an entry with no rows in a workbook leaves the tab out there, so the tab is the other entry's. That is
+the one case allowed. A workbook where both have rows is refused, naming both ports, before anything
+is written; one where neither has rows gets no tab of that name.
+
+The tab takes the first entry's place among the tabs, whichever entry fills it, so the tab order of
+every workbook can be read from the file. The entries must agree on 'first'. A tab named from the
+rows ('sheet_name_from', 'sheet_name_from_port') or filled into a template is not shared: its name or
+its cells are not the entry's alone to decide.
 
 ## filter
 
@@ -1181,6 +1240,15 @@ differs (a file, a pattern, an S3 address), so the fetching is read_csv's.
 **An object of objects needs a column for its keys.** A manifest keyed by file name has its rows as
 an object's values. Read without `key_column`, the keys would be lost, and they are usually the
 point, so it is refused. With a list, `key_column` is refused, because it would name nothing.
+
+**Any other object is one record.** A status card such as `{"landed_at": "...", "rows": 3}` is one
+row. The line is drawn on the values alone: all objects means a record per key, so `key_column` is
+needed; anything else is one record, with nested objects as dotted columns. One more guard applies
+to the whole file only: an object with a key holding a list of objects is refused, naming the key,
+because that list is most likely the records and `records_at` was left out. At `records_at` the
+caller has said where the record is, so such a list is a field, kept as text. get_api uses the same
+rule, since a one-object answer is common there too; it has no `key_column`, so an object of objects
+is refused there.
 
 **A key named twice in one object is refused.** Python's JSON reader keeps the last value quietly.
 In an object of objects that drops a row. get_api keeps its earlier behaviour here.

@@ -7,6 +7,41 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-02
+
+Joins that declare how their keys relate, one-row summaries, one streamed tab in a pack, and tab
+fonts that reach every title.
+
+### Added
+
+- **join says how its keys relate.** `expect: many_to_one`, `one_to_many` or `one_to_one` stops the
+  run before joining when a key repeats on a side that must hold it once, naming the side, the keys
+  and their row counts. A null key is never a repeat. Left out, join is unchanged. Use
+  `many_to_one` for joins against reference tables, so a repeated rate or term cannot double money.
+- **group_by can summarise every row into one.** Leave `by` out for a single row of totals, even
+  from no rows (counts give 0, as SQL's aggregate without GROUP BY). `by: []` is refused.
+- **Stream one long tab of a pack.** `streaming: true` on a sheet entry writes that tab a slice of
+  rows at a time, while the other tabs (a notes cover, a tab of blocks) are built as usual in the same
+  workbook. The cells are the same as without it, and memory stays flat for the long tab.
+- **One tab name from different ports in different files.** Two sheet entries may name the same tab
+  when both set `omit_when_empty: true`. Each workbook takes the tab from the entry with rows there; a
+  workbook where both have rows is refused, naming both ports.
+- **A text style can name a font.** `text_styles: {h1: {font_name: Georgia}}` beats the tab's `font`
+  for text in that style.
+
+### Changed
+
+- **read_json and get_api read one object as one row.** An object whose values are all objects
+  still needs `key_column` in read_json, and is refused by get_api. With `records_at` left out, an
+  object holding a list of objects is refused, naming the key to put in `records_at`.
+- **A formula rule that picks no row is skipped.** A rule whose `when` is false or empty on every
+  row of a workbook no longer refuses a table that `omit_when_empty` left out of that workbook.
+
+### Fixed
+
+- **A tab's font reaches its title rows.** `font` on a sheet entry now also sets the title rows,
+  fixed cells, header band and block title rows, not only the tables.
+
 ## [0.20.0] - 2026-12-02
 
 APIs in both directions: get_api reads by POST, reads CSV, makes many requests from a plan, and lands
@@ -1117,7 +1152,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...v0.20.1
 [0.20.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...v0.20.0
 [0.19.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...v0.19.3
