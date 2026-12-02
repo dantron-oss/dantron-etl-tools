@@ -1517,7 +1517,7 @@ class TestWriteExcelInTheCatalog:
         """
         template = WriteExcel().config_template()
 
-        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty", "text_styles", "permissions", "keep_template_tabs", "template_values_only", "template_formula_errors", "pivots", "streaming"}
+        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty", "text_styles", "permissions", "keep_template_tabs", "template_values_only", "template_formula_errors", "pivots", "streaming", "aws_profile", "s3_encryption", "s3_kms_key_id"}
         assert template["path"].type == "string"
         assert template["path"].required is True
         assert template["path"].non_empty is True, "an empty path is a value, and not one to act on"

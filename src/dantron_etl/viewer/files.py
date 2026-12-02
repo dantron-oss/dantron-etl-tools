@@ -23,6 +23,7 @@ from typing import Any
 
 from ..config import ConfigField, apply_defaults, with_base_dir
 from ..spec import Pipeline
+from ..tools._storage import is_remote
 from ..tools.read_csv import _normalise_newlines, _parse_records, _skip_lines, _strip_bom
 
 __all__ = [
@@ -166,6 +167,12 @@ def facts(named: NamedFile, project_root: Path, *, opens: bool = True) -> dict[s
         "said": [],
     }
     said: list[str] = shown["said"]
+    if is_remote(named.written):
+        said.append(
+            f"This file is in cloud storage, at {named.written}. The viewer does not reach into storage; "
+            "look at it with the storage service's own tools."
+        )
+        return shown
     if named.path is None:
         said.append(
             f"The path {named.written} holds a {{...}} placeholder that only a check of the tool fills in, "
@@ -341,6 +348,8 @@ def preview(named: NamedFile, sheet: str | None = None) -> dict[str, Any]:
     A CSV is a table, a workbook its sheet names and one sheet's first rows, any other file its first
     lines of text. Only the file the step names is read, through any link it is.
     """
+    if is_remote(named.written):
+        return _nothing(None, f"This file is in cloud storage, at {named.written}. The viewer does not reach into storage.")
     if named.path is None:
         return _nothing(None, "The viewer cannot work out where this file is.")
     path = os.path.realpath(named.path)

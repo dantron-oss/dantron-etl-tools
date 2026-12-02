@@ -26,7 +26,7 @@ _SHAPES = {
     "cursor": '<path d="M9 4c1.7 0 3 .8 3 2.5v11c0 1.7-1.3 2.5-3 2.5M15 4c-1.7 0-3 .8-3 2.5M15 20c-1.7 0-3-.8-3-2.5M9.5 12h5"/>',
     "check": '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.8"/>',
     "tray": '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/>',
-    # Input: a page of lines, a sheet, a database, a typed list.
+    # Input: a page of lines, a sheet, a database, a typed list, the web.
     "file_lines": _PAGE + '<path d="M9 13h6M9 17h6"/>',
     "sheet": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 15h18M9 4v16M15 4v16"/>',
     "database": (
@@ -34,6 +34,10 @@ _SHAPES = {
         '<path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/>'
     ),
     "list": '<path d="M10 6h10M10 12h10M10 18h10M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>',
+    "globe": (
+        '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9'
+        'M12 3c-2.5 2.6-3.8 5.6-3.8 9s1.3 6.4 3.8 9"/>'
+    ),
     "folder_list": '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M7 12.5h10M7 15.5h6"/>',
     # Preparation: choosing among what is there.
     "type": '<path d="M3 6h9M7.5 6v12M15 12h6M18 9l3 3-3 3"/>',
@@ -99,6 +103,7 @@ _BY_CATEGORY = {
 }
 # Each shipped tool's own icon. A test checks every shipped tool is here and no two share one.
 _BY_TOOL = {
+    "get_api": "globe",
     "list_files": "folder_list",
     "list_to_rows": "list",
     "read_csv": "file_lines",

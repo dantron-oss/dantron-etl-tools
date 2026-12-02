@@ -145,7 +145,7 @@ def save_stable(
             part.compress_type = zipfile.ZIP_DEFLATED
             part.external_attr = 0o600 << 16
             out.writestr(part, data)
-    write_file(path, stable.getvalue(), access or {})
+    write_file(path, stable.getvalue(), access or {}, "write_excel")
 
 
 def sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:

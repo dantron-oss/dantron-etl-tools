@@ -8,7 +8,6 @@ Why: docs/design/tools.md#read_csv
 """
 
 import csv
-import datetime as dt
 import io
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -18,18 +17,7 @@ from typing import Any, Final
 
 import polars as pl
 
-from ..column_types import (
-    DATE_DEFAULT_FORMAT,
-    DATETIME_DEFAULT_FORMAT,
-    DECLARED_DTYPE,
-    DECLARED_TYPES,
-    EXACT_DIGITS,
-    EXACT_TYPE,
-    TEMPORAL_TYPES,
-    TIME_DEFAULT_FORMAT,
-    check_places,
-    exact_from_text,
-)
+from ..column_types import DECLARED_TYPES
 from ..authoring import (
     REGISTRY,
     SCRATCH_TOKEN,
@@ -43,6 +31,18 @@ from ..authoring import (
     check_output_column,
     scratch_path,
 )
+from ._declared_types import declared_series, validate_column_types
+from ._storage import (
+    STORAGE_NOTES,
+    check_addresses,
+    storage_field_help,
+    is_remote,
+    matching_objects,
+    object_address,
+    read_bytes,
+    require_object,
+    storage_settings,
+)
 from ._files import (
     check_source_fields,
     file_read,
@@ -52,9 +52,6 @@ from ._files import (
     validate_delimiter,
 )
 
-_INT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?\d+")
-_FLOAT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
-_FRACTION: Final[re.Pattern[str]] = re.compile(r"\.\d+$")
 # A number written with a zero in front of another digit, which reading it as a number would drop.
 _LEADING_ZERO: Final[str] = r"^[-+]?0\d"
 _LEADING_ZERO_PATTERN: Final[re.Pattern[str]] = re.compile(_LEADING_ZERO)
@@ -176,6 +173,7 @@ class ReadCsv:
                     },
                 ),
             ),
+            **storage_settings(writes=False),
         }
 
     def help(self) -> ToolHelp:
@@ -224,9 +222,10 @@ class ReadCsv:
                 "which version of each file the figures came from.",
                 "A name starting '~$', the lock file a spreadsheet program leaves while a file is open, "
                 "is refused rather than skipped.",
+                *STORAGE_NOTES,
             ),
             field_help={
-                "path": "For example 'data/orders.csv'. It must end in .csv or .tsv.",
+                "path": "For example 'data/orders.csv' or 's3://example-bucket/in/orders.csv'. It must end in .csv or .tsv.",
                 "paths_matching": "For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.",
                 "file_column": "For example 'file'. It is added after the other columns.",
                 "delimiter": "For example ';' or a tab. One character.",
@@ -234,11 +233,13 @@ class ReadCsv:
                 "column_types": "For example [{column: zip, type: String}, {column: price, type: Decimal, "
                 "places: 2}, {column: ordered_on, type: Date, format: '%d/%m/%Y'}].",
                 "skip_rows": "For example 2, to skip two title lines above the header. Not negative.",
+                **storage_field_help(writes=False),
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse the wrong extension, a bad delimiter, a negative skip, and a bad column_types list."""
+        check_addresses("read_csv", config, ("path", "paths_matching"))
         if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) is None:
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
@@ -246,10 +247,20 @@ class ReadCsv:
         validate_delimiter(config["delimiter"])
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
-        _validate_column_types(config["column_types"] or [])
+        validate_column_types("read_csv", config["column_types"] or [])
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
+        pattern = config.get("paths_matching")
+        if is_remote(pattern):
+            for name, found in matching_objects("read_csv", "paths_matching", pattern, config):
+                if found.size == 0:
+                    raise ConfigError(f"read_csv found no bytes in '{name}', matched by '{pattern}'")
+            return
+        if is_remote(config.get("path")):
+            if require_object("read_csv", "path", config["path"], config) == 0:
+                raise ConfigError(f"read_csv found no bytes in '{config['path']}'")
+            return
         if config.get("paths_matching") is not None:
             for name, path in matching_files("read_csv", "paths_matching", config["paths_matching"]):
                 if path.stat().st_size == 0:
@@ -263,16 +274,29 @@ class ReadCsv:
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         pattern = config.get("paths_matching")
         if pattern is None:
-            return Ports({"rows": _read_file(Path(config["path"]).read_bytes(), config["path"], config)})
+            path = config["path"]
+            data = read_bytes("read_csv", "path", path, config) if is_remote(path) else Path(path).read_bytes()
+            return Ports({"rows": _read_file(data, path, config)})
         frames: list[tuple[str, pl.DataFrame]] = []
         files: list[FileRead] = []
-        for name, path in matching_files("read_csv", "paths_matching", pattern):
-            data = path.read_bytes()
+        for name, source in _sources(pattern, config):
+            data = source()
             frame = _read_file(data, name, config)
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             frames.append((name, frame))
             files.append(file_read(name, data, frame.height))
         return Ports({"rows": stacked_files("read_csv", frames, config["file_column"])}, files_read=files)
+
+
+def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
+    """Each file the pattern matches, by the name it is shown by, with a way to read its bytes."""
+    if is_remote(pattern):
+        found = matching_objects("read_csv", "paths_matching", pattern, config)
+        return [
+            (name, lambda key=one.key: read_bytes("read_csv", "paths_matching", object_address(pattern, key), config))
+            for name, one in found
+        ]
+    return [(name, path.read_bytes) for name, path in matching_files("read_csv", "paths_matching", pattern)]
 
 
 def _read_file(data: bytes, path: str, config: Mapping[str, Any]) -> pl.DataFrame:
@@ -326,31 +350,13 @@ def _read_file(data: bytes, path: str, config: Mapping[str, Any]) -> pl.DataFram
 
     line_numbers = [line_number for line_number, _ in data_records]
     series = [
-        _declared_series(name, grid[name], declared_by_column[name])
+        declared_series("read_csv", name, grid[name], declared_by_column[name])
         if name in declared_by_column
         else _infer_series(name, grid[name], line_numbers)
         for name in columns
     ]
 
     return pl.DataFrame(series)
-
-
-def _validate_column_types(column_types: Sequence[Mapping[str, Any]]) -> None:
-    """Refuse two rulings for one column, or a format on a type no format says anything about."""
-    seen: set[str] = set()
-    for index, entry in enumerate(column_types):
-        column = entry["column"]
-        declared_type = entry["type"]
-        check_places(declared_type, entry.get("places"), f"column_types[{index}].places")
-        fmt = entry.get("format")
-        if column in seen:
-            raise ConfigError(f"read_csv declares column_types for column {column!r} more than once")
-        seen.add(column)
-        if fmt is not None and declared_type not in TEMPORAL_TYPES:
-            raise ConfigError(
-                f"read_csv refuses a format on column {column!r}: format only constrains "
-                f"{', '.join(sorted(TEMPORAL_TYPES))}, not {declared_type!r}"
-            )
 
 
 def _validate_header(fields: Sequence[str]) -> None:
@@ -479,101 +485,6 @@ def _refuse_a_lossy_number(series: pl.Series, line_numbers: list[int]) -> None:
         offending=offending,
         total=series.len(),
     )
-
-
-def _declared_series(name: str, values: list[str | None], entry: Mapping[str, Any]) -> pl.Series:
-    """``values`` converted to the type ``entry`` declares, or a refusal naming what would not convert."""
-    declared_type = entry["type"]
-    if declared_type == EXACT_TYPE:
-        return _exact_series(name, values, entry["places"])
-    convert = _converter(declared_type, entry.get("format"))
-
-    converted: list[Any] = []
-    failures: list[str] = []
-    for raw in values:
-        if raw is None:
-            converted.append(None)
-            continue
-        try:
-            converted.append(convert(raw))
-        except ValueError:
-            failures.append(raw)
-
-    if failures:
-        raise DataError(
-            f"read_csv could not convert column {name!r} to declared type {declared_type!r}",
-            offending=pl.DataFrame({name: failures}),
-            total=len(values),
-        )
-
-    return pl.Series(name, converted, dtype=DECLARED_DTYPE[declared_type])
-
-
-def _exact_series(name: str, values: list[str | None], places: int) -> pl.Series:
-    """``values`` read as exact decimals with ``places``, or a refusal naming the ones that do not fit."""
-    text = pl.Series(name, values, dtype=pl.String)
-    converted = exact_from_text(text, places)
-    if converted.misfits.any():
-        raise DataError(
-            f"read_csv could not convert column {name!r} to declared type 'Decimal' with {places} places: a "
-            f"value converts when written as plain digits, with an optional point and minus sign, such as "
-            f"-12.50, with at most {places} places and at most {EXACT_DIGITS - places} digits before the "
-            f"point. Correct the file, or declare the column String to keep the text as written",
-            offending=pl.DataFrame({name: text.filter(converted.misfits)}),
-            total=len(values),
-        )
-    return converted.values
-
-
-def _converter(declared_type: str, fmt: str | None) -> Callable[[str], Any]:
-    if declared_type == "String":
-        return lambda text: text
-    if declared_type == "Int64":
-        return _parse_int
-    if declared_type == "Float64":
-        return _parse_float
-    if declared_type == "Boolean":
-        return _parse_boolean
-    if declared_type == "Date":
-        resolved = fmt or DATE_DEFAULT_FORMAT
-        return lambda text: dt.datetime.strptime(text, resolved).date()
-    if declared_type == "Datetime":
-        resolved = fmt or DATETIME_DEFAULT_FORMAT
-        return lambda text: dt.datetime.strptime(_truncate_fraction(text, resolved), resolved)
-    if declared_type == "Time":
-        resolved = fmt or TIME_DEFAULT_FORMAT
-        return lambda text: dt.datetime.strptime(_truncate_fraction(text, resolved), resolved).time()
-    raise AssertionError(f"unreachable declared type {declared_type!r}")  # pragma: no cover
-
-
-def _truncate_fraction(text: str, fmt: str) -> str:
-    """`text` with fractional seconds cut to six digits, which is all a Python datetime holds."""
-    if "%f" not in fmt:
-        return text
-    match = _FRACTION.search(text)
-    if match is None:
-        return text
-    return text[: match.start()] + match.group(0)[:7]
-
-
-def _parse_int(text: str) -> int:
-    if not _INT_LITERAL.fullmatch(text):
-        raise ValueError(f"{text!r} is not a whole number")
-    return int(text)
-
-
-def _parse_float(text: str) -> float:
-    if not _FLOAT_LITERAL.fullmatch(text):
-        raise ValueError(f"{text!r} is not a number")
-    return float(text)
-
-
-def _parse_boolean(text: str) -> bool:
-    if text == "true":
-        return True
-    if text == "false":
-        return False
-    raise ValueError(f"{text!r} is not a boolean literal")
 
 
 @contextmanager

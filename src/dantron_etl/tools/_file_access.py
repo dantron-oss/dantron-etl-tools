@@ -6,11 +6,13 @@ for a file, so there the setting is refused rather than ignored.
 """
 
 import os
+import tempfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import IO, Any, Final
 
 from ..authoring import ConfigError, ConfigField
+from ._storage import is_remote, upload
 
 PERMISSIONS: Final[str] = "permissions"
 OWNER_ONLY: Final[str] = "owner_only"
@@ -43,11 +45,19 @@ def refuse_owner_only_on_windows(tool: str, config: Mapping[str, Any]) -> None:
 
 
 @contextmanager
-def opened_for_writing(path: str, config: Mapping[str, Any]) -> Iterator[IO[bytes]]:
+def opened_for_writing(path: str, config: Mapping[str, Any], tool: str = "the step") -> Iterator[IO[bytes]]:
     """`path` opened to write from the start, for its owner alone when the step says 'owner_only'.
 
     A file already there is emptied, then made the owner's alone, before a byte is written to it.
+    An address in storage, such as 's3://bucket/key', is written to a temporary file first, the same
+    bytes a local write gives, and uploaded once the whole file is written.
     """
+    if is_remote(path):
+        # Up to 64 MB stays in memory; a larger file spills to a temporary file.
+        with tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024) as out:
+            yield out
+            upload(tool, path, out, config)
+        return
     if config.get(PERMISSIONS) != OWNER_ONLY:
         with open(path, "wb") as out:
             yield out
@@ -59,7 +69,7 @@ def opened_for_writing(path: str, config: Mapping[str, Any]) -> Iterator[IO[byte
         yield out
 
 
-def write_file(path: str, data: bytes, config: Mapping[str, Any]) -> None:
+def write_file(path: str, data: bytes, config: Mapping[str, Any], tool: str = "the step") -> None:
     """Write `data` to `path`, for its owner alone when the step says 'owner_only'."""
-    with opened_for_writing(path, config) as out:
+    with opened_for_writing(path, config, tool) as out:
         out.write(data)

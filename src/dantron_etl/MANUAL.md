@@ -233,11 +233,11 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-37 tools, by category:
+38 tools, by category:
 
 | category | tools |
 |---|---|
-| `input` | `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_table` |
+| `input` | `get_api`, `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_table` |
 | `preparation` | `cast_columns`, `filter`, `limit_rows`, `match_one_to_many`, `match_one_to_one`, `record_id`, `remove_duplicates`, `rename_columns`, `select_columns`, `sort` |
 | `transform` | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
 | `combine` | `join`, `union` |
@@ -275,6 +275,13 @@ Capabilities that each replace a shape you would otherwise build badly:
   `patterns_from: <port>`: each file carries its pattern row's other columns, and the patterns that
   matched nothing come out on `unmatched`, to check with `assert_rows`. Not a script that lists the
   folder, whose answer no step can check.
+- **Records from a web API** (rates, invoices, anything a service answers in JSON) — `get_api`,
+  Alteryx's Download tool for a GET. `records_at` names the list in each answer, nested keys become
+  columns with dots (`rate.v`), and `paging` follows every page; needing more than `max_pages` stops
+  the run rather than cutting it short. Credentials come only from environment variables, through
+  `auth: {kind: bearer, token_from: API_TOKEN}` or `header_from`. `column_types` reads text dates
+  and figures, a `Decimal` exactly as the answer wrote it. Not a script that downloads a file for
+  `read_csv`, whose request no step records.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
@@ -1044,6 +1051,30 @@ Each of these has caught a real pipeline.
 - **Config names an environment variable, never a secret.** `connection: DATABASE_URL` is the name
   of the variable; the value is read from the environment. No credential may enter a pipeline file,
   so that a definition is safe to commit and safe to hand to someone else as a template.
+
+### Files in Amazon S3
+
+- **A path can be an S3 address.** `read_csv`, `read_excel`, `list_files`, `write_csv`,
+  `write_excel` (its `template` too) and `write_pdf` take `s3://bucket/folder/file.csv` wherever they
+  take a path, and a pattern such as `s3://bucket/in/*.csv` wherever they take one. `*` stays
+  within one folder of the key, and `**` crosses folders in `list_files`, as on disk.
+- **Sign in as the AWS command line does.** Run `aws sso login --profile reporting` and write
+  `aws_profile: reporting` on the step. Left out, `AWS_PROFILE` or AWS's usual sign-in is used. The
+  region comes from the profile, or `AWS_REGION`. A pipeline file never holds a key. The `s3` extra
+  (boto3) must be installed; without it the step is refused, naming the extra.
+- **The file is the same file.** A read fetches the object and reads it exactly as a local file. A
+  write builds the same bytes a local write makes, then uploads them.
+- **The checks still come first, but when the step runs.** Loading a pipeline never reaches AWS, so
+  an object already at `path` is refused (without `overwrite: true`) when the step runs, before
+  anything is uploaded. `file_name_from` checks every object in the folder before uploading any,
+  and `clear_matching_files` removes the matching objects only.
+- **Who may open the file is the bucket's business.** No ACL is set on an upload, and
+  `permissions: owner_only` is refused with an S3 path. `s3_encryption: aws:kms` (with
+  `s3_kms_key_id`) or `AES256` sets how S3 encrypts each file; left out, the bucket's default applies.
+- **What stays local, for now.** `package_files` (its folder and its files) and the `logo` of
+  `write_pdf` are refused as S3 addresses. Other storage (`gs://`, `az://`) is refused for now.
+- **An AWS error is named.** An expired sign-in says to run `aws sso login --profile <name>`; a
+  refused access, a missing bucket and a missing file each say so, with the address.
 
 ---
 

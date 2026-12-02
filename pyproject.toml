@@ -51,10 +51,18 @@ postgres = [
     "psycopg[binary]>=3.1.0",
     "adbc-driver-postgresql>=1.0.0",
 ]
+# Files in Amazon S3 (an address starting s3://) are read and written through boto3. It is imported
+# only when a step names such an address, and named when it is missing.
+s3 = [
+    "boto3>=1.34.0",
+]
 # ruff is pinned exactly because lint is the gate and a new ruff brings new default rules.
 # Raise the pin on purpose, and fix what the new version finds in the same change.
 dev = [
+    "boto3>=1.34.0",
     "lxml>=5.0",
+    # The S3 tests run against moto's stand-in for S3, in memory; they never reach AWS.
+    "moto[s3]>=5.0.0",
     "pypdf>=4.0",
     "pytest>=8.0.0",
     "ruff==0.14.0",

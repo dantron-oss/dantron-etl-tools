@@ -21,7 +21,7 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
 manages, add it with the version you want:
 
 ```bash
-uv add dantron-etl-tools==0.18.4
+uv add dantron-etl-tools==0.19.0
 ```
 
 Or into a virtual environment of its own, then activate it:
@@ -35,7 +35,7 @@ uv pip install dantron-etl-tools
 With pip instead of uv: `python -m venv .venv`, activate it the same way, then
 `pip install dantron-etl-tools`.
 
-Name a version (`==0.18.4`) to keep a project on it; leave it out for the latest. What each version
+Name a version (`==0.19.0`) to keep a project on it; leave it out for the latest. What each version
 changed is in [CHANGELOG.md](https://github.com/dantron-oss/dantron-etl-tools/blob/main/CHANGELOG.md). The code not yet released can be installed from GitHub:
 `uv pip install git+https://github.com/dantron-oss/dantron-etl-tools@develop`.
 
@@ -160,11 +160,11 @@ Run, and shows what it prints. See [Actions](https://github.com/dantron-oss/dant
 output nothing uses, a rule with no value: each is refused when the file loads, before any data is
 read. `dantron-etl check <file>` does just that check.
 
-## The 37 tools
+## The 38 tools
 
 | category | tools |
 |---|---|
-| **input** | `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_table` |
+| **input** | `get_api`, `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_table` |
 | **preparation** | `cast_columns`, `filter`, `limit_rows`, `match_one_to_many`, `match_one_to_one`, `record_id`, `remove_duplicates`, `rename_columns`, `select_columns`, `sort` |
 | **transform** | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
 | **combine** | `join`, `union` |
@@ -207,6 +207,10 @@ print(trace.frame("by_customer.rows"))
 Database tables (`read_table`, `write_table`, `publish_tables`) work with SQLite out of the box. For
 Postgres, install the extra: `uv add "dantron-etl-tools[postgres]"`, or
 `pip install "dantron-etl-tools[postgres]"`.
+
+The file tools also read and write files in Amazon S3, named as `s3://bucket/folder/file.csv`. Install
+the `s3` extra (`uv add "dantron-etl-tools[s3]"`) and sign in as for the AWS command line
+(`aws sso login --profile <name>`). [The cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md#read-from-and-write-to-s3) shows how.
 
 For agents writing pipelines, `src/dantron_etl/MANUAL.md` ships inside the package with the rules
 that matter most.

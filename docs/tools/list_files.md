@@ -19,12 +19,14 @@ Use list_files to see which files are in a folder before a step relies on them: 
 | `paths_matching` | string | optional |  | The files to list, as a pattern where '*' stands for any characters, such as 'out/2026-11/*.xlsx' or 'inbox/*/statement.pdf'. '**' crosses folders. Give this or 'patterns_from'. |
 | `patterns_from` | string | optional |  | The name of an input port whose rows each hold a pattern, in a text column 'pattern'. Every other column of a row is copied onto each file it matches. Give this or 'paths_matching'. |
 | `allow_empty` | boolean | default `false` |  | Set true to give no rows when nothing matches. Left out, that stops the run. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 
 More on some settings:
 
 - `paths_matching`: For example 'out/${rules.period}/*.pdf' for this period's documents.
 - `patterns_from`: For example 'patterns', with that port wired to a table of patterns and the partner each one belongs to.
 - `allow_empty`: Set true where no file is a normal outcome, such as an inbox with nothing new.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 
 ## Notes
 
@@ -37,6 +39,11 @@ More on some settings:
 - With 'patterns_from', the port must have a text column 'pattern'. Its other columns follow each file, after the file's own; one named like a file column, such as 'path', is refused. Files come in the order of the pattern rows, and in name order within one. A file two patterns match is listed once for each.
 - With 'patterns_from', a pattern that matches nothing is not an error: its row goes to `unmatched`, all its columns kept, and the run goes on. Only when no pattern matches any file does the run stop, unless allow_empty: true. A pattern that is null or blank stops the run.
 - With 'paths_matching', `unmatched` is empty when the pattern matches, and holds the pattern in a column 'pattern' when it matches nothing under allow_empty: true.
+- A pattern in S3, such as 's3://bucket/out/*/2026-11.pdf', lists the objects under it the same way: '*' stays within one folder of the key and '**' crosses folders. 'modified' is when the object was last stored. A pattern in 'patterns_from' may be an 's3://' address too.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
 
 ## Example 1
 
