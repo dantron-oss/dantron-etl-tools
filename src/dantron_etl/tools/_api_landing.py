@@ -25,6 +25,7 @@ from typing import Any, Final
 import polars as pl
 
 from ..authoring import ConfigError, DataError
+from ._file_access import made_folder, opened_for_writing
 from ._files import MAKE_FOLDERS, refuse_a_file_in_the_way
 from ._per_value import refuse_unsafe_file_names
 from ._storage import address, is_remote, read_bytes, remove_if_there, stored_size, upload
@@ -281,15 +282,19 @@ def write_landing(
 
     ``put(name, path)`` writes the file ``name`` at ``path``. The manifest goes first, so no manifest
     ever lists a file being replaced. The folder is made here, just before the first file, with every
-    folder above it when ``config`` says 'make_folders'. With 'overwrite' in ``config``, a file the old manifest listed
-    that this landing does not write goes too, so it does not linger. Shared by get_api and land_files.
+    folder above it when ``config`` says 'make_folders'. With 'permissions: owner_only' the folder it
+    makes is its owner's alone, and so is every file written; folders above it get the usual
+    permissions. With 'overwrite' in ``config``, a file the old manifest listed that this landing does
+    not write goes too, so it does not linger. Shared by get_api and land_files.
     """
     remote = is_remote(folder)
     old = _listed_before(tool, field, folder, manifest, config) if config.get("overwrite") else []
     for name in (manifest, *([SETTINGS] if settings is not None else []), *[name for name in old if name not in names]):
         _remove(tool, joined(folder, name), remote, config)
     if not remote:
-        Path(folder).mkdir(parents=bool(config.get(MAKE_FOLDERS)), exist_ok=True)
+        if config.get(MAKE_FOLDERS):
+            Path(folder).parent.mkdir(parents=True, exist_ok=True)
+        made_folder(Path(folder), config)
     for name in names:
         put(name, joined(folder, name))
     if settings is not None:
@@ -329,12 +334,15 @@ def _write(tool: str, path: str, data: bytes, remote: bool, config: Mapping[str,
     if remote:
         upload(tool, path, io.BytesIO(data), config)
         return
+    # Opened for its owner alone when the step says 'permissions: owner_only'.
     if not atomic:
-        Path(path).write_bytes(data)
+        with opened_for_writing(path, config, tool) as out:
+            out.write(data)
         return
     # Written beside, then renamed into place: a reader sees the whole manifest or none.
     partial = Path(path).with_name(f".{Path(path).name}.partial")
-    partial.write_bytes(data)
+    with opened_for_writing(str(partial), config, tool) as out:
+        out.write(data)
     os.replace(partial, path)
 
 

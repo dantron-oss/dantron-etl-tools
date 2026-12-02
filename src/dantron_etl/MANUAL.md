@@ -304,7 +304,10 @@ Capabilities that each replace a shape you would otherwise build badly:
   Every check comes before anything is copied, and a file that changes while it is landed stops the
   run. A folder whose manifest another step wrote is refused, even with `overwrite: true`; give this
   step its own with `manifest: files.json`. Not a script that copies the files, whose copy no step
-  records.
+  records. Landed files hold the source's data: `permissions: owner_only`, on `land_files` and on
+  get_api with `land_to`, makes the landing folder the step makes the owner's alone (0700) and
+  every file it lands, the manifest and `landing.json` too (0600). A folder already there keeps its
+  permissions, and so do folders `make_folders` makes above it. Refused on Windows and for `s3://`.
 - **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
   to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
   each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of

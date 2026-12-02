@@ -1185,6 +1185,17 @@
           "required": false,
           "type": "array"
         },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "records_at": {
           "default": null,
           "enum": null,
@@ -1667,6 +1678,17 @@
           "non_empty": false,
           "required": false,
           "type": "boolean"
+        },
+        "permissions": {
+          "default": null,
+          "enum": [
+            "owner_only"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
         },
         "s3_encryption": {
           "default": null,

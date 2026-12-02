@@ -50,6 +50,7 @@ from ._api_landing import (
     remove_file,
     write_landing,
 )
+from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
 from ._files import MAKE_FOLDERS, make_folders_field, refuse_a_file_in_the_way
 from ._per_value import name_key, refuse_unsafe_file_names
 from ._s3 import S3_ENCRYPTION, S3_KMS_KEY_ID
@@ -117,6 +118,7 @@ class LandFiles:
                 default=False,
             ),
             MAKE_FOLDERS: make_folders_field("folder"),
+            PERMISSIONS: permissions_field("the landed files and the manifest"),
             **storage_settings(writes=True),
         }
 
@@ -162,6 +164,11 @@ class LandFiles:
                 "A preview never lands: land_files is an output step, so a preview holds it back.",
                 "The folder is made when the folder it goes in exists. With make_folders: true, every missing "
                 "folder above it is made too, after every check has passed, just before the first file is copied.",
+                OWNER_ONLY_NOTE,
+                "With permissions: owner_only the folder land_files makes is the owner's alone too. A folder "
+                "already there keeps its permissions, and so do folders make_folders makes above it; the "
+                "landed files and the manifest in it are the owner's alone either way. It is refused with an "
+                "'s3://' folder, where the bucket's policy decides.",
                 "A source may be an 's3://' address, as list_files gives one, and the folder may be one too.",
                 *STORAGE_WRITE_NOTES,
             ),
@@ -179,6 +186,7 @@ class LandFiles:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a manifest name that cannot be one, a folder in storage that cannot be served, and unused S3 settings."""
+        refuse_owner_only_on_windows(_TOOL, config)
         folder, manifest = config["folder"], config["manifest"]
         _check_manifest_name(manifest)
         check_folder_setting(_TOOL, "folder", folder)
