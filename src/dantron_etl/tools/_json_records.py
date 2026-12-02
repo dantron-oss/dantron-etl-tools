@@ -3,7 +3,8 @@
 What is here: reading JSON text with every decimal kept exactly as written, finding a value by a
 dotted path, and turning a list of records into one table. A nested object's keys become columns
 named with dots ('rate.v'). A list is kept as its JSON text. A column's type is worked out from every
-value, or set by 'column_types', where a Decimal is built from the number's own digits.
+value, or set by 'column_types', where a Decimal is built from the number's own digits. With
+'fields', only the keys named are read from each record, in that order.
 
 Why: docs/design/tools.md#get_api
 """
@@ -16,7 +17,7 @@ from typing import Any, Final
 
 import polars as pl
 
-from ..authoring import ConfigError, DataError
+from ..authoring import ConfigError, ConfigField, DataError
 from ..column_types import declared_dtype
 from ._declared_types import declared_series
 
@@ -159,6 +160,120 @@ def named_rows(
     return [dict(zip(names, row)) for row in rows]
 
 
+def fields_setting(source: str) -> ConfigField:
+    """The 'fields' setting get_api and read_json share. ``source`` is 'answer' or 'file'."""
+    return ConfigField(
+        type="array",
+        description="Only these keys of each record, in this order, each a column named as written, such as "
+        f"[id, owner.name]. Left out, every key is read. With it, one object in the {source} is one record "
+        "whatever its other keys hold.",
+        items=ConfigField(type="string", description="One key, with dots for a nested key.", non_empty=True),
+        non_empty=True,
+    )
+
+
+#: What the help says of 'fields', the same for both tools.
+FIELDS_FIELD_HELP: Final[str] = (
+    "For example [id, database_id], to read {\"id\": 7, \"database_id\": 2, \"parameters\": []} as one row "
+    "with those two columns."
+)
+
+#: The note on 'fields', the same for both tools.
+FIELDS_NOTE: Final[str] = (
+    "fields: [id, owner.name] reads only those keys of each record: one column each, in that order, "
+    "named as written. A dotted name reaches into a nested object; a key holding dots is read whole "
+    "when the record has it. The other keys are not read at all, so one object that holds lists of "
+    "objects, such as {\"id\": 7, \"database_id\": 2, \"result_metadata\": [{\"name\": \"a\"}]}, is one "
+    "record with fields: [id, database_id]. A field missing from a record is refused, naming the "
+    "record and the keys it has, never read as null. A field holding an object is refused (name its "
+    "keys instead), and so is one holding a list with an object in it. A list of plain values is kept "
+    "as its JSON text. 'column_types' may name only fields, and with allow_empty must name every "
+    "field. 'fields' with column_names_at is refused."
+)
+
+
+def check_fields(tool: str, config: Mapping[str, Any], source: str) -> None:
+    """Refuse 'fields' naming a key twice, with 'column_names_at', or disagreeing with 'column_types'.
+
+    ``source`` is 'answer' or 'file', as a refusal names an empty one.
+    """
+    fields = config["fields"]
+    if fields is None:
+        return
+    for index, name in enumerate(fields):
+        if name in fields[:index]:
+            raise ConfigError(
+                f"config field 'fields' names {name!r} twice, as entries {fields.index(name) + 1} and {index + 1}; "
+                "each key is read once"
+            )
+    if config["column_names_at"] is not None:
+        raise ConfigError(
+            f"{tool} takes 'fields' or 'column_names_at', not both: with column_names_at each record is a list of "
+            "values, with no keys to pick. Keep the columns you need with select_columns after this step"
+        )
+    declared = [entry["column"] for entry in config["column_types"] or []]
+    unknown = [column for column in declared if column not in fields]
+    if unknown:
+        raise ConfigError(
+            f"{tool} declares column_types for column(s) {', '.join(unknown)} that 'fields' does not name; "
+            f"fields: {', '.join(fields)}"
+        )
+    if config["allow_empty"]:
+        undeclared = [name for name in fields if name not in declared]
+        if undeclared:
+            raise ConfigError(
+                f"{tool} with allow_empty: true needs every field in column_types, so an empty {source} gives the "
+                f"same columns with the same types; not listed: {', '.join(undeclared)}"
+            )
+
+
+def picked_fields(
+    records: Sequence[Mapping[str, Any]],
+    fields: Sequence[str],
+    place: str,
+    refuse: Callable[[str], Exception],
+    *,
+    one_object_at: str | None = None,
+) -> list[dict[str, Any]]:
+    """Each record cut down to ``fields``, in that order, each found as 'records_at' finds a path.
+
+    Refused, naming the field and the record: a field the record does not have, one holding an
+    object, and one holding a list with an object in it. A list of plain values is kept. ``place``
+    says where the records are in a refusal. ``one_object_at`` is the path of the one object read
+    as one record ('' for the whole answer or file), so a refusal can name the list's full path.
+    """
+    picked: list[dict[str, Any]] = []
+    for number, record in enumerate(records, start=1):
+        row: dict[str, Any] = {}
+        for name in fields:
+            present, value = found_at(record, name)
+            if not present:
+                raise refuse(
+                    f"found no {name!r} (fields) in record {number} at {place}; the record has: "
+                    f"{', '.join(record) or 'no keys'}"
+                )
+            if isinstance(value, dict):
+                such_as = f", such as {name}.{next(iter(value))}" if value else ""
+                raise refuse(
+                    f"found an object in field {name!r} of record {number} at {place} (keys: "
+                    f"{', '.join(value) or 'none'}); a column holds one value. Name the keys you need in fields"
+                    f"{such_as}"
+                )
+            if isinstance(value, list) and any(isinstance(item, dict) for item in value):
+                if one_object_at is None:
+                    advice = "Leave it out of fields, or read those records in a step of their own"
+                else:
+                    path = f"{one_object_at}.{name}" if one_object_at else name
+                    advice = f"Read those records in a step of their own with records_at: {path}"
+                raise refuse(
+                    f"found a list holding objects in field {name!r} of record {number} at {place}; they look like "
+                    f"records of their own, and one cell cannot hold them. {advice}"
+                )
+            row[name] = value
+        picked.append(row)
+    return picked
+
+
 #: Why an object cannot be one record: it has no keys.
 EMPTY_OBJECT: Final[str] = "empty"
 #: Why an object cannot be one record: every value is an object, so it is a record per key.
@@ -294,14 +409,18 @@ def records_frame(
     *,
     source: str,
     names: Sequence[str] | None = None,
+    fields: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """The records as a table, each column typed as declared, or worked out from every value.
 
     ``source`` is what the records came from, as a refusal names it: 'response' or 'file'. ``names``
     are the column names the answer gave beside its rows (column_names_at), so that no rows still
-    has known columns: each must then match column_types.
+    has known columns: each must then match column_types. ``fields`` are the keys 'fields' picked
+    (see ``picked_fields``), which are then the columns, in that order, with records or without.
     """
     declared = {entry["column"]: entry for entry in column_types}
+    if fields is not None:
+        return _picked_frame(tool, records, fields, declared, source)
     if not records:
         if names is not None:
             _match_names(tool, names, declared, source)
@@ -332,6 +451,31 @@ def records_frame(
             for name in order
         ]
     )
+
+
+def _picked_frame(
+    tool: str,
+    records: Sequence[Mapping[str, Any]],
+    fields: Sequence[str],
+    declared: Mapping[str, Mapping[str, Any]],
+    source: str,
+) -> pl.DataFrame:
+    """Records cut down by 'fields' as a table: one column per field, in its order, named as written.
+
+    The values are taken as they are, never flattened again, so a field 'a.b' stays one column even
+    beside a field 'a'. 'check_fields' has already matched column_types to the fields.
+    """
+    series: list[pl.Series] = []
+    for name in fields:
+        values = [record[name] for record in records]
+        entry = declared.get(name)
+        if entry is None:
+            series.append(_worked_out(tool, name, values))
+        elif not records:
+            series.append(pl.Series(name, [], dtype=declared_dtype(entry["type"], entry.get("places"))))
+        else:
+            series.append(declared_series(tool, name, [_as_text(value) for value in values], entry, source=source))
+    return pl.DataFrame(series)
 
 
 def _match_names(tool: str, names: Sequence[str], declared: Mapping[str, Any], source: str) -> None:

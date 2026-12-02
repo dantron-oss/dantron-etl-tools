@@ -899,6 +899,23 @@
           "required": false,
           "type": "array"
         },
+        "fields": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "format": {
           "default": "json",
           "enum": [
@@ -3332,6 +3349,23 @@
             "type": "object"
           },
           "non_empty": false,
+          "required": false,
+          "type": "array"
+        },
+        "fields": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
           "required": false,
           "type": "array"
         },
