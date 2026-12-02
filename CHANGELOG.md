@@ -14,6 +14,9 @@ things; each such release says how to upgrade.
   The tab is named even in a month when its own port has no rows, so with `allow_empty` it is
   written with headings only instead of being left out. With `file_name_from`, a names port carrying
   that column gives each workbook its own name.
+- **Leave a notes tab's row heights to the spreadsheet.** `paragraph_heights: auto` on a notes tab
+  stores no height for its paragraph rows, so a spreadsheet fits each wrapped row to its text when
+  it opens the file. Left out, the counted estimate is stored as before.
 
 ## [0.18.0] - 2026-12-02
 

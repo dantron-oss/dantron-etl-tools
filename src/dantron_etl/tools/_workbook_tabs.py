@@ -40,7 +40,7 @@ _NOTES_WIDTH: Final[float] = 100
 NOTES_SETTINGS: Final[frozenset[str]] = frozenset(
     {
         "port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells",
-        "wrap_paragraphs", "tab_colour", "row_height", "notes_width", "template_tab", "clear",
+        "wrap_paragraphs", "tab_colour", "row_height", "notes_width", "paragraph_heights", "template_tab", "clear",
     }
 )
 
@@ -205,7 +205,7 @@ def _write_notes(worksheet: Any, entry: Mapping[str, Any], frame: pl.DataFrame, 
             cell.alignment = Alignment(wrap_text=True, vertical="top")
             size = styles[style or "body"].get("size") or (font or {}).get("size") or _BODY_SIZE
             lines = paragraph_lines(text, size, width)
-            if lines > 1:
+            if lines > 1 and entry.get("paragraph_heights") != "auto":
                 # A spreadsheet opens a wrapped row one line tall unless it is told the height.
                 worksheet.row_dimensions[row].height = round(lines * size * _LINE_HEIGHT, 2)
         at_least(worksheet, row, styles[style or "body"].get("row_height"))
@@ -227,7 +227,7 @@ def paragraph_lines(text: str | None, size: float, width: float = _NOTES_WIDTH) 
 
 FIELD_VALUES: Final[Mapping[str, str]] = {"text": "text", "number": "numbers", "date": "dates"}
 #: The settings a fields list may take.
-FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs", "notes_width"}) | {"title", "at", "label_style", "label_width", "value_width"}
+FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs", "notes_width", "paragraph_heights"}) | {"title", "at", "label_style", "label_width", "value_width"}
 
 
 def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, styles: Mapping[str, Mapping[str, Any]], *, fill: bool = False) -> None:

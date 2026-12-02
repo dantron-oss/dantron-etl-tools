@@ -425,6 +425,12 @@ class WriteExcel:
                             type="number",
                             description="On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100.",
                         ),
+                        "paragraph_heights": ConfigField(
+                            type="string",
+                            description="On a notes tab: 'estimate' (left out) stores a height for each wrapped paragraph, "
+                            "counted by characters; 'auto' stores none, so the spreadsheet fits each row to its text.",
+                            enum=("estimate", "auto"),
+                        ),
                         OVERFLOW: overflow_field(),
                         "blank_headings": ConfigField(
                             type="array",
@@ -875,6 +881,10 @@ class WriteExcel:
                 "'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', "
                 "'drop_empty_columns', 'headings: false', a header 'height', and a format or cell style with "
                 "'when'. A formula elsewhere naming a turned table is refused too.",
+                "On a notes tab, 'paragraph_heights: auto' stores no height for the paragraph rows, so the spreadsheet "
+                "fits each wrapped row to its text when it opens the file; left out ('estimate'), each wrapped row "
+                "stores a height counted by characters, for programs that do not fit rows. A style's 'row_height' and "
+                "the tab's 'row_height' still apply either way.",
                 "'fit_min_width' is the least width 'fit_widths' gives a column. 'notes_width' sets a notes tab's "
                 "column width, 100 when left out, and the paragraph heights follow it.",
                 "A named text style may set 'row_height' in 'text_styles': every row written in that style (title "
