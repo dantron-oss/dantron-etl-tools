@@ -12,7 +12,11 @@ Some of the kinds of rule:
 - `total`: on rows where `when` is true, `sum` or `weighted_average` (with `weight`) of the rows
   above, back to the previous such row: `=SUM(D2:D9)`.
 - `sum_from`: the sum of a column of another table in the workbook, over its rows whose `match`
-  columns match this row's: `=SUMIFS('Sales log'!$D$2:$D$40,'Sales log'!$A$2:$A$40,A5)`.
+  columns match this row's: `=SUMIFS('Sales log'!$D$2:$D$40,'Sales log'!$A$2:$A$40,A5)`. Its
+  `where` adds fixed criteria, such as `'Sales log'!$B$2:$B$40,"Partner A"`, with a match or alone.
+- `across`: in a grid whose columns are periods, a SUMIFS over another table's rows whose heading
+  column equals the cell's heading and, with `match`, whose keys equal the row's:
+  `=SUMIFS(Data!$C$2:$C$99,Data!$B$2:$B$99,D$4,Data!$A$2:$A$99,$A5)`.
 - `count_from`: how many rows of another table match this row's `match` columns:
   `=COUNTIFS('Sales log'!$A$2:$A$40,A5)`, or 0 when that table has no rows.
 - `sum_of`: the sum of a whole column of another table in the workbook: `=SUM('Lines'!$C$2:$C$40)`.
@@ -53,7 +57,7 @@ _KINDS: Final[tuple[str, ...]] = (
 #: The kinds over the rows of another table that match this row's keys, and the spreadsheet function each writes.
 _MATCHED_FUNCTIONS: Final[Mapping[str, str]] = {"sum_from": "SUMIFS", "average_from": "AVERAGEIFS", "count_from": "COUNTIFS"}
 #: Of those kinds, the ones whose columns are checked as soon as the frames are known, whatever their rows.
-_MATCHED_CHECKED_EARLY: Final[tuple[str, ...]] = ("sum_from", "average_from", "count_from")
+_MATCHED_CHECKED_EARLY: Final[tuple[str, ...]] = ("sum_from", "average_from", "count_from", "across")
 #: What a weighted 'across' does where the weights add up to 0.
 _ZERO_WEIGHT: Final[tuple[str, ...]] = ("refuse", "blank")
 #: Within this of the flow's figure a formula's result counts as the same, unless 'formula_tolerance' says otherwise.
@@ -61,6 +65,39 @@ DEFAULT_TOLERANCE: Final[float] = 0.000001
 #: Text a spreadsheet's SUMIFS reads as a pattern or a comparison rather than as itself.
 _CRITERIA_MARKS: Final[str] = r"^[<>=]|[*?~]"
 _CRITERIA_PATTERN: Final[re.Pattern[str]] = re.compile(_CRITERIA_MARKS)
+
+
+def _where_field() -> ConfigField:
+    """The 'where' of 'sum_from', 'average_from' and 'count_from': fixed criteria over the other table."""
+    return ConfigField(
+        type="object",
+        description="Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a "
+        "whole number or true/false. With 'match', or alone for one figure such as a total beside a label.",
+    )
+
+
+def _key_fields(described: str) -> dict[str, ConfigField]:
+    """The 'match', 'match_this' and 'match_other' of an 'across'."""
+    return {
+        "match": ConfigField(
+            type="array",
+            description=described,
+            non_empty=True,
+            items=ConfigField(type="string", description="One column to match.", non_empty=True),
+        ),
+        "match_this": ConfigField(
+            type="array",
+            description="Instead of 'match': this table's columns, matched in order with 'match_other'.",
+            non_empty=True,
+            items=ConfigField(type="string", description="One column of this table.", non_empty=True),
+        ),
+        "match_other": ConfigField(
+            type="array",
+            description="The other table's columns, matched in order with 'match_this'.",
+            non_empty=True,
+            items=ConfigField(type="string", description="One column of the other table.", non_empty=True),
+        ),
+    }
 
 
 def formula_fields() -> dict[str, ConfigField]:
@@ -109,7 +146,7 @@ def formula_fields() -> dict[str, ConfigField]:
                     "sum_from": ConfigField(
                         type="object",
                         description="The sum of a column of another table in the workbook over its rows whose "
-                        "'match' columns match this row's.",
+                        "'match' columns match this row's, and whose 'where' columns hold the values given.",
                         fields={
                             "port": ConfigField(type="string", description="The port of the other table.", required=True, non_empty=True),
                             "column": ConfigField(type="string", description="Its column to add up.", required=True, non_empty=True),
@@ -132,12 +169,13 @@ def formula_fields() -> dict[str, ConfigField]:
                                 non_empty=True,
                                 items=ConfigField(type="string", description="One column of the other table.", non_empty=True),
                             ),
+                            "where": _where_field(),
                         },
                     ),
                     "average_from": ConfigField(
                         type="object",
                         description="The average of a column of another table in the workbook over its rows whose "
-                        "'match' columns match this row's.",
+                        "'match' columns match this row's, and whose 'where' columns hold the values given.",
                         fields={
                             "port": ConfigField(type="string", description="The port of the other table.", required=True, non_empty=True),
                             "column": ConfigField(type="string", description="Its column to add up.", required=True, non_empty=True),
@@ -160,12 +198,13 @@ def formula_fields() -> dict[str, ConfigField]:
                                 non_empty=True,
                                 items=ConfigField(type="string", description="One column of the other table.", non_empty=True),
                             ),
+                            "where": _where_field(),
                         },
                     ),
                     "count_from": ConfigField(
                         type="object",
-                        description="How many rows of another table in the workbook match this row's 'match' columns: "
-                        "=COUNTIFS(...).",
+                        description="How many rows of another table in the workbook match this row's 'match' columns "
+                        "and hold the values 'where' gives: =COUNTIFS(...).",
                         fields={
                             "port": ConfigField(type="string", description="The port of the other table.", required=True, non_empty=True),
                             "match": ConfigField(
@@ -187,6 +226,7 @@ def formula_fields() -> dict[str, ConfigField]:
                                 non_empty=True,
                                 items=ConfigField(type="string", description="One column of the other table.", non_empty=True),
                             ),
+                            "where": _where_field(),
                         },
                     ),
                     "lookup": ConfigField(
@@ -312,10 +352,15 @@ def formula_fields() -> dict[str, ConfigField]:
                     "across": ConfigField(
                         type="object",
                         description="For a table whose columns are periods: each cell adds up, or weights, a column of "
-                        "another table over its rows whose 'heading_match' equals the cell's column heading.",
+                        "another table over its rows whose 'heading_match' equals the cell's column heading and, "
+                        "with 'match', whose key columns equal the cell's row.",
                         fields={
                             "port": ConfigField(type="string", description="The other table's port.", required=True, non_empty=True),
                             "heading_match": ConfigField(type="string", description="Its column matched against each column heading.", required=True, non_empty=True),
+                            **_key_fields(
+                                "Columns matched on the row too, named the same on both tables, such as [partner]: "
+                                "each cell then takes only the rows of its own row's partner."
+                            ),
                             "sum": ConfigField(type="string", description="Its column to add up, the same on every row.", non_empty=True),
                             "sum_from": ConfigField(
                                 type="string",
@@ -430,6 +475,7 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
                 raise ConfigError(f"write_excel was given 'across' in {where} with {'both' if source else 'neither'} of 'sum' and 'sum_from'; give one.")
             if rule["across"]["port"] not in table_ports:
                 raise ConfigError(f"write_excel was given 'across' port {rule['across']['port']!r} in {where}, which is not a table this step writes.")
+            _refuse_match_forms("across", rule["across"], where, optional=True)
             if rule["across"].get("zero_weight") is not None and rule["across"].get("weight") is None:
                 raise ConfigError(
                     f"write_excel was given 'zero_weight' {rule['across']['zero_weight']!r} in {where} without 'weight'; it "
@@ -498,20 +544,58 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
         if kind in ("lookup", "count", "average_from", "sum_of") and rule[kind]["port"] not in table_ports:
             raise ConfigError(f"write_excel was given {kind!r} port {rule[kind]['port']!r} in {where}, which is not a table this step writes.")
         if kind in _MATCHED_FUNCTIONS:
-            source = rule[kind]
-            pairs = source.get("match_this") is not None, source.get("match_other") is not None
-            if (source.get("match") is not None) == any(pairs) or (any(pairs) and not all(pairs)):
-                raise ConfigError(
-                    f"write_excel was given {kind!r} in {where}: give 'match', or both "
-                    f"'match_this' and 'match_other', never both forms."
-                )
-            if all(pairs) and len(source["match_this"]) != len(source["match_other"]):
-                raise ConfigError(f"write_excel was given 'match_this' and 'match_other' of different lengths in {where}; they pair in order.")
+            fixed = rule[kind].get("where")
+            _refuse_match_forms(kind, rule[kind], where, optional=fixed is not None)
+            if fixed is not None:
+                _refuse_fixed_criteria(kind, fixed, where)
         if kind in ("sum_from", "count_from") and rule[kind]["port"] not in table_ports:
             raise ConfigError(
                 f"write_excel was given {kind!r} port {rule[kind]['port']!r} in {where}, which is not a table "
                 f"this step writes; the tables are from ports: {', '.join(table_ports)}"
             )
+
+
+def _refuse_match_forms(kind: str, source: Mapping[str, Any], where: str, *, optional: bool) -> None:
+    """Refuse two match forms, half a pair and pairs of different lengths; and no match at all unless `optional`."""
+    pairs = source.get("match_this") is not None, source.get("match_other") is not None
+    given = source.get("match") is not None
+    if (given and any(pairs)) or (any(pairs) and not all(pairs)) or (not optional and not given and not any(pairs)):
+        alone = "" if kind == "across" else ", or 'where' alone for a fixed criterion"
+        raise ConfigError(
+            f"write_excel was given {kind!r} in {where}: give 'match', or both "
+            f"'match_this' and 'match_other', never both forms{alone}."
+        )
+    if all(pairs) and len(source["match_this"]) != len(source["match_other"]):
+        raise ConfigError(f"write_excel was given 'match_this' and 'match_other' of different lengths in {where}; they pair in order.")
+
+
+def _refuse_fixed_criteria(kind: str, fixed: Mapping[Any, Any], where: str) -> None:
+    """Refuse a 'where' that is empty, or holds a value a spreadsheet criterion cannot match exactly."""
+    if not fixed:
+        raise ConfigError(f"write_excel was given an empty 'where' in {kind!r} in {where}; name a column and the value its rows must hold.")
+    for column, value in fixed.items():
+        entry = f"'where' entry {column!r}: {value!r} in {kind!r} in {where}"
+        if not isinstance(column, str) or not column:
+            raise ConfigError(f"write_excel was given {entry}; the column must be named as text.")
+        if isinstance(value, float):
+            raise ConfigError(
+                f"write_excel was given {entry}, a figure with a fraction, which a spreadsheet may hold a last place apart "
+                f"and so not match; match text, a whole number or true/false."
+            )
+        if not isinstance(value, (str, int)):
+            raise ConfigError(
+                f"write_excel was given {entry}; give text, a whole number or true/false. Put quotes round a date or "
+                f"a month in the pipeline file, so it stays text."
+            )
+        if isinstance(value, str):
+            if not value:
+                raise ConfigError(f"write_excel was given {entry}, empty text, which a spreadsheet matches against every empty cell; give the text to match.")
+            written = _fixed_text(value)
+            if len(written) > _FORMULA_TEXT_LIMIT:
+                raise ConfigError(
+                    f"write_excel was given 'where' entry {column!r}: {value[:40]!r}... in {kind!r} in {where}; written into the "
+                    f"formula it is {len(written)} characters, and a spreadsheet takes no more than {_FORMULA_TEXT_LIMIT} there."
+                )
 
 
 def _per_column(spec: Mapping[str, Any], written: pl.DataFrame) -> list[dict[str, Any]]:
@@ -1052,15 +1136,17 @@ def _totals(table: Placement, rule: Mapping[str, Any], picked: list[int]) -> tup
 
 
 def _matched_columns(kind: str, source: Mapping[str, Any], here: pl.DataFrame, there: pl.DataFrame, sheet: str) -> tuple[list[str], list[str]]:
-    """This table's and the other table's key columns of a 'sum_from', 'average_from' or 'count_from'.
+    """This table's and the other table's key columns of a 'sum_from', 'average_from', 'count_from' or 'across'.
 
     Refuses a key or a summed column either table does not write, a summed column that is not numbers,
     and keys of different types or of a type a spreadsheet does not match as the flow does. A count
-    adds nothing up, so it names no column.
+    adds nothing up, so it names no column; an 'across' checks its own. Refuses a 'where' column the
+    other table does not write, or whose type does not fit its value. Either list is empty for a rule
+    without keys.
     """
-    keys = list(source.get("match") or source["match_this"])
-    other_keys = list(source.get("match") or source["match_other"])
-    summed = [source["column"]] if kind != "count_from" else []
+    keys = list(source.get("match") or source.get("match_this") or ())
+    other_keys = list(source.get("match") or source.get("match_other") or ())
+    summed = [source["column"]] if kind in ("sum_from", "average_from") else []
     for frame, side, names in ((here, f"tab {sheet!r}", keys), (there, f"port {source['port']!r}", [*other_keys, *summed])):
         missing = [name for name in names if name not in frame.columns]
         if missing:
@@ -1074,12 +1160,30 @@ def _matched_columns(kind: str, source: Mapping[str, Any], here: pl.DataFrame, t
                 f"write_excel was given {kind!r} matching {key!r} with {other_key!r}, which hold {this_type} here and {other_type} on "
                 f"port {source['port']!r}; match on text, whole numbers or dates of one type."
             )
+    for column, value in (source.get("where") or {}).items():
+        if column not in there.columns:
+            raise ConfigError(
+                f"write_excel was given {kind!r} 'where' on {column!r}, which port {source['port']!r} does not write; a formula "
+                f"reads cells. It writes: {', '.join(there.columns)}"
+            )
+        held = there.schema[column]
+        if isinstance(value, bool):
+            fits, wanted = held == pl.Boolean, "a true/false column"
+        elif isinstance(value, int):
+            fits, wanted = held.is_integer(), "a column of whole numbers"
+        else:
+            fits, wanted = held == pl.String, "a text column"
+        if not fits:
+            raise ConfigError(
+                f"write_excel was given {kind!r} 'where' {column!r}: {value!r}, which needs {wanted}, and {column!r} holds "
+                f"{held} on port {source['port']!r}."
+            )
     return keys, other_keys
 
 
 def validate_matched_columns(spec: Mapping[str, Any], written: pl.DataFrame, others: Mapping[str, pl.DataFrame]) -> None:
-    """Refuse a 'sum_from', 'average_from' or 'count_from' whose columns cannot work, from the columns alone,
-    so no rows and many rows are refused alike.
+    """Refuse a 'sum_from', 'average_from', 'count_from' or 'across' whose keys or 'where' cannot work, from the
+    columns alone, so no rows and many rows are refused alike.
 
     `written` is this table as written; `others` each table port's columns as written. A port not
     there is refused where the formulas are worked out.
@@ -1112,32 +1216,29 @@ def _sums_from(
             total=0,
         )
     rows = table.written[picked].with_row_index("__row")
-    unusable = rows.filter(pl.any_horizontal([pl.col(key).is_null() for key in keys]))
-    if unusable.height:
-        raise DataError(
-            f"write_excel cannot match {', '.join(keys)} for {kind!r} on tab {table.sheet!r}: an empty key, which a "
-            f"spreadsheet does not match as the flow does",
-            offending=unusable.drop("__row"),
-            total=len(picked),
-        )
+    _refuse_empty_keys(rows, keys, kind, table.sheet, len(picked))
     if other.written.height == 0:
         # As 'count' writes it: no range to name, and nothing to count.
         return ["0"] * len(picked), pl.Series([0.0] * len(picked), dtype=pl.Float64)
     exactly = {key: _exact_criterion(rows[key]) for key in keys if table.written.schema[key] == pl.String}
-
-    def folded(frame: pl.DataFrame) -> pl.DataFrame:
-        return frame.with_columns(pl.col(key).str.to_lowercase() for key in keys if frame.schema[key] == pl.String)
+    fixed = source.get("where") or {}
+    # Only the rows holding every 'where' value count, compared as a spreadsheet compares them.
+    pool = other.written.filter(*(_matching(other.written, column, value) for column, value in fixed.items())) if fixed else other.written
 
     summed = [] if counting else [pl.col(source["column"])]
-    renamed = other.written.select([*(pl.col(there).alias(here) for here, there in zip(keys, other_keys, strict=True)), *summed])
+    renamed = pool.select([*(pl.col(there).alias(here) for here, there in zip(keys, other_keys, strict=True)), *summed])
     if counting:
         aggregate = pl.len().cast(pl.Float64)
     elif kind == "average_from":
         aggregate = pl.col(source["column"]).cast(pl.Float64).mean()
     else:
         aggregate = pl.col(source["column"]).cast(pl.Float64).sum()
-    sums = folded(renamed).group_by(keys).agg(aggregate.alias("__sum"))
-    joined = folded(rows).join(sums, on=keys, how="left").sort("__row")
+    if keys:
+        sums = _folded(renamed, keys).group_by(keys).agg(aggregate.alias("__sum"))
+        joined = _folded(rows, keys).join(sums, on=keys, how="left").sort("__row")
+    else:
+        # 'where' alone: one figure, the same on every row picked.
+        joined = rows.join(pool.select(aggregate.alias("__sum")), how="cross").sort("__row")
     if kind == "average_from":
         unmatched = joined.filter(pl.col("__sum").is_null())
         if unmatched.height:
@@ -1157,14 +1258,49 @@ def _sums_from(
 
     # SUMIFS and AVERAGEIFS take the range they add up first; COUNTIFS only the criteria.
     added = [] if counting else [span(source["column"])]
+    constant = [f"{span(column)},{_fixed_criterion(value)}" for column, value in fixed.items()]
     texts = []
     for index in picked:
         criteria = [
             f"{span(there)},{exactly.get(here, '{}').format(f'{table.letter(here)}{table.row(index)}')}"
             for here, there in zip(keys, other_keys, strict=True)
         ]
-        texts.append(f"{_MATCHED_FUNCTIONS[kind]}({','.join([*added, *criteria])})")
+        texts.append(f"{_MATCHED_FUNCTIONS[kind]}({','.join([*added, *criteria, *constant])})")
     return texts, results
+
+
+def _folded(frame: pl.DataFrame, keys: Sequence[str]) -> pl.DataFrame:
+    """The frame with its text keys in small letters, so they match ignoring capitals, as a spreadsheet does."""
+    return frame.with_columns(pl.col(key).str.to_lowercase() for key in keys if frame.schema[key] == pl.String)
+
+
+def _refuse_empty_keys(rows: pl.DataFrame, keys: Sequence[str], kind: str, sheet: str, total: int) -> None:
+    """Refuse a row whose key is empty: a spreadsheet's criterion matches an empty cell differently from the flow."""
+    if not keys:
+        return
+    unusable = rows.filter(pl.any_horizontal([pl.col(key).is_null() for key in keys]))
+    if unusable.height:
+        raise DataError(
+            f"write_excel cannot match {', '.join(keys)} for {kind!r} on tab {sheet!r}: an empty key, which a "
+            f"spreadsheet does not match as the flow does",
+            offending=unusable.drop("__row"),
+            total=total,
+        )
+
+
+def _fixed_text(value: str) -> str:
+    """A 'where' text as a criterion matching only itself: * ? ~ escaped with ~, and "=" in front of a leading < > =."""
+    text = value.replace("~", "~~").replace("*", "~*").replace("?", "~?")
+    return f"={text}" if text[:1] in ("<", ">", "=") else text
+
+
+def _fixed_criterion(value: Any) -> str:
+    """A 'where' value written into a formula: text in quotes, a whole number as it is, true/false as TRUE or FALSE."""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        return str(value)
+    return '"' + _fixed_text(value).replace('"', '""') + '"'
 
 
 def _exact_criterion(keys: pl.Series) -> str:
@@ -1394,6 +1530,9 @@ def _across(
     """Each cell's SUMIFS, or weighted average, of another table over its rows whose heading column
     equals this cell's column heading. A row with no source keeps its plain value.
 
+    With 'match', each key is one more criterion: the row's own cell, such as $A5, escaped as
+    'sum_from' escapes it. Inside SUMPRODUCT it is compared with =, which reads no pattern.
+
     Rounds each cell itself, when 'round' says so. With 'zero_weight: blank', a weighted cell whose
     weights add up to 0 is =IF(<weights>=0,"",<weighted average>), and the flow's figure there must be
     empty. Returns the rows kept, their formulas and results, and the positions of the blank cells.
@@ -1420,22 +1559,34 @@ def _across(
     weight = setting.get("weight")
     if weight is not None:
         _numbers_column(other, weight, "'across'")
+    keys, other_keys = _matched_columns("across", setting, table.written, other.written, table.sheet)
     header = f"{table.letter(rule['column'])}${table.top}"
     matched = other.written.filter(_matching(other.written, heading, rule["column"]))
+    keyed = _keyed_figures(table, other, matched, keys, other_keys, picked, sources, weight) if keys else None
+    exactly = {key: _exact_criterion(keyed["rows"][key]) for key in keys if table.written.schema[key] == pl.String} if keyed else {}
     kept, texts, results, blanks = [], [], [], []
     for index, column in zip(picked, sources, strict=True):
         if column is None:
             continue
         _numbers_column(other, column, "'across'")
+        # The row's own keys, each one more criterion: its cell, column fixed and row free, like the rest of the grid.
+        cells = [(there, f"${table.letter(here)}{table.row(index)}") for here, there in zip(keys, other_keys, strict=True)]
+        criteria = "".join(f",{_span(other, there)},{exactly.get(here, '{}').format(cell)}" for here, (there, cell) in zip(keys, cells, strict=True))
+        conditions = "".join(f"*({_span(other, there)}={cell})" for there, cell in cells)
+        if keyed is not None:
+            total, weighted, weight_total = keyed["figures"][len(kept)][column]
         if weight is None:
-            texts.append(rounded(f"SUMIFS({_span(other, column)},{_span(other, heading)},{header})"))
-            results.append(matched[column].cast(pl.Float64).sum() or 0.0)
+            texts.append(rounded(f"SUMIFS({_span(other, column)},{_span(other, heading)},{header}{criteria})"))
+            results.append(total if keyed is not None else matched[column].cast(pl.Float64).sum() or 0.0)
         else:
-            weights = matched[weight].cast(pl.Float64)
-            total_weight = f"SUMIFS({_span(other, weight)},{_span(other, heading)},{header})"
-            average = f"SUMPRODUCT(({_span(other, heading)}={header})*{_span(other, column)}*{_span(other, weight)})/{total_weight}"
-            if weights.sum():
-                results.append((matched[column].cast(pl.Float64) * weights).sum() / weights.sum())
+            if keyed is None:
+                weights = matched[weight].cast(pl.Float64)
+                weight_total = weights.sum()
+                weighted = (matched[column].cast(pl.Float64) * weights).sum()
+            total_weight = f"SUMIFS({_span(other, weight)},{_span(other, heading)},{header}{criteria})"
+            average = f"SUMPRODUCT(({_span(other, heading)}={header}){conditions}*{_span(other, column)}*{_span(other, weight)})/{total_weight}"
+            if weight_total:
+                results.append(weighted / weight_total)
                 texts.append(rounded(average))
             elif setting.get("zero_weight") == "blank":
                 figure = table.written[rule["column"]][index]
@@ -1460,6 +1611,51 @@ def _across(
         kept.append(index)
     figures = pl.Series(results, dtype=pl.Float64)
     return kept, texts, figures if places is None else _spreadsheet_round(figures, places), blanks
+
+
+def _keyed_figures(
+    table: Placement,
+    other: Placement,
+    matched: pl.DataFrame,
+    keys: Sequence[str],
+    other_keys: Sequence[str],
+    picked: Sequence[int],
+    sources: Sequence[str | None],
+    weight: str | None,
+) -> dict[str, Any]:
+    """What each cell of an 'across' with keys gives, worked out by the flow.
+
+    `matched` holds the other table's rows under this column's heading. For each row that gets a
+    formula, in order, and each column it may add up: the sum over the rows whose keys equal the
+    row's, ignoring capitals in text, the weighted sum and the sum of the weights. A row's empty key
+    is refused. Returns those rows as written, under "rows", and the figures, under "figures".
+    """
+    kept = [index for index, column in zip(picked, sources, strict=True) if column is not None]
+    rows = table.written[kept].with_row_index("__row")
+    _refuse_empty_keys(rows, keys, "across", table.sheet, len(kept))
+    columns = list(dict.fromkeys(column for column in sources if column is not None))
+    for column in columns:
+        _numbers_column(other, column, "'across'")
+    renamed = matched.select(
+        *(pl.col(there).alias(here) for here, there in zip(keys, other_keys, strict=True)),
+        *(pl.col(column).cast(pl.Float64).alias(f"__value{at}") for at, column in enumerate(columns)),
+        *([pl.col(weight).cast(pl.Float64).alias("__weight")] if weight is not None else []),
+    )
+    sums = [pl.col(f"__value{at}").sum().alias(f"__sum{at}") for at in range(len(columns))]
+    if weight is not None:
+        sums += [(pl.col(f"__value{at}") * pl.col("__weight")).sum().alias(f"__weighted{at}") for at in range(len(columns))]
+        sums.append(pl.col("__weight").sum().alias("__weights"))
+    grouped = _folded(renamed, keys).group_by(keys).agg(sums)
+    joined = _folded(rows.select("__row", *keys), keys).join(grouped, on=keys, how="left").sort("__row")
+    # A row no other row matches adds up nothing: 0, as a spreadsheet's SUMIFS gives.
+    figures = joined.select(pl.exclude("__row", *keys).fill_null(0.0)).to_dicts()
+    return {
+        "rows": rows,
+        "figures": [
+            {column: (row[f"__sum{at}"], row.get(f"__weighted{at}"), row.get("__weights")) for at, column in enumerate(columns)}
+            for row in figures
+        ],
+    }
 
 
 def _spreadsheet_round(results: pl.Series, places: int) -> pl.Series:

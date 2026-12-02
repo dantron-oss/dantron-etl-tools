@@ -370,6 +370,52 @@ def total_under_table_example() -> WorkedExample:
     )
 
 
+_GRID_PATH: Final[str] = f"{SCRATCH_TOKEN}/monthly.xlsx"
+
+
+def keyed_grid_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="a grid of each partner's monthly amounts, every cell a SUMIFS over the lines, and one partner's total beside a label",
+        configuration={
+            "path": _GRID_PATH,
+            "sheets": [
+                {
+                    "port": "grid",
+                    "sheet": "Grid",
+                    "formulas": [
+                        {
+                            "columns": ["2026-01", "2026-02"],
+                            "across": {"port": "lines", "heading_match": "month", "sum": "amount", "match": ["partner"]},
+                        }
+                    ],
+                },
+                {
+                    "port": "totals",
+                    "sheet": "Totals",
+                    "formulas": [{"column": "amount", "sum_from": {"port": "lines", "column": "amount", "where": {"partner": "Partner A"}}}],
+                },
+                {"port": "lines", "sheet": "Lines"},
+            ],
+        },
+        explanation="Each grid cell adds up the lines of its row's partner in its column's month: B2 is "
+        "=SUMIFS('Lines'!$C$2:$C$4,'Lines'!$B$2:$B$4,B$1,'Lines'!$A$2:$A$4,$A2), so it can be filled "
+        "across and down. Partner B has no line in 2026-02, so that cell gives 0. The total beside the "
+        "label 'Partner A' has no partner column on its row, so 'where' names the partner: "
+        "=SUMIFS('Lines'!$C$2:$C$4,'Lines'!$A$2:$A$4,\"Partner A\"). Each formula is checked against "
+        "the flow's figure.",
+        inputs=Ports(
+            {
+                "grid": pl.DataFrame({"partner": ["Partner A", "Partner B"], "2026-01": [1234.56, 40.0], "2026-02": [10.0, 0.0]}),
+                "totals": pl.DataFrame({"label": ["Partner A"], "amount": [1244.56]}),
+                "lines": pl.DataFrame(
+                    {"partner": ["Partner A", "Partner B", "Partner A"], "month": ["2026-01", "2026-01", "2026-02"], "amount": [1234.56, 40.0, 10.0]}
+                ),
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_GRID_PATH, WRITTEN)])}),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 

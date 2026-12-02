@@ -527,6 +527,7 @@ def _reads(
             summed = [source["column"]] if source.get("column") is not None else []
             reads += [(own, column) for column in _as_list(source.get("match") or source.get("match_this"))]
             reads += [(source["port"], column) for column in [*_as_list(source.get("match") or source.get("match_other")), *summed]]
+            reads += [(source["port"], column) for column in source.get("where") or {}]
     total_of = rule.get("sum_of")
     if total_of is not None:
         # The column summed: its own 'column', or the one the rule fills, of the same name in that table.
@@ -538,6 +539,8 @@ def _reads(
         if across.get("sum_from") is not None and across["sum_from"] in frame.columns:
             sums += [value for value in frame[across["sum_from"]].unique(maintain_order=True).to_list() if isinstance(value, str)]
         reads += [(across["port"], column) for column in [across["heading_match"], *sums, *([across["weight"]] if across.get("weight") else [])]]
+        reads += [(own, column) for column in _as_list(across.get("match") or across.get("match_this"))]
+        reads += [(across["port"], column) for column in _as_list(across.get("match") or across.get("match_other"))]
     terms = rule.get("terms")
     if terms is not None:
         reads.append((own, terms["match"]))

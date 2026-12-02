@@ -4882,6 +4882,57 @@
                                 "required": true,
                                 "type": "string"
                               },
+                              "match": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": {
+                                  "default": null,
+                                  "enum": null,
+                                  "fields": null,
+                                  "items": null,
+                                  "non_empty": true,
+                                  "required": false,
+                                  "type": "string"
+                                },
+                                "non_empty": true,
+                                "required": false,
+                                "type": "array"
+                              },
+                              "match_other": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": {
+                                  "default": null,
+                                  "enum": null,
+                                  "fields": null,
+                                  "items": null,
+                                  "non_empty": true,
+                                  "required": false,
+                                  "type": "string"
+                                },
+                                "non_empty": true,
+                                "required": false,
+                                "type": "array"
+                              },
+                              "match_this": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": {
+                                  "default": null,
+                                  "enum": null,
+                                  "fields": null,
+                                  "items": null,
+                                  "non_empty": true,
+                                  "required": false,
+                                  "type": "string"
+                                },
+                                "non_empty": true,
+                                "required": false,
+                                "type": "array"
+                              },
                               "port": {
                                 "default": null,
                                 "enum": null,
@@ -5008,6 +5059,15 @@
                                 "non_empty": true,
                                 "required": true,
                                 "type": "string"
+                              },
+                              "where": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": null,
+                                "non_empty": false,
+                                "required": false,
+                                "type": "object"
                               }
                             },
                             "items": null,
@@ -5141,6 +5201,15 @@
                                 "non_empty": true,
                                 "required": true,
                                 "type": "string"
+                              },
+                              "where": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": null,
+                                "non_empty": false,
+                                "required": false,
+                                "type": "object"
                               }
                             },
                             "items": null,
@@ -5437,6 +5506,15 @@
                                 "non_empty": true,
                                 "required": true,
                                 "type": "string"
+                              },
+                              "where": {
+                                "default": null,
+                                "enum": null,
+                                "fields": null,
+                                "items": null,
+                                "non_empty": false,
+                                "required": false,
+                                "type": "object"
                               }
                             },
                             "items": null,
@@ -7179,6 +7257,57 @@
                           "required": true,
                           "type": "string"
                         },
+                        "match": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
+                          "non_empty": true,
+                          "required": false,
+                          "type": "array"
+                        },
+                        "match_other": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
+                          "non_empty": true,
+                          "required": false,
+                          "type": "array"
+                        },
+                        "match_this": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
+                          "non_empty": true,
+                          "required": false,
+                          "type": "array"
+                        },
                         "port": {
                           "default": null,
                           "enum": null,
@@ -7305,6 +7434,15 @@
                           "non_empty": true,
                           "required": true,
                           "type": "string"
+                        },
+                        "where": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": null,
+                          "non_empty": false,
+                          "required": false,
+                          "type": "object"
                         }
                       },
                       "items": null,
@@ -7438,6 +7576,15 @@
                           "non_empty": true,
                           "required": true,
                           "type": "string"
+                        },
+                        "where": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": null,
+                          "non_empty": false,
+                          "required": false,
+                          "type": "object"
                         }
                       },
                       "items": null,
@@ -7734,6 +7881,15 @@
                           "non_empty": true,
                           "required": true,
                           "type": "string"
+                        },
+                        "where": {
+                          "default": null,
+                          "enum": null,
+                          "fields": null,
+                          "items": null,
+                          "non_empty": false,
+                          "required": false,
+                          "type": "object"
                         }
                       },
                       "items": null,
