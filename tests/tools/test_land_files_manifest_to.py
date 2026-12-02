@@ -309,6 +309,8 @@ class TestS3:
         assert list(stored) == ["report.xlsx"]
         assert "a manifest is already there" in refused(files(inbox / "rates.csv"), delivery, manifest_to="s3://example-bucket/records/m.json")
 
+    # Windows refuses owner_only first, in its own words, before the address is looked at.
+    @pytest.mark.skipif(os.name == "nt", reason="owner_only is refused on Windows before the address is looked at")
     def test_owner_only_with_an_s3_manifest_to_is_refused(self, inbox: Path, delivery: Path) -> None:
         message = refused(files(inbox / "report.xlsx"), delivery, manifest_to="s3://example-bucket/records/m.json", permissions="owner_only")
         assert "who may open an object in a bucket" in message
