@@ -17,7 +17,7 @@ import io
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -165,6 +165,13 @@ def refuse_landed_folder(tool: str, folder: str, overwrite: bool, config: Mappin
             "landed before, perhaps the ones a month-end was built on. Name a new folder in 'land_to', such as one "
             "per period, or set overwrite: true to replace them"
         )
+    if there and not holds(tool, "land_to", folder, SETTINGS, config):
+        # get_api always writes landing.json before its manifest, so a manifest without one is another step's.
+        raise ConfigError(
+            f"{tool} refuses to land answers in '{folder}': its {MANIFEST} has no {SETTINGS} beside it, so get_api "
+            "did not write it; land_files may have landed files there. overwrite: true replaces only answers "
+            "get_api landed. Name another folder in 'land_to'"
+        )
 
 
 def land(
@@ -177,30 +184,90 @@ def land(
 ) -> None:
     """Write each answer as it came, then the settings, then the manifest, so a failure leaves no manifest."""
     remote = is_remote(folder)
-    old = _listed_before(folder, config) if config.get("overwrite") else []
-    # The manifest goes first, so no manifest ever lists a file that is being replaced.
-    for name in (MANIFEST, SETTINGS, *[name for name in old if name not in names]):
+    bodies = dict(zip(names, (answer.body for answer in answers)))
+    entries = {
+        name: manifest_entry(
+            request=answer.name,
+            source=answer.source,
+            method=answer.method,
+            status=answer.status,
+            received_at=answer.received_at,
+            size=len(answer.body),
+            sha256=hashlib.sha256(answer.body).hexdigest(),
+            rows=answer.rows,
+            page=answer.page,
+        )
+        for name, answer in zip(names, answers)
+    }
+    write_landing(
+        tool,
+        "land_to",
+        folder,
+        list(names),
+        lambda name, path: _write(tool, path, bodies[name], remote, config),
+        entries,
+        config,
+        settings=_json_bytes(settings),
+    )
+
+
+def manifest_entry(
+    *,
+    request: str | None,
+    source: str,
+    method: str | None,
+    status: int | None,
+    received_at: str,
+    size: int,
+    sha256: str,
+    rows: int | None,
+    page: int | None,
+) -> dict[str, Any]:
+    """One manifest entry, its fields in the order every landing writes them."""
+    entry = {
+        "request": request,
+        "source": source,
+        "method": method,
+        "status": status,
+        "received_at": received_at,
+        "bytes": size,
+        "sha256": sha256,
+        "rows": rows,
+        "page": page,
+    }
+    assert tuple(entry) == ENTRY_FIELDS
+    return entry
+
+
+def write_landing(
+    tool: str,
+    field: str,
+    folder: str,
+    names: Sequence[str],
+    put: Callable[[str, str], None],
+    entries: Mapping[str, Mapping[str, Any]],
+    config: Mapping[str, Any],
+    *,
+    manifest: str = MANIFEST,
+    settings: bytes | None = None,
+) -> None:
+    """Write a landing: each file, then the settings file if there is one, then the manifest last.
+
+    ``put(name, path)`` writes the file ``name`` at ``path``. The manifest goes first, so no manifest
+    ever lists a file being replaced. With 'overwrite' in ``config``, a file the old manifest listed
+    that this landing does not write goes too, so it does not linger. Shared by get_api and land_files.
+    """
+    remote = is_remote(folder)
+    old = _listed_before(tool, field, folder, manifest, config) if config.get("overwrite") else []
+    for name in (manifest, *([SETTINGS] if settings is not None else []), *[name for name in old if name not in names]):
         _remove(tool, joined(folder, name), remote, config)
     if not remote:
         Path(folder).mkdir(exist_ok=True)
-    for name, answer in zip(names, answers):
-        _write(tool, joined(folder, name), answer.body, remote, config)
-    _write(tool, joined(folder, SETTINGS), _json_bytes(settings), remote, config)
-    entries = {
-        name: {
-            "request": answer.name,
-            "source": answer.source,
-            "method": answer.method,
-            "status": answer.status,
-            "received_at": answer.received_at,
-            "bytes": len(answer.body),
-            "sha256": hashlib.sha256(answer.body).hexdigest(),
-            "rows": answer.rows,
-            "page": answer.page,
-        }
-        for name, answer in zip(names, answers)
-    }
-    _write(tool, joined(folder, MANIFEST), _json_bytes(entries), remote, config, atomic=True)
+    for name in names:
+        put(name, joined(folder, name))
+    if settings is not None:
+        _write(tool, joined(folder, SETTINGS), settings, remote, config)
+    _write(tool, joined(folder, manifest), _json_bytes(dict(entries)), remote, config, atomic=True)
 
 
 def landing_settings(method: str, file_format: str, records_at: str | None, requests: Sequence[tuple[str | None, bytes | None]]) -> dict[str, Any]:
@@ -241,20 +308,48 @@ def _remove(tool: str, path: str, remote: bool, config: Mapping[str, Any]) -> No
         Path(path).unlink(missing_ok=True)
 
 
-def _listed_before(folder: str, config: Mapping[str, Any]) -> list[str]:
-    """The files the manifest already in the folder lists, so a page no longer landed does not linger.
+def _listed_before(tool: str, field: str, folder: str, manifest: str, config: Mapping[str, Any]) -> list[str]:
+    """The files the manifest already in the folder lists, so a file no longer landed does not linger.
 
     A manifest that cannot be read lists nothing; only names that are plain file names are returned.
     """
-    path = joined(folder, MANIFEST)
-    try:
-        data = read_bytes("get_api", "land_to", path, config) if is_remote(folder) else Path(path).read_bytes()
-        listed = json.loads(data)
-    except (OSError, ValueError, ConfigError):
-        return []
+    listed = read_landed_json(tool, field, folder, manifest, config)
     if not isinstance(listed, dict):
         return []
-    return [name for name in listed if isinstance(name, str) and _plain_name(name)]
+    return [name for name in listed if isinstance(name, str) and _plain_name(name) and name != manifest]
+
+
+def read_landed_json(tool: str, field: str, folder: str, name: str, config: Mapping[str, Any]) -> Any:
+    """The JSON in the folder's file ``name``, or None when it is not there or cannot be read as JSON."""
+    path = joined(folder, name)
+    try:
+        data = read_bytes(tool, field, path, config) if is_remote(folder) else Path(path).read_bytes()
+        return json.loads(data)
+    except (OSError, ValueError, ConfigError):
+        return None
+
+
+def holds(tool: str, field: str, folder: str, name: str, config: Mapping[str, Any]) -> bool:
+    """Whether the folder, on this computer or in storage, holds a file called ``name``."""
+    path = joined(folder, name)
+    if is_remote(folder):
+        return stored_size(tool, field, path, config) is not None
+    return Path(path).exists()
+
+
+def put_file(tool: str, path: str, data: bytes, config: Mapping[str, Any]) -> None:
+    """Write ``data`` at ``path``, on this computer or in storage."""
+    _write(tool, path, data, is_remote(path), config)
+
+
+def get_file(tool: str, field: str, path: str, config: Mapping[str, Any]) -> bytes:
+    """The bytes at ``path``, on this computer or in storage."""
+    return read_bytes(tool, field, path, config) if is_remote(path) else Path(path).read_bytes()
+
+
+def remove_file(tool: str, path: str, config: Mapping[str, Any]) -> None:
+    """Remove the file at ``path``, on this computer or in storage, if it is there."""
+    _remove(tool, path, is_remote(path), config)
 
 
 def _plain_name(name: str) -> bool:

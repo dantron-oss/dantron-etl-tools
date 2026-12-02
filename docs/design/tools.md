@@ -1245,6 +1245,31 @@ time-only cell reads as that time on 1899-12-31. A test pins each case.
 them, so importing the package does not load them (findings G-17 / B-21). A missing fastexcel is refused
 with the name of the package to install. A test imports the package in a fresh interpreter and checks.
 
+## land_files
+
+**One kind of landing folder.** get_api lands a web API's answers; land_files lands every other file
+a run uses. Both write the same manifest, with the same fields, through one writer in
+`tools/_api_landing.py`, so one `read_json` with `key_column: file` reads either. For a hand-made
+file the fields that describe a request (`method`, `status`, `rows`, `page`) are null rather than
+left out: a reader stacking two manifests gets the same columns from both.
+
+**One manifest per writer, never merged.** A folder can hold get_api's answers and hand-made files,
+but each step keeps its own record. land_files tells its own manifest by its entries: every one has
+no method and no status, which get_api always records. A manifest it did not write is refused even
+with `overwrite: true`, and `manifest: files.json` gives the step a file of its own. Merging was
+rejected: a manifest with two writers cannot say which step a file came from, and a rerun of either
+would have to edit the other's record. The other way round, get_api's `overwrite` replaces only a
+manifest with its `landing.json` beside it, so a get_api rerun cannot remove landed files.
+
+**Read twice, then copied, then read back.** A file being saved while it is landed would land half
+written with a checksum that looks fine. Each source is read twice before anything is copied and
+refused if the reads differ; each copy is read back and compared with what was read. The files are
+held in memory between, as get_api holds its answers: hand-made files are small, and the check needs
+the bytes that were compared.
+
+**An output step, so a preview never lands.** get_api is a reader and lands during a preview; a
+land_files step is held back like every writer.
+
 ## package_files
 
 **It runs after the writers because they hand it their receipts.** A writer used to end a flow, so

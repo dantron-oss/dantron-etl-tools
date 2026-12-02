@@ -2,7 +2,7 @@
 
 # The tools
 
-41 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
+42 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
 
 The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <tool>`.
 
@@ -73,6 +73,7 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 
 | tool | what it does |
 |---|---|
+| [`land_files`](land_files.md) | Copy files byte for byte into a landing folder, with a manifest of each file's size and checksum. |
 | [`package_files`](package_files.md) | Put the files a run wrote into one deliverable folder and zip, checked, never replacing one already sent. |
 | [`post_api`](post_api.md) | Send rows to a web API as JSON with POST, one request per row or one for them all. |
 | [`publish_tables`](publish_tables.md) | Save several tables to a database together: all of them, or none if any fails. |

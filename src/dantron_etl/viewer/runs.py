@@ -260,7 +260,7 @@ def writes(spec: Pipeline, root: Path) -> tuple[Write, ...]:
             target = config["path"] if "://" in config["path"] else str(Path(root) / config["path"])
             found.append(Write(step_id, step.tool, "file", target, _detail(config, template, file=True), settings))
         elif isinstance(config.get("folder"), str):
-            target = str(Path(root) / config["folder"])
+            target = config["folder"] if "://" in config["folder"] else str(Path(root) / config["folder"])
             found.append(Write(step_id, step.tool, "folder", target, _detail(config, template, file=True), settings))
         elif isinstance(config.get("table"), str):
             target = _table_name(config.get("schema"), config["table"])
