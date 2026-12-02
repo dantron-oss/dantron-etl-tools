@@ -1103,6 +1103,48 @@ searched.
 filter. When it is right, `column_types` must list every column, so the empty table has the same
 columns as a full one.
 
+## post_api and put_api
+
+**Named by their verb, like get_api** (owner's ruling). Two tools, not one with a `method` setting:
+a POST adds and a PUT replaces, and they differ in what is safe to send twice. The shared work is in
+`tools/_send_api.py`; each tool file only names its method and its help. They are output tools, so
+a preview holds them back, and a real run's confirmation lists each as a 'web' write with its
+address.
+
+**A failed request stops the run by default** (owner's ruling). Requests already accepted cannot be
+taken back, so the refusal starts with how many were accepted and how many rows were not sent, and
+only then names the row, the status and the answer. `on_error: record` carries on and puts every
+failure on `responses`, with a note; an `assert_rows` on `responses` is how a flow checks it.
+
+**Everything checkable is checked before the first request.** Columns, types, placeholders, every
+body, the row count against `max_requests`, and the environment variables. A refusal half-way
+through a send is not a refusal; it is a partial send with a helpful message.
+
+**A POST is sent again only after 429 or 503.** Those two say the server did not take the request.
+After a 500, 502 or 504 the server may have acted, and a second POST could add a second record. A
+PUT leaves the same result however often it arrives, so it is sent again after those too. No answer
+at all (a timeout, a lost connection) is never sent again by either: it may have arrived.
+
+**No redirect is followed.** urllib turns a redirected POST into a GET without its body and reports
+success, and carries every header, the token included, to wherever it points. A redirect is a
+failed request naming where it pointed.
+
+**Values go as their exact text.** polars writes each value's JSON text a column at a time: a
+Decimal from its digits, never through a float, so 100.10 arrives as 100.10. A type JSON has no
+plain form for (list, struct, binary, duration) is refused rather than guessed at; nested bodies can
+come later as their own setting.
+
+**A placeholder fills the path or the query, never the host.** The host is what credentials are sent
+to, so the file must name it. Each value is encoded with nothing left safe, so 'A/B' stays one path
+segment. A null or blank value is refused: `invoices/` with nothing after it is another address.
+
+**`responses` names an address from `url_from` by the variable**, as `${INVOICES_API_URL}/invoices`.
+A run against a test service and a live one then read alike, and the worked examples, which call a
+server on a port chosen at random, can state their output exactly. A refusal names the real address.
+
+**An answer is cut after its secrets are hidden.** Hiding a token after cutting the text could leave
+the token's first characters at the cut.
+
 ## read_json
 
 **One reader for a JSON file, sharing get_api's code.** A file and a web answer hold the same JSON,

@@ -254,8 +254,8 @@ class TestEveryReaderAndWriterIsUnderstood:
         # these do; a new one must be added here on purpose, or given a setting _targets knows.
         # package_files is given its files through a port, from the writers before it in the same
         # pipeline, and its folder ends a run: no later pipeline reads a bundle. get_api reads from the
-        # web, never a file or table of the project.
-        assert touch_nothing == ["get_api", "list_to_rows", "package_files"]
+        # web, and post_api and put_api send to it, never a file or table of the project.
+        assert touch_nothing == ["get_api", "list_to_rows", "package_files", "post_api", "put_api"]
 
 
 class TestParameters:

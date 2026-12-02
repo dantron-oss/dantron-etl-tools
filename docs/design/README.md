@@ -146,6 +146,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [unpivot](tools.md#unpivot)
 - [read_csv](tools.md#read_csv)
 - [get_api](tools.md#get_api)
+- [post_api and put_api](tools.md#post_api-and-put_api)
 - [read_json](tools.md#read_json)
 - [read_excel](tools.md#read_excel)
 - [package_files](tools.md#package_files)

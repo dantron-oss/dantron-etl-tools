@@ -233,7 +233,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-39 tools, by category:
+41 tools, by category:
 
 | category | tools |
 |---|---|
@@ -243,7 +243,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
-| `output` | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
+| `output` | `package_files`, `post_api`, `publish_tables`, `put_api`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 "Preparation" selects among what is already there. "Transform" produces something that was not.
 
@@ -282,6 +282,13 @@ Capabilities that each replace a shape you would otherwise build badly:
   `auth: {kind: bearer, token_from: API_TOKEN}` or `header_from`. `column_types` reads text dates
   and figures, a `Decimal` exactly as the answer wrote it. Not a script that downloads a file for
   `read_csv`, whose request no step records.
+- **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
+  to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
+  each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of
+  them with `send: all_rows`; a `Decimal` goes as its exact digits. Every answer is a row on
+  `responses`. A failed request stops the run, saying first how many were already accepted;
+  `on_error: record` carries on, and an `assert_rows` on `responses` checks them. A preview never
+  sends. Not a script that posts a CSV, whose requests no step records.
 - **Records in a JSON file** (an export, a manifest, a saved API answer) — `read_json`, Alteryx's
   Input Data for JSON. It reads JSON as `get_api` does: `records_at`, dotted columns, lists kept as
   text, an exact `Decimal` from `column_types`. An object of objects keyed by name

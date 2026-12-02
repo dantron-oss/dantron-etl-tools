@@ -214,6 +214,29 @@ def _detail(config: Mapping[str, Any], template: Mapping[str, Any], *, file: boo
     return "; ".join(parts)
 
 
+def _web_address(config: Mapping[str, Any]) -> str:
+    """The address a sending step names, as the file writes it: an environment variable stands for its value."""
+    if isinstance(config.get("url"), str):
+        return config["url"]
+    path = config.get("url_path")
+    return f"${{{config['url_from']}}}" + (f"/{str(path).lstrip('/')}" if isinstance(path, str) else "")
+
+
+def _web_detail(config: Mapping[str, Any], template: Mapping[str, Any]) -> str:
+    """In plain words: how a sending step sends, what a failed request does, and what no rows does."""
+    send = _setting(config, template, "send")
+    parts = ["sends all rows in one request" if send == "all_rows" else "sends each row as its own request"]
+    on_error = _setting(config, template, "on_error")
+    if on_error == "record":
+        parts.append("records a failed request and carries on")
+    elif on_error == "stop":
+        parts.append("stops at the first failed request")
+    allow = _is_set(config, template, "allow_empty")
+    if allow is not None:
+        parts.append("sends nothing if there are no rows" if allow else "stops the run if there are no rows")
+    return "; ".join(parts)
+
+
 def _table_name(schema: Any, table: Any) -> str:
     return f"{schema}.{table}" if schema else str(table)
 
@@ -251,6 +274,8 @@ def writes(spec: Pipeline, root: Path) -> tuple[Write, ...]:
                 fields = dict(getattr(item_template, "fields", None) or {})
                 detail = _detail({**config, **item}, {**template, **fields}, file=False)
                 found.append(Write(step_id, step.tool, "table", target, detail, settings))
+        elif isinstance(config.get("url"), str) or isinstance(config.get("url_from"), str):
+            found.append(Write(step_id, step.tool, "web", _web_address(config), _web_detail(config, template), settings))
         else:
             found.append(Write(step_id, step.tool, "other", settings, "", settings))
     return tuple(found)
