@@ -30,7 +30,7 @@ from dantron_etl.tools.package_files import PackageFiles
 @pytest.fixture
 def made(tmp_path: Path) -> Path:
     (tmp_path / "out").mkdir()
-    (tmp_path / "out" / "pay_2026-11.csv").write_text("a,b\n1,2\n", encoding="utf8")
+    (tmp_path / "out" / "pay_2026-11.csv").write_bytes(b"a,b\n1,2\n")
     (tmp_path / "bundles").mkdir()
     return tmp_path
 
