@@ -3369,13 +3369,22 @@
                                   "required": false,
                                   "type": "boolean"
                                 },
+                                "template_cell": {
+                                  "default": null,
+                                  "enum": null,
+                                  "fields": null,
+                                  "items": null,
+                                  "non_empty": true,
+                                  "required": false,
+                                  "type": "string"
+                                },
                                 "where": {
                                   "default": null,
                                   "enum": null,
                                   "fields": null,
                                   "items": null,
                                   "non_empty": false,
-                                  "required": true,
+                                  "required": false,
                                   "type": "object"
                                 }
                               },
@@ -4789,6 +4798,23 @@
                 "required": false,
                 "type": "array"
               },
+              "clear": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
+                  "required": false,
+                  "type": "string"
+                },
+                "non_empty": true,
+                "required": false,
+                "type": "array"
+              },
               "first": {
                 "default": null,
                 "enum": null,
@@ -5250,13 +5276,22 @@
                             "required": false,
                             "type": "boolean"
                           },
+                          "template_cell": {
+                            "default": null,
+                            "enum": null,
+                            "fields": null,
+                            "items": null,
+                            "non_empty": true,
+                            "required": false,
+                            "type": "string"
+                          },
                           "where": {
                             "default": null,
                             "enum": null,
                             "fields": null,
                             "items": null,
                             "non_empty": false,
-                            "required": true,
+                            "required": false,
                             "type": "object"
                           }
                         },
@@ -6247,6 +6282,18 @@
                 "required": false,
                 "type": "object"
               },
+              "template_tab": {
+                "default": null,
+                "enum": [
+                  "replace",
+                  "fill"
+                ],
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "string"
+              },
               "title": {
                 "default": null,
                 "enum": null,
@@ -6438,6 +6485,19 @@
         "template": {
           "default": null,
           "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "template_formula_errors": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "keep",
+            "blank"
+          ],
           "fields": null,
           "items": null,
           "non_empty": false,

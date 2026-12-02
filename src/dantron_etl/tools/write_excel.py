@@ -10,6 +10,7 @@ Why: docs/design/tools.md#write_excel
 """
 
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -57,8 +58,37 @@ from ._workbook_examples import (
     styled_tab_example,
     template_example,
     total_under_table_example,
+    fill_template_example,
 )
-from ._workbook_file import empty_tab, kept_tabs, opened_once, refuse_names_in_use, save_stable, stored_results, template_tabs
+from ._workbook_file import (
+    BLANK,
+    KEEP,
+    REFUSE,
+    SavedError,
+    empty_tab,
+    kept_tabs,
+    opened_once,
+    refuse_names_in_use,
+    save_stable,
+    stored_results,
+    template_tabs,
+)
+from ._workbook_fill import (
+    Area,
+    TemplateView,
+    check_fill_tab,
+    clear_values,
+    cleared_areas,
+    fill_fields,
+    is_fill,
+    refuse_pivot_elsewhere,
+    template_cell_figures,
+    template_cell_refs,
+    template_view,
+    validate_fill_entries,
+    validate_template_cells,
+    written_areas,
+)
 from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_pivots import check_pivots, pivot_sources, pivots_field, point_pivots
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
@@ -345,6 +375,7 @@ class WriteExcel:
                             non_empty=True,
                             items=ConfigField(type="string", description="One column.", non_empty=True),
                         ),
+                        **fill_fields(),
                     }, tuple(TEXT_STYLES)),
                 ),
             ),
@@ -361,6 +392,14 @@ class WriteExcel:
                 description="With 'template': set true to write each formula on a template tab that stays as "
                 "the result the template last saved, a plain value.",
                 default=False,
+            ),
+            "template_formula_errors": ConfigField(
+                type="string",
+                description="With 'template_values_only': what to do with a formula whose saved result is an error, "
+                "such as #N/A. 'refuse' (left out) stops the run, naming the cell; 'keep' writes the error as the "
+                "cell's value; 'blank' leaves the cell empty.",
+                enum=(REFUSE, KEEP, BLANK),
+                default=REFUSE,
             ),
             "template": ConfigField(
                 type="string",
@@ -414,6 +453,7 @@ class WriteExcel:
             examples=(
                 plain_write_example(),
                 template_example(),
+                fill_template_example(),
                 laid_out_example(),
                 styled_tab_example(),
                 pack_with_cover_example(),
@@ -442,6 +482,29 @@ class WriteExcel:
                 "the template, or from nothing, so a tab the flow stops writing does not linger.",
                 "A file already at 'path', or a template tab that a sheet entry names, is refused "
                 "unless 'overwrite' is true.",
+                "'template_tab: fill' fills a template tab in place instead of replacing it: the tab must be in the "
+                "template, 'clear' empties the values of its ranges and keeps their styles, and the rows are written at "
+                "'at'. Every other cell, style, merged range, picture, chart, comment, conditional format, data "
+                "validation, filter and pivot on the tab stays. It needs no 'overwrite'.",
+                "A 'clear' range such as 'A2:H' runs to the tab's last used row; 'A2:H10' stops at row 10. Without "
+                "'clear', a row of last month's below this month's rows stays on the tab.",
+                "On a filled tab a written cell keeps the template's style and number format unless a rule sets one. A "
+                "date written into a cell whose format is General gets the date format. A null empties the cell.",
+                "A filled tab is refused, naming the cell, where a written cell would land on a template formula outside "
+                "'clear', a merged range, a template table or a pivot. A 'table' over a template filter is refused too.",
+                "The workbook is read and written again, which loses some things a tab can hold: text boxes and shapes, "
+                "form controls, sparklines and other newer features kept in an extension, pictures in the header or "
+                "footer, a background picture, switched-off error warnings, and formulas that spill. A tab to fill "
+                "holding one is refused, naming it. The printer's own settings are not kept; the page setup is.",
+                "On a filled tab, formulas stay formulas even with 'template_values_only': their saved results came "
+                "from last run's rows.",
+                "A 'refs' entry may name a template cell instead of a table: {name: prior, template_cell: \"'Ledger'!L2\"} "
+                "makes [prior] read ='Ledger'!$L$2, and the formula is checked against the figure the template last "
+                "saved there. The cell must be on a tab the step keeps or fills, outside what a fill writes or clears, "
+                "and hold a plain figure; a formula there is refused unless 'template_values_only' writes it as its figure.",
+                "'template_formula_errors' says what 'template_values_only' does with a formula whose saved result is an "
+                "error: 'refuse' (left out) stops the run, 'keep' writes the error, such as #N/A, as the cell's value, "
+                "and 'blank' leaves the cell empty. The run's note says how many, on which tabs.",
                 "A template tab that is replaced keeps its place among the other tabs.",
                 "The whole template is read into memory and written out again, not copied byte for "
                 "byte. Pivot tables, charts, named ranges and the values behind a pivot's filter "
@@ -821,6 +884,16 @@ class WriteExcel:
         require_output_folder("write_excel", path)
         template = config["template"]
         _refuse_template_settings(config)
+        # Read only when a setting asks about the template's tabs: a plain run opens the template once.
+        asks = _filled_entries(config) or template_cell_refs(_table_specs(config))
+        names = template_tabs(template) if asks and template is not None and Path(template).exists() else None
+        validate_fill_entries(config, names)
+        validate_template_cells(config, _table_specs(config), names)
+        if config.get("template_formula_errors", REFUSE) != REFUSE and not config.get("template_values_only"):
+            raise ConfigError(
+                f"write_excel was given 'template_formula_errors: {config['template_formula_errors']}' without "
+                f"'template_values_only'; it says what to do with an error a formula saved, when formulas are written as their results."
+            )
         if column is not None:
             if template is not None and fits(path, template):
                 raise ConfigError(
@@ -874,33 +947,10 @@ class WriteExcel:
 
         checked: set[frozenset[str]] = set()
         sources = pivot_sources(config["template"]) if config["template"] is not None else []
-        for book in books:
-            if _skipped(config, book):
-                continue
-            check_pivots(config, sources, {tab.sheet: _pivot_columns(tab) for tab in book.tabs})
-            written = frozenset(tab.sheet for tab in book.tabs)
-            if config["template_values_only"] and written not in checked:
-                # Refused here, before any workbook is written, not part way through the run.
-                stored_results(config["template"], kept_tabs(template_tabs(config["template"]), config.get("keep_template_tabs"), set(written)))
-                checked.add(written)
-            _refuse_empty_tabs(config, book)
-            for tab in book.tabs:
-                tables = _placed(tab)
-                refuse_overlaps(book.path, tab.sheet, tab.entry, tables, _width)
-                for table in tables:
-                    # The headings take a data row's place, and so does each row above them.
-                    limit = MAX_DATA_ROWS - (table.top - 1)
-                    if table.frame.height > limit:
-                        raise DataError(
-                            f"write_excel refuses the {table.frame.height:,} row(s) from port {table.spec['port']!r}, "
-                            f"bound for tab {tab.sheet!r} of '{Path(book.path).name}'; under its headings at row "
-                            f"{table.top} a tab holds {limit:,} row(s) (a worksheet holds at most "
-                            f"{MAX_SHEET_ROWS:,} rows in total). No workbook was written",
-                            offending=table.frame.head(0),
-                            total=table.frame.height,
-                        )
-            _refuse_tables_of_one_name(book)
-            _formulas_of(book, inputs)
+        with _template_view(config) as view:
+            for book in books:
+                if not _skipped(config, book):
+                    _validate_book(config, book, inputs, view, sources, checked)
 
         if config.get(FILE_NAME_FROM) is not None:
             written = [Path(book.path) for book in books if not _skipped(config, book)]
@@ -917,12 +967,13 @@ class WriteExcel:
         if config.get(FILE_NAME_FROM) is not None:
             with opened_once(config["path"], config["template"]) as book:
                 every_tab = [tab for planned in books for tab in planned.tabs]
-                refuse_names_in_use(book, _named_tabs(every_tab))
-                for sheet in dict.fromkeys(tab.sheet for tab in every_tab):
+                refuse_names_in_use(book, _named_tabs(every_tab), _filled(every_tab))
+                for sheet in dict.fromkeys(tab.sheet for tab in every_tab if not is_fill(tab.entry)):
                     empty_tab(book, sheet, replace=config["overwrite"])
             if config[CLEAR_MATCHING_FILES]:
                 clear(config["path"])
         files: list[tuple[str, str]] = []
+        notes: dict[str, None] = {}
         for planned in books:
             if _skipped(config, planned):
                 # Not written this run, so last run's file must not stand in for it.
@@ -930,9 +981,44 @@ class WriteExcel:
                     Path(planned.path).unlink()
                 files.append((planned.path, SKIPPED))
                 continue
-            _write_workbook(config, planned, inputs)
+            errors = _write_workbook(config, planned, inputs)
+            if errors:
+                notes[_errors_note(config["template_formula_errors"], errors)] = None
             files.append((planned.path, WRITTEN))
-        return Ports({WRITTEN_PORT: receipt(files)})
+        return Ports({WRITTEN_PORT: receipt(files)}, notes=list(notes))
+
+
+def _validate_book(
+    config: Mapping[str, Any], book: Book, inputs: Ports, view: TemplateView | None, sources: Sequence[Any], checked: set[frozenset[str]]
+) -> None:
+    """Refuse what one workbook cannot hold: its pivots, its template's formulas, its tabs, rows and formulas."""
+    check_pivots(config, sources, {tab.sheet: _pivot_columns(tab) for tab in book.tabs})
+    figures = _checked_template(config, book, view, sources) if view is not None else {}
+    written = frozenset(tab.sheet for tab in book.tabs)
+    if config["template_values_only"] and written not in checked:
+        # Refused here, before any workbook is written, not part way through the run.
+        stored_results(
+            config["template"], kept_tabs(template_tabs(config["template"]), config.get("keep_template_tabs"), set(written)), config["template_formula_errors"]
+        )
+        checked.add(written)
+    _refuse_empty_tabs(config, book)
+    for tab in book.tabs:
+        tables = _placed(tab)
+        refuse_overlaps(book.path, tab.sheet, tab.entry, tables, _width)
+        for table in tables:
+            # The headings take a data row's place, and so does each row above them.
+            limit = MAX_DATA_ROWS - (table.top - 1)
+            if table.frame.height > limit:
+                raise DataError(
+                    f"write_excel refuses the {table.frame.height:,} row(s) from port {table.spec['port']!r}, "
+                    f"bound for tab {tab.sheet!r} of '{Path(book.path).name}'; under its headings at row "
+                    f"{table.top} a tab holds {limit:,} row(s) (a worksheet holds at most "
+                    f"{MAX_SHEET_ROWS:,} rows in total). No workbook was written",
+                    offending=table.frame.head(0),
+                    total=table.frame.height,
+                )
+    _refuse_tables_of_one_name(book)
+    _formulas_of(book, inputs, figures)
 
 
 def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
@@ -994,11 +1080,12 @@ def _table_ports(config: Mapping[str, Any]) -> list[str]:
     return [spec["port"] for spec in _table_specs(config) if spec.get("kind") != "notes"]
 
 
-def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, list[Formula]]:
+def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame], template_cells: Mapping[str, tuple[str, float]]) -> dict[str, list[Formula]]:
     """Every formula cell in a workbook, by tab, each checked against the flow's figure.
 
     A table is found for 'sum_from' or 'sum_of' by its port; a port written to several tabs, one per
-    value, names no one table, and is refused there.
+    value, names no one table, and is refused there. `template_cells` gives each template cell a ref
+    names, with the figure the template saved in it.
     """
     placements: list[tuple[Mapping[str, Any], Placement]] = []
     for tab in book.tabs:
@@ -1030,7 +1117,7 @@ def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, li
                         f"write_excel was given {kind!r} port {source!r} on tab {placement.sheet!r}, which is written to "
                         f"{counts[source]} tabs of '{Path(book.path).name}', one per value; name a table written once."
                     )
-        cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables, frames))
+        cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables, frames, template_cells))
     return cells
 
 
@@ -1209,21 +1296,30 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
             )
 
 
-def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> None:
-    """Build one workbook from the template, or from nothing, write every tab, and save it to its path."""
-    formulas = _formulas_of(book, inputs)
+def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> dict[str, int]:
+    """Build one workbook from the template, or from nothing, write every tab, and save it to its path.
+
+    Returns, by template tab, how many formula errors 'template_formula_errors' kept or blanked."""
+    with _template_view(config) as view:
+        figures = _checked_template(config, book, view, ()) if view is not None else {}
+    formulas = _formulas_of(book, inputs, figures)
     saved_values: dict[str, dict[str, Any]] = {}
-    with opened_once(book.path, config["template"]) as workbook:
+    errors: dict[str, int] = {}
+    filled = _filled(book.tabs)
+    with opened_once(book.path, config["template"], rich_text=bool(filled)) as workbook:
         template_names = list(workbook.sheetnames) if config["template"] is not None else []
-        refuse_names_in_use(workbook, _named_tabs(book.tabs))
+        refuse_names_in_use(workbook, _named_tabs(book.tabs), filled)
         firsts = []
         for tab in book.tabs:
-            worksheet = empty_tab(workbook, tab.sheet, replace=config["overwrite"])
+            fill = is_fill(tab.entry)
+            worksheet = workbook[tab.sheet] if fill else empty_tab(workbook, tab.sheet, replace=config["overwrite"])
             if _left_out(tab):
                 # Left out entirely, so a template tab of that name does not linger with old figures.
                 workbook.remove(worksheet)
                 continue
-            write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs, text_styles(config))
+            if fill:
+                clear_values(worksheet, cleared_areas(worksheet, tab.entry))
+            write_planned_tab(worksheet, tab.entry, _placed(tab), _table_names(tab), inputs, text_styles(config), fill=fill)
             for formula in formulas.get(tab.sheet, ()):
                 cell = worksheet.cell(row=formula.row, column=formula.column)
                 cell.value = f"={formula.text}"
@@ -1236,14 +1332,67 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> Non
             if name not in written and name not in kept:
                 workbook.remove(workbook[name])
         if config["template_values_only"]:
-            for name, results in stored_results(config["template"], kept).items():
+            for name, results in stored_results(config["template"], kept, config["template_formula_errors"]).items():
                 for coordinate, value in results.items():
-                    workbook[name][coordinate].value = value
+                    cell = workbook[name][coordinate]
+                    cell.value = value
+                    if isinstance(value, SavedError):
+                        cell.data_type = "e"
+                    if value is None or isinstance(value, SavedError):
+                        errors[name] = errors.get(name, 0) + 1
         if config.get("pivots"):
             point_pivots(workbook, config, {tab.sheet: _pivot_range(tab) for tab in book.tabs if _pivot_columns(tab) is not None})
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
         save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
+    return errors
+
+
+def _errors_note(handling: str, errors: Mapping[str, int]) -> str:
+    """The note a run carries when 'template_formula_errors' kept or blanked an error: how many, and on which tabs."""
+    total = sum(errors.values())
+    where = ", ".join(f"{count} on tab {name!r}" for name, count in errors.items())
+    if handling == KEEP:
+        return f"write_excel kept {total} formula result(s) the template saved as an error, such as #N/A, as error values: {where}"
+    return f"write_excel left {total} formula cell(s) empty where the template saved an error, such as #N/A: {where}"
+
+
+def _filled(tabs: Sequence[Tab]) -> frozenset[str]:
+    """The tabs filled in place, not replaced: each one whose sheet entry says 'template_tab: fill'."""
+    return frozenset(tab.sheet for tab in tabs if is_fill(tab.entry))
+
+
+def _template_view(config: Mapping[str, Any]) -> AbstractContextManager[TemplateView | None]:
+    """The template, read for the checks, when a tab fills it in place or a ref names one of its cells; else None."""
+    template = config["template"]
+    if template is None or not (_filled_entries(config) or template_cell_refs(_table_specs(config))):
+        return nullcontext(None)
+    return template_view(template)
+
+
+def _filled_entries(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [entry for entry in config["sheets"] if is_fill(entry)]
+
+
+def _checked_template(config: Mapping[str, Any], book: Book, view: TemplateView, sources: Sequence[Any]) -> dict[str, tuple[str, float]]:
+    """Check each tab this workbook fills against its template tab, and find each template cell a ref names.
+
+    Returns each template cell, as a formula writes it, with the figure the template saved in it."""
+    filled: dict[str, list[Area]] = {}
+    for tab in book.tabs:
+        if not is_fill(tab.entry) or _left_out(tab):
+            continue
+        tables = _placed(tab)
+        written = written_areas(tab.entry, tables, _width)
+        cleared = cleared_areas(view.book[tab.sheet], tab.entry)
+        check_fill_tab(view, tab.sheet, tab.entry, written, cleared)
+        if _pivot_columns(tab) is not None:
+            refuse_pivot_elsewhere(sources, tab.sheet, tables[0].top, tables[0].left)
+        filled[tab.sheet] = [*written, *cleared]
+    kept = kept_tabs(view.book.sheetnames, config.get("keep_template_tabs"), {tab.sheet for tab in book.tabs})
+    return template_cell_figures(
+        view, template_cell_refs(_table_specs(config)), set(kept), filled, values_only=config["template_values_only"], workbook=Path(book.path).name
+    )
 
 
 def _pivot_columns(tab: Tab) -> list[str] | None:

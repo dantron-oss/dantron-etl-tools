@@ -32,6 +32,49 @@ def _template_setup() -> Iterator[None]:
     yield
 
 
+_FILLED_PATH: Final[str] = f"{SCRATCH_TOKEN}/partner_pack.xlsx"
+_FILL_TEMPLATE_PATH: Final[str] = f"{SCRATCH_TOKEN}/partner_template.xlsx"
+
+
+@contextmanager
+def _fill_setup() -> Iterator[None]:
+    """A partner's template: a Detail tab with bold headings, last month's rows, and a rate in I2."""
+    import openpyxl
+    from openpyxl.styles import Font
+
+    book = openpyxl.Workbook()
+    detail = book.active
+    detail.title = "Detail"
+    for column, heading in enumerate(("account", "region", "amount"), start=1):
+        detail.cell(row=1, column=column, value=heading).font = Font(bold=True)
+    for row, line in enumerate((("4000", "North", 1234.56), ("4000", "South", 99.0), ("1000", "North", 10.0)), start=2):
+        for column, value in enumerate(line, start=1):
+            detail.cell(row=row, column=column, value=value)
+    detail["I1"] = "Rate"
+    detail["I2"] = 0.2
+    book.save(scratch_path(_FILL_TEMPLATE_PATH))
+    book.close()
+    yield
+
+
+def fill_template_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="fill a partner's fixed template tab in place, keeping its own cells",
+        configuration={
+            "path": _FILLED_PATH,
+            "template": _FILL_TEMPLATE_PATH,
+            "sheets": [{"port": "detail", "sheet": "Detail", "template_tab": "fill", "clear": ["A2:H"]}],
+        },
+        explanation="The template's Detail tab holds last month's three rows and a rate in I2. 'clear' empties "
+        "A2:H down to the tab's last used row, so no old row lingers under this month's two. The rows are "
+        "written under the template's bold headings, and the rate in I1:I2 stays as it was. No 'overwrite' is "
+        "needed: the tab is meant to be filled.",
+        inputs=Ports({"detail": pl.DataFrame({"account": ["4000", "1000"], "region": ["North", "South"], "amount": [1234.56, -5.5]})}),
+        outputs=Ports({WRITTEN_PORT: receipt([(_FILLED_PATH, WRITTEN)])}),
+        setup=_fill_setup,
+    )
+
+
 def plain_write_example() -> WorkedExample:
     return WorkedExample(
         scenario="write two tables to a new workbook, one tab each",

@@ -354,6 +354,31 @@ is added when it is stored: 14 is stored as 14.71, as those libraries store it.
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
 
+### Filling a template tab
+
+Partners send fixed templates whose tabs hold their own cells, formulas, pictures, conditional
+formats, dropdowns and pivots around the rows a flow writes. Replacing such a tab whole loses all of
+that, so the owner approved filling it in place (2026-12-01): `template_tab: fill`, with `clear`
+naming the ranges whose values go first. He did not approve patching single cells of an existing
+file; the template is still only read, and each run builds the workbook from it again.
+
+The workbook is read and written again by openpyxl, not copied byte for byte. Measured on version
+3.1.5, a tab keeps its cells, styles, merged ranges, pictures (with Pillow, which reportlab already
+brings), charts, comments, conditional formats, data validations, filters, hyperlinks, protection,
+tables, page setup and defined names. It loses text boxes and shapes, form controls, anything in the
+tab's extension block (sparklines, newer data bars, dropdowns reading another tab), header and footer
+pictures, a background picture, switched-off error warnings, a saved sort, the metadata that makes a
+formula spill, and the printer driver's own settings. On a tab to fill each of these but the last is
+refused by name, since a fill promises to keep the tab; the printer settings are not something a
+reader sees, and the page setup itself is kept. A replaced or kept tab is not checked, as before.
+
+A written cell keeps the template's style, because that is the point of a fixed template. The one
+exception is a date written into a General cell: left alone it would show a count of days.
+
+A ref to a template cell is checked against the figure the template saved there. A cell holding a
+formula is refused, because its saved figure may come from last run's rows; once
+`template_values_only` writes it as that figure, the formula and the check agree, so it is allowed.
+
 ## filter
 
 **Two output ports, nothing dropped.** A filter that kept only matching rows would turn the rest into

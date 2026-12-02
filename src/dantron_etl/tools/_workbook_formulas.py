@@ -28,6 +28,7 @@ import polars as pl
 
 from ..authoring import ConfigError, ConfigField, DataError, ExpressionError, compile_for, parse_tree
 from ..column_types import DECLARED_TYPES
+from ._workbook_fill import template_cell_at
 
 #: The language's functions a formula may use, and the spreadsheet's name for each.
 _FUNCTIONS: Final[Mapping[str, str]] = {"round": "ROUND", "abs": "ABS", "least": "MIN", "greatest": "MAX"}
@@ -188,7 +189,8 @@ def formula_fields() -> dict[str, ConfigField]:
                     "refs": ConfigField(
                         type="array",
                         description="With 'value': names in the expression that stand for one cell of a table "
-                        "written in this workbook, such as a rate in a parameters table or another tab's total.",
+                        "written in this workbook, such as a rate in a parameters table or another tab's total, "
+                        "or for one cell of a template tab the step keeps.",
                         items=ConfigField(
                             type="object",
                             description="One name, and the cell it stands for.",
@@ -203,10 +205,16 @@ def formula_fields() -> dict[str, ConfigField]:
                                 "where": ConfigField(
                                     type="object",
                                     description="Column and value pairs picking exactly one row of that table, such as "
-                                    "{name: fee_rate} or {is_total: true}.",
-                                    required=True,
+                                    "{name: fee_rate} or {is_total: true}. Needed unless 'template_cell' is given.",
                                 ),
                                 "column": ConfigField(type="string", description="The column of that row. Left out with 'same_column'.", non_empty=True),
+                                "template_cell": ConfigField(
+                                    type="string",
+                                    description="Instead of a table: one cell of a template tab this step keeps or fills, "
+                                    "such as \"'Ledger'!L2\". The formula reads that cell, and is checked against the "
+                                    "figure the template last saved in it.",
+                                    non_empty=True,
+                                ),
                             },
                         ),
                     ),
@@ -420,6 +428,20 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
             if unused:
                 raise ConfigError(f"write_excel was given refs {', '.join(map(repr, unused))} in {where} that the value never reads; write [{unused[0]}] in it, or take the ref out.")
             for ref in rule.get("refs") or ():
+                if ref.get("template_cell") is not None:
+                    beside = [name for name in ("port", "column", "where", "same_column") if ref.get(name) not in (None, False)]
+                    if beside:
+                        raise ConfigError(
+                            f"write_excel was given a ref {ref['name']!r} in {where} with 'template_cell' and {beside[0]!r}; a "
+                            f"template cell is one cell already, so give it with the name alone."
+                        )
+                    template_cell_at(ref["template_cell"], f"the ref {ref['name']!r} in {where}")
+                    continue
+                if ref.get("where") is None:
+                    raise ConfigError(
+                        f"write_excel was given a ref {ref['name']!r} in {where} without a 'where' or a 'template_cell'; name the "
+                        f"column and value that pick its row, or the template cell."
+                    )
                 if ref.get("same_column"):
                     if ref.get("port") is not None or ref.get("column") is not None:
                         raise ConfigError(f"write_excel was given a ref {ref['name']!r} in {where} with 'same_column' and a 'port' or 'column'; a same-column ref is in this table, in the formula's own column.")
@@ -695,12 +717,17 @@ def validate_formula_columns(spec: Mapping[str, Any], written: pl.DataFrame) -> 
 
 
 def formula_cells(
-    table: Placement, spec: Mapping[str, Any], tables: Mapping[str, Placement], frames: Mapping[str, pl.DataFrame] | None = None
+    table: Placement,
+    spec: Mapping[str, Any],
+    tables: Mapping[str, Placement],
+    frames: Mapping[str, pl.DataFrame] | None = None,
+    template_cells: Mapping[str, tuple[str, float]] | None = None,
 ) -> list[Formula]:
     """Every formula cell of one table, each checked against the figure the flow gave it.
 
     `tables` holds every table in the workbook by port, for 'sum_from'; `frames` every port, for
-    'terms'. Refuses, naming the rows, a
+    'terms'; `template_cells` each template cell a ref names, as written and with its saved figure.
+    Refuses, naming the rows, a
     formula that would read an empty cell, divide by zero, total nothing, or give another figure.
     """
     cells: list[Formula] = []
@@ -724,7 +751,7 @@ def formula_cells(
         # Positions in `picked` of cells written blank on purpose, whose figure is empty.
         blanks: list[int] = []
         if rule.get("value") is not None:
-            texts, results = _row_formulas(table, rule, picked, tables)
+            texts, results = _row_formulas(table, rule, picked, tables, template_cells or {})
         elif rule.get("total") is not None:
             texts, results = _totals(table, rule, picked)
         elif rule.get("row_total") is not None:
@@ -768,8 +795,13 @@ def _picked_rows(table: Placement, rule: Mapping[str, Any]) -> list[int]:
     return table.frame[rule["when"]].fill_null(False).arg_true().to_list()
 
 
-def _row_formulas(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[str], pl.Series]:
-    refs = {ref["name"]: _referenced_cell(table, ref, tables, rule["column"]) for ref in rule.get("refs") or ()}
+def _row_formulas(
+    table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement], template_cells: Mapping[str, tuple[str, float]]
+) -> tuple[list[str], pl.Series]:
+    refs = {
+        ref["name"]: template_cells[ref["template_cell"]] if ref.get("template_cell") is not None else _referenced_cell(table, ref, tables, rule["column"])
+        for ref in rule.get("refs") or ()
+    }
     _, used, _ = parse_tree(rule["value"])
     columns = tuple(name for name in used if name not in refs)
     rows = table.written[picked]
