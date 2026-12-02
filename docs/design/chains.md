@@ -253,6 +253,12 @@ outright would leave a supported setting unusable in a chain; treating it as rea
 miss a hand-off and let it list files mid-write. A file it may read still shows among the chain's
 results.
 
+**A landing folder.** get_api's `land_to` and land_files' `folder` write a folder of files whose
+names are not all known before the run, so the folder is taken as every file in it, the pattern
+`<folder>/*`. `replay_from` reads it the same way, and a read of one file or a pattern inside it
+meets it as any pattern does. land_files' own sources come in rows from a step before it, which
+records its own read, so they are not counted again.
+
 ## Prefect
 
 **Decided.** The library never imports Prefect. A test already enforces this

@@ -7,8 +7,11 @@ capitals, and a table written without a schema matches the same table in any sch
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
 For the same reason, a list_files step given its patterns in rows ('patterns_from') is taken to read
 any file at all: its patterns are not known until it runs, so it must run after every pipeline in
-the chain that writes a file. A step that reads from the web, such as get_api, names no file or table
-of the project, so it touches nothing here.
+the chain that writes a file. A step that reads from the web, such as get_api, or sends to it, such as
+post_api and put_api, names no file or table of the project, so it touches nothing here, except a
+landing folder: get_api's 'land_to' and land_files' 'folder' write every file in the folder, and
+get_api's 'replay_from' reads every file in it. A read of a file or a pattern inside a landing folder,
+such as read_json of its manifest, meets the landing that writes it.
 
 Why: docs/design/chains.md#after-is-written-down-and-checked-against-the-hand-offs
 """
@@ -31,6 +34,11 @@ READER_CATEGORY = "input"
 # The settings that name a file or a table. A reader or writer with none of them touches nothing.
 _TARGET_FIELDS = frozenset({"path", "paths_matching", "patterns_from", "connection"})
 WRITER_CATEGORY = "output"
+# The settings that name a landing folder, by tool, and whether the step writes or reads the files in it.
+_LANDING_FOLDERS: dict[str, dict[str, str]] = {
+    "get_api": {"land_to": "writes", "replay_from": "reads"},
+    "land_files": {"folder": "writes"},
+}
 
 
 @dataclass(frozen=True)
@@ -93,6 +101,13 @@ def touches(spec: Pipeline, root: Path) -> tuple[tuple[Touch, ...], tuple[Touch,
     for step_id in spec.order():
         step = spec.step(step_id)
         tool = registry.get(step.tool)
+        if step.tool in _LANDING_FOLDERS:
+            # land_files' own sources come in rows, from a step before it that reads them.
+            for field, how in _LANDING_FOLDERS[step.tool].items():
+                folder = step.config.get(field)
+                if isinstance(folder, str) and folder:
+                    (written if how == "writes" else reads).append(Touch(step_id, step.tool, _folder(folder, root)))
+            continue
         category = tool.category
         if category not in (READER_CATEGORY, WRITER_CATEGORY):
             continue
@@ -156,6 +171,14 @@ def _file(written: str, root: Path, *, pattern: bool = False) -> Target:
     full = os.path.normpath(Path(root) / written)
     shown = full if Path(written).is_absolute() else Path(os.path.normpath(written)).as_posix()
     return Target("file", shown, full, pattern=pattern)
+
+
+def _folder(written: str, root: Path) -> Target:
+    """Every file in a landing folder, as a pattern: 'landed/2026-01/*'."""
+    if is_remote(written):
+        return _file(f"{written.rstrip('/')}/*", root, pattern=True)
+    found = _file(written, root)
+    return Target("file", f"{Path(found.shown).as_posix()}/*", os.path.join(found.where, "*"), pattern=True)
 
 
 def _table(connection: str, schema: Any, table: str) -> Target:

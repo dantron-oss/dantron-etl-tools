@@ -6,7 +6,7 @@
 - ``fixture_flow_sandbox``: a folder to run ``pipelines/fixture.yaml`` in, so its sinks never
   write into the checkout.
 - ``chain_project``: a project folder to build pipelines and chains in, for the chain tests.
-- ``api_server``: a web server on this computer answering fixed JSON, for the get_api tests. No test
+- ``api_server``: a web server on this computer answering fixed JSON, for the get_api, post_api and put_api tests. No test
   reaches the internet.
 
 Markers (registered in ``pyproject.toml``):
@@ -318,6 +318,7 @@ class ApiServer:
 
             do_GET = _reply  # noqa: N815 - the name http.server calls
             do_POST = _reply  # noqa: N815
+            do_PUT = _reply  # noqa: N815
 
             def log_message(self, *args: Any) -> None:
                 return

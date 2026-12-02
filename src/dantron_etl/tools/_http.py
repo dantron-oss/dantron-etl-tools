@@ -6,8 +6,8 @@ is shown in a message (its query values hidden), credentials read from environme
 refusals. A secret never appears in a message: every refusal is cleaned of the secret values before
 it is raised.
 
-Only a GET fetches data. The one other request is the POST that asks a token address for a token,
-under 'auth: {kind: oauth2_client_credentials}'.
+A GET fetches data, and so does a POST of JSON to an address that answers a query. The other POST
+asks a token address for a token, under 'auth: {kind: oauth2_client_credentials}'.
 
 Why: docs/design/tools.md#get_api
 """
@@ -282,14 +282,23 @@ class Secrets:
             text = text.replace(value, _HIDDEN)
         return text
 
+    def values(self) -> tuple[str, ...]:
+        """The secret values, to hide them before a body is cut to length."""
+        return tuple(self._values)
+
+    def found_in(self, data: bytes) -> bool:
+        """Whether any secret value appears in ``data``, as UTF-8 bytes, so it may not be saved anywhere."""
+        return any(value.encode("utf-8") in data for value in self._values)
+
 
 @dataclass(frozen=True)
 class Response:
-    """One answer: the address asked, its body, and its headers."""
+    """One answer: the address asked, its body, its headers, and its HTTP status."""
 
     url: str
     body: bytes
     headers: Message
+    status: int = 200
 
 
 class _Refused(Exception):
@@ -304,6 +313,18 @@ class _SamePlaceRedirect(urllib.request.HTTPRedirectHandler):
         if not same_place(req.full_url, target):
             raise _Refused(f"was redirected ({code}) from {shown(req.full_url)} to {shown(target)}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _NotFollowed(Exception):
+    """A redirect of a request that must not be sent again elsewhere, turned into a refusal outside urllib."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow no redirect: urllib would send a redirected POST again as a GET, without its body."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]  # noqa: ANN001, ANN201, PLR0913
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        raise _NotFollowed(f"was redirected ({code}) from {shown(req.full_url)} to {shown(target)}")
 
 
 class Client:
@@ -330,9 +351,16 @@ class Client:
         sent = {**headers, "Content-Type": "application/x-www-form-urlencoded"}
         return self._send(url, sent, data, what)
 
-    def _send(self, url: str, headers: Mapping[str, str], data: bytes | None, what: str) -> Response:
+    def post_json(self, url: str, body: bytes, headers: Mapping[str, str], what: str) -> Response:
+        """POST ``body``, JSON text as bytes, to ``url``: a request that reads data, such as a saved query."""
+        sent = {**headers, "Content-Type": "application/json"}
+        return self._send(url, sent, body, what, follow_redirects=False)
+
+    def _send(
+        self, url: str, headers: Mapping[str, str], data: bytes | None, what: str, *, follow_redirects: bool = True
+    ) -> Response:
         hostname = urllib.parse.urlsplit(url).hostname
-        handlers: list[urllib.request.BaseHandler] = [_SamePlaceRedirect()]
+        handlers: list[urllib.request.BaseHandler] = [_SamePlaceRedirect() if follow_redirects else _NoRedirect()]
         if hostname in LOCAL_HOSTS:
             handlers.append(urllib.request.ProxyHandler({}))
         opener = urllib.request.build_opener(*handlers)
@@ -342,9 +370,14 @@ class Client:
             request = urllib.request.Request(url, data=data, headers=sent, method="POST" if data is not None else "GET")
             try:
                 with opener.open(request, timeout=self.timeout) as answer:
-                    return Response(answer.geturl(), answer.read(), answer.headers)
+                    return Response(answer.geturl(), answer.read(), answer.headers, answer.status)
             except ToolError:
                 raise
+            except _NotFollowed as error:
+                raise self.refusal(
+                    f"{what} {error}. A query sent by POST is not followed to another address, because it would be "
+                    "sent again as a GET without its body. Give the address it was redirected to"
+                ) from None
             except _Refused as error:
                 raise self.refusal(
                     f"{what} {error}, another place; it is not followed, so credentials stay with the address named"
@@ -375,13 +408,21 @@ class Client:
             body = b""
         tries = f" after {attempts + 1} tries" if attempts else ""
         return self.refusal(
-            f"got HTTP {error.code} {error.reason} for {what} from {shown(url)}{tries}: {excerpt(body) or '(no body)'}"
+            f"got HTTP {error.code} {error.reason} for {what} from {shown(url)}{tries}: {excerpt(body, self.secrets) or '(no body)'}"
         )
 
 
-def excerpt(body: bytes) -> str:
-    """The start of a response body, as text, for a message."""
-    text = body[:BODY_SHOWN].decode("utf-8", errors="replace").replace("\r", " ").replace("\n", " ").strip()
+def excerpt(body: bytes, secrets: "Secrets | None" = None) -> str:
+    """The start of a response body, as text, for a message.
+
+    With ``secrets``, every secret value is hidden before the body is cut, so a secret that runs across
+    the cut cannot leave its first characters behind where cleaning the message would no longer see them.
+    """
+    longest = max((len(value.encode("utf-8")) for value in secrets.values()), default=0) if secrets else 0
+    text = body[:BODY_SHOWN + longest].decode("utf-8", errors="replace")
+    if secrets is not None:
+        text = secrets.clean(text)
+    text = text[:BODY_SHOWN].replace("\r", " ").replace("\n", " ").strip()
     return text + ("..." if len(body) > BODY_SHOWN else "")
 
 
@@ -458,7 +499,7 @@ def _oauth2_token(client: Client, auth: Mapping[str, Any]) -> str:
         document = json.loads(answer.body)
     except ValueError:
         raise client.refusal(
-            f"asked {shown(token_url)} for a token and the answer is not JSON: {excerpt(answer.body)}"
+            f"asked {shown(token_url)} for a token and the answer is not JSON: {excerpt(answer.body, client.secrets)}"
         ) from None
     token = document.get("access_token") if isinstance(document, dict) else None
     if not isinstance(token, str) or not token:
