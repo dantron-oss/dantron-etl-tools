@@ -7,6 +7,25 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-02
+
+A PDF title per document, date headings in workbooks, and side-by-side block titles.
+
+### Added
+
+- **A PDF table's title can come from a column.** `title_from: <column>` on a write_pdf table block
+  gives each document its own title. Every row of a document must hold the same value; an empty one
+  draws no title. The column is not drawn.
+- **Date headings in a workbook.** `date_headings: {format: "mmm yy"}` on a write_excel sheet entry
+  or block writes headings such as `2026-03-31` as real dates in that format, or only the listed
+  `columns`. The column keeps its name for every rule and formula.
+
+### Fixed
+
+- **A block beside the table, with its own title, is no longer refused next to the tab's title
+  rows.** A title row takes only the cell it is written in; a block or cell on that cell is still
+  refused.
+
 ## [0.19.3] - 2026-12-02
 
 Nested exact arithmetic no longer exhausts memory; number rules keep their places; wildcard keys in
@@ -1057,7 +1076,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...HEAD
+[0.19.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.0...v0.19.1

@@ -18,6 +18,7 @@ import polars as pl
 from ..authoring import ConfigError, DataError
 from ._workbook_cells import GENERAL, write_tab, write_text
 from ._workbook_columns import hide_columns
+from ._workbook_date_headings import write_date_headings
 from ._workbook_layout import lay_out_tab
 from ._workbook_place import Placed, cell_at, write_band
 from ._workbook_rules import column_formats, format_rules, resolve_rules
@@ -115,6 +116,8 @@ def write_planned_tab(
             blank.value = None
             if not spec.get("blank_headings_styled"):
                 blank.style = "Normal"
+        # After the labels and blank headings, which win over a date heading.
+        write_date_headings(worksheet, spec, written, table.top, table.left, table.labels)
         if spec.get("header_band") is not None:
             write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
         height = (spec.get("header") or {}).get("height")

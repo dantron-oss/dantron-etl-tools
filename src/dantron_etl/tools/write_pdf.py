@@ -53,7 +53,7 @@ _HEADING_SETTINGS: Final[tuple[str, ...]] = ("heading_labels", "heading_labels_f
 #: The settings only a table block reads.
 _TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "headings", "font_size", "formats", "row_styles", "cell_styles", "widths", "widths_fit", "drop_empty_columns",
-    "align", "position", *_HEADING_SETTINGS,
+    "align", "position", "title_from", *_HEADING_SETTINGS,
 )
 _ALIGNS: Final[tuple[str, ...]] = ("left", "center", "right")
 _LOGO_HEIGHT: Final[float] = 0.75
@@ -192,9 +192,15 @@ class WritePdf:
                         "kind": ConfigField(type="string", description="'table' or 'text'.", required=True, enum=_KINDS),
                         "port": ConfigField(type="string", description="The port whose rows it draws.", required=True, non_empty=True),
                         "title": ConfigField(type="string", description="A heading drawn above the block."),
+                        "title_from": ConfigField(
+                            type="string",
+                            description="With 'table', instead of 'title': a text column holding each document's title. "
+                            "Every row of a document holds one value there; empty means no title. The column is not drawn.",
+                            non_empty=True,
+                        ),
                         "title_style": ConfigField(
                             type="object",
-                            description="With 'title': how the title looks. Left out, 12 points and bold.",
+                            description="With 'title' or 'title_from': how the title looks. Left out, 12 points and bold.",
                             fields={
                                 "size": ConfigField(type="number", description="Its size in points. Left out, 12."),
                                 "bold": ConfigField(type="boolean", description="Bold. Left out, true."),
@@ -336,7 +342,7 @@ class WritePdf:
                 "paragraphs of a 'text' port. The PDF only draws: every figure, rate and total comes "
                 "from a port."
             ),
-            examples=(_invoice_example(), _quarters_example()),
+            examples=(_invoice_example(), _quarters_example(), _titles_example()),
             notes=(
                 OWNER_ONLY_NOTE,
                 "A number column is written as its 'formats' rule says: decimal places, digits grouped "
@@ -375,6 +381,11 @@ class WritePdf:
                 "'blank_headings' leaves a column's heading cell empty. 'heading_style' sets the heading row's "
                 "'bold', 'size' and 'line_below'; each left out keeps the usual look: bold, with a line under it. "
                 "'title_style' sets a title's 'size' and 'bold'; left out, 12 points and bold.",
+                "'title_from' on a table block takes the title from a text column of its port, so each document "
+                "can have its own, such as 'Partner A Calculation'. Every row of one document must hold the same "
+                "value there, or the run stops, naming the document and the values. An empty value, null or blank, "
+                "draws no title on that document. The column is not drawn in the table. 'title_style' applies to "
+                "it; 'title' and 'title_from' together are refused.",
                 "Dates are written YYYY-MM-DD. A true/false column is refused unless it only picks rows "
                 "for 'row_styles', where it is not drawn.",
                 "To lay out a grid of lines by period, make it with cross_tab first and draw the wide "
@@ -465,8 +476,18 @@ class WritePdf:
                         f"write_pdf was given {', '.join(map(repr, stray))} on {where}, which has 'headings: false'; they change "
                         f"the heading row, which that leaves out."
                     )
-            if block.get("title_style") is not None and not block.get("title"):
-                raise ConfigError(f"write_pdf was given 'title_style' on {where}, which has no 'title' to style; give 'title', or leave 'title_style' out.")
+            if block.get("title") is not None and block.get("title_from") is not None:
+                raise ConfigError(f"write_pdf was given both 'title' and 'title_from' on {where}; a block has one title. Keep one.")
+            if block.get("title_from") is not None and block["title_from"] == column:
+                raise ConfigError(
+                    f"write_pdf was given 'title_from' {column!r} on {where}, which is 'file_name_from' and so not in a "
+                    f"document's rows; copy it to another column with a formula step, and name that."
+                )
+            if block.get("title_style") is not None and not block.get("title") and block.get("title_from") is None:
+                raise ConfigError(
+                    f"write_pdf was given 'title_style' on {where}, which has no 'title' or 'title_from' to style; give one, "
+                    f"or leave 'title_style' out."
+                )
             for name, size in (
                 ("font_size", block.get("font_size")),
                 ("heading_style: size", (block.get("heading_style") or {}).get("size")),
@@ -734,8 +755,9 @@ def _block(block: Mapping[str, Any], frame: pl.DataFrame, labels: pl.DataFrame |
     from reportlab.platypus import Spacer
 
     flowables: list[Any] = []
-    if block.get("title"):
-        flowables.append(_title(block))
+    title = _title_text(block, frame, where) if block.get("title_from") is not None else block.get("title")
+    if title:
+        flowables.append(_title(title, block.get("title_style")))
     if block["kind"] == "text":
         require_columns(frame, ["text"], "blocks", block["port"])
         styles = frame["style"].to_list() if "style" in frame.columns else [None] * frame.height
@@ -749,21 +771,46 @@ def _block(block: Mapping[str, Any], frame: pl.DataFrame, labels: pl.DataFrame |
     return flowables
 
 
-def _title(block: Mapping[str, Any]) -> Any:
+def _title_text(block: Mapping[str, Any], frame: pl.DataFrame, where: str) -> str | None:
+    """This document's title from its 'title_from' column: the one value its rows hold, or None when
+    that value is null or blank. Rows holding more than one value are refused, naming the values."""
+    column = _title_column(block, frame, where)
+    values = frame[column].unique(maintain_order=True).to_list()
+    if len(values) > 1:
+        raise DataError(
+            f"write_pdf was given 'title_from' {column!r} in {where}, whose rows hold {len(values)} titles: "
+            f"{', '.join(map(repr, values))}. A document has one title; give every row of it the same value",
+            offending=frame,
+            total=frame.height,
+        )
+    if not values or values[0] is None or not values[0].strip():
+        return None
+    return str(values[0])
+
+
+def _title_column(block: Mapping[str, Any], frame: pl.DataFrame, where: str) -> str:
+    """The 'title_from' column, refused unless the port has it, as text."""
+    column = str(block["title_from"])
+    require_columns(frame, [column], "title_from", block["port"])
+    if frame.schema[column] != pl.String:
+        raise ConfigError(f"write_pdf needs 'title_from' column {column!r} in {where} to hold text; it holds {frame.schema[column]}")
+    return column
+
+
+def _title(text: str, look: Mapping[str, Any] | None) -> Any:
     """A block's title: 12 points and bold, unless 'title_style' says otherwise."""
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Paragraph
     from xml.sax.saxutils import escape
 
-    look = block.get("title_style")
     if not look:
-        return _paragraph(block["title"], "h2")
+        return _paragraph(text, "h2")
     plain = _styles()["h2"]
     size = look.get("size") or plain.fontSize
     style = ParagraphStyle(
         "title", parent=plain, fontName="Helvetica" if look.get("bold") is False else "Helvetica-Bold", fontSize=size, leading=size * 1.25
     )
-    return Paragraph(escape(block["title"]), style)
+    return Paragraph(escape(text), style)
 
 
 def _cells(
@@ -781,7 +828,9 @@ def _cells(
     for column in when:
         if frame.schema[column] != pl.Boolean:
             raise ConfigError(f"write_pdf needs 'when' column {column!r} in {where} to be true/false; it holds {frame.schema[column]}")
-    drawn = frame.drop(when)
+    title = [_title_column(block, frame, where)] if block.get("title_from") is not None else []
+    # The title column is not drawn; a 'when' column of the same name is refused above as not text.
+    drawn = frame.drop([*when, *title])
     named = {
         field: [rule["column"] for rule in block.get(field) or () if rule.get("column") is not None]
         for field in ("formats", "cell_styles", "widths", "drop_empty_columns", "heading_labels", "align")
@@ -1090,6 +1139,32 @@ def _quarters_example() -> WorkedExample:
                 )
             }
         ),
+    )
+
+
+_TITLES_PATH: Final[str] = f"{SCRATCH_TOKEN}/calculation_*.pdf"
+
+
+def _titles_example() -> WorkedExample:
+    lines = pl.DataFrame(
+        {
+            "document": ["A-1", "A-1", "B-2"],
+            "heading": ["Partner A Calculation", "Partner A Calculation", "Calculation"],
+            "line": ["Revenue", "Share", "Revenue"],
+            "amount": [1234.56, 370.37, 1000.0],
+        }
+    )
+    return WorkedExample(
+        scenario="a table whose title changes from one document to the next",
+        configuration={
+            "path": _TITLES_PATH,
+            FILE_NAME_FROM: "document",
+            "blocks": [{"kind": "table", "port": "lines", "title_from": "heading", "formats": [{"column": "amount", "decimals": 2}]}],
+        },
+        explanation="calculation_A-1.pdf has the title 'Partner A Calculation' over its two lines, and calculation_B-2.pdf "
+        "has 'Calculation' over its one. The 'heading' column is not drawn in the table.",
+        inputs=Ports({"lines": lines}),
+        outputs=Ports({WRITTEN_PORT: receipt([(_TITLES_PATH.replace("*", "A-1"), WRITTEN), (_TITLES_PATH.replace("*", "B-2"), WRITTEN)])}),
     )
 
 
