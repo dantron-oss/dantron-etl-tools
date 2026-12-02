@@ -53,7 +53,7 @@ _KINDS: Final[tuple[str, ...]] = (
 #: The kinds over the rows of another table that match this row's keys, and the spreadsheet function each writes.
 _MATCHED_FUNCTIONS: Final[Mapping[str, str]] = {"sum_from": "SUMIFS", "average_from": "AVERAGEIFS", "count_from": "COUNTIFS"}
 #: Of those kinds, the ones whose columns are checked as soon as the frames are known, whatever their rows.
-_MATCHED_CHECKED_EARLY: Final[tuple[str, ...]] = ("count_from",)
+_MATCHED_CHECKED_EARLY: Final[tuple[str, ...]] = ("sum_from", "average_from", "count_from")
 #: What a weighted 'across' does where the weights add up to 0.
 _ZERO_WEIGHT: Final[tuple[str, ...]] = ("refuse", "blank")
 #: Within this of the flow's figure a formula's result counts as the same, unless 'formula_tolerance' says otherwise.
@@ -1078,7 +1078,8 @@ def _matched_columns(kind: str, source: Mapping[str, Any], here: pl.DataFrame, t
 
 
 def validate_matched_columns(spec: Mapping[str, Any], written: pl.DataFrame, others: Mapping[str, pl.DataFrame]) -> None:
-    """Refuse a 'count_from' whose columns cannot work, from the columns alone, so no rows and many rows are refused alike.
+    """Refuse a 'sum_from', 'average_from' or 'count_from' whose columns cannot work, from the columns alone,
+    so no rows and many rows are refused alike.
 
     `written` is this table as written; `others` each table port's columns as written. A port not
     there is refused where the formulas are worked out.

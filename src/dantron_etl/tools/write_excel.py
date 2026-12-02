@@ -1405,6 +1405,10 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
         if spec.get("kind") != "notes":
             frame = _as_written(config, spec, inputs[spec["port"]], keep_when=True)
             others.setdefault(spec["port"], frame if spec.get("kind") == "fields" else written_columns(spec, frame))
+    # A port written one tab per value is not one table to match against; that is refused later, in its own words.
+    for spec in _table_specs(config):
+        if spec.get("sheet_name_from") is not None:
+            others.pop(spec["port"], None)
     for spec in _table_specs(config):
         frame = _as_written(config, spec, inputs[spec["port"]], keep_when=True)
         if spec.get("kind") == "notes":

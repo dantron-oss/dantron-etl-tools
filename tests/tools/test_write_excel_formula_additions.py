@@ -989,6 +989,16 @@ class TestCountFrom:
         assert words in message and "'count_from'" in message
         assert not (tmp_path / "a.xlsx").exists()
 
+    @pytest.mark.parametrize("height", [0, 3], ids=["no_rows", "rows"])
+    @pytest.mark.parametrize("kind", ["sum_from", "average_from"])
+    def test_a_sum_or_average_whose_keys_cannot_match_is_refused_with_no_rows_as_with_many(self, tmp_path: Path, kind: str, height: int) -> None:
+        rule = {"column": "lines", kind: {"port": "ledger", "column": "amount", "match": ["partner"]}}
+        ledger = LEDGER.with_columns(pl.Series("partner", [1, 2, 1, 3]))
+        frames = {"counted": COUNTED.with_columns(pl.col("lines").cast(pl.Float64)).head(height), "ledger": ledger}
+        message = refusal(ConfigError, frames, counted_config(tmp_path / "a.xlsx", rule, {"allow_empty": True}))
+        assert "which hold String here and Int64" in message and repr(kind) in message
+        assert not (tmp_path / "a.xlsx").exists()
+
     def test_when_puts_the_count_only_on_the_rows_it_picks(self, tmp_path: Path) -> None:
         path = tmp_path / "a.xlsx"
         counted = COUNTED.with_columns(pl.Series("is_counted", [True, False, True]), pl.Series("lines", [2, 7, 0]))
