@@ -571,4 +571,7 @@ def _terms_reads(terms: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], o
 
 
 def _as_list(value: Any) -> list[str]:
-    return list(value) if value is not None else []
+    """A setting naming columns as a list, or a lookup's one column as text, as a list of names."""
+    if value is None:
+        return []
+    return [value] if isinstance(value, str) else list(value)

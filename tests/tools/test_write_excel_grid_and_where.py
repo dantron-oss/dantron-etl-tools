@@ -473,3 +473,20 @@ class TestWhere:
         message = refusal(DataError, {"summary": summary, "ledger": ledger}, config)
         assert "column 'code' of port 'ledger'" in message and "'Y.xlsx'" in message
         assert list(tmp_path.iterdir()) == []
+
+
+def test_a_lookup_key_left_out_of_one_workbook_is_refused_naming_it(tmp_path: Path) -> None:
+    """A lookup's 'match' is one column name, read whole, not letter by letter."""
+    ledger = pl.DataFrame({"book": ["X", "Y"], "code": ["c1", None], "amount": [1.0, 2.0]})
+    summary = pl.DataFrame({"book": ["X", "Y"], "code": ["c1", "c1"], "amount": [1.0, 0.0]})
+    config = {
+        "path": str(tmp_path / "*.xlsx"),
+        "file_name_from": "book",
+        "sheets": [
+            {"port": "summary", "sheet": "Summary", "formulas": [{"column": "amount", "lookup": {"port": "ledger", "match": "code", "column": "amount", "default_number": 0}}]},
+            {"port": "ledger", "sheet": "Ledger", "drop_empty_columns": [{"column": "code"}]},
+        ],
+    }
+    message = refusal(DataError, {"summary": summary, "ledger": ledger}, config)
+    assert "column 'code' of port 'ledger'" in message and "'Y.xlsx'" in message
+    assert list(tmp_path.iterdir()) == []
