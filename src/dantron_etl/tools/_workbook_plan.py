@@ -2,7 +2,7 @@
 
 One sheet entry is one tab, or one tab per value of a column ('sheet_name_from'). One step is one
 workbook, or one workbook per value of a column ('file_name_from'), each sheet entry's port giving
-that workbook its rows. Every name is worked out, and refused if a workbook cannot hold it, before
+that workbook its rows, or one workbook named by the one row of 'file_name_port'. Every name is worked out, and refused if a workbook cannot hold it, before
 anything is written.
 
 Why: docs/design/tools.md#write_excel
@@ -16,7 +16,7 @@ from typing import Any, Final
 import polars as pl
 
 from ..authoring import ConfigError, DataError, require_columns
-from ._per_value import FILE_NAME_FROM, name_key, named, split
+from ._per_value import FILE_NAME_FROM, FILE_NAME_PORT, name_key, named, one_file_name, split
 from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
 from ._workbook_columns import label_frames, settle_columns
 
@@ -55,6 +55,14 @@ def plan(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> list[
     books: list[tuple[str, dict[str, pl.DataFrame], str | None]]
     if column is None:
         books = [(config["path"], {port: frames[port] for port in table_ports(config)}, None)]
+    elif config.get(FILE_NAME_PORT) is not None:
+        # One workbook, named by the naming port's one row. No other port is split by the column, and
+        # the naming port, written as a tab too, leaves the column out as a split port does.
+        naming = config[FILE_NAME_PORT]
+        value = one_file_name("write_excel", frames[naming], column, naming)
+        rows = {port: frames[port].drop(column) if port == naming else frames[port] for port in table_ports(config)}
+        books = [(named(config["path"], value), rows, None)]
+        column = None
     else:
         books = list(_per_file(config, frames, column))
     planned = []

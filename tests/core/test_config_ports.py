@@ -1007,7 +1007,7 @@ class TestTwoStepsOfOneConfigDerivedTool:
 #:
 #: ``get_api`` reads a plan port only with ``requests_from``, and a body port only with ``body_from``.
 #: Its coverage is in ``tests/tools/test_get_api_plan.py`` and ``tests/tools/test_get_api_post_csv.py``.
-SHIPPED_TOOLS_THAT_DERIVE_THEIR_PORTS: frozenset[str] = frozenset({"write_excel", "publish_tables", "read_table", "package_files", "write_pdf", "list_files", "get_api"})
+SHIPPED_TOOLS_THAT_DERIVE_THEIR_PORTS: frozenset[str] = frozenset({"write_excel", "publish_tables", "read_table", "package_files", "write_pdf", "list_files", "get_api", "write_csv"})
 
 
 class TestTheShippedCatalogIsCheckedNotExcused:

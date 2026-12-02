@@ -50,6 +50,7 @@ from ._api_landing import (
     remove_file,
     write_landing,
 )
+from ._files import MAKE_FOLDERS, make_folders_field, refuse_a_file_in_the_way
 from ._per_value import name_key, refuse_unsafe_file_names
 from ._s3 import S3_ENCRYPTION, S3_KMS_KEY_ID
 from ._storage import (
@@ -115,6 +116,7 @@ class LandFiles:
                 description="Set true to land nothing when 'files' lists no file. Left out, that stops the run.",
                 default=False,
             ),
+            MAKE_FOLDERS: make_folders_field("folder"),
             **storage_settings(writes=True),
         }
 
@@ -158,6 +160,8 @@ class LandFiles:
                 "looks like a quiet month even when a step upstream failed. With it, the manifest lists "
                 "nothing.",
                 "A preview never lands: land_files is an output step, so a preview holds it back.",
+                "The folder is made when the folder it goes in exists. With make_folders: true, every missing "
+                "folder above it is made too, after every check has passed, just before the first file is copied.",
                 "A source may be an 's3://' address, as list_files gives one, and the folder may be one too.",
                 *STORAGE_WRITE_NOTES,
             ),
@@ -167,6 +171,8 @@ class LandFiles:
                 "overwrite": "Set true while trying a flow out, or a second run is refused for the manifest the "
                 "first one wrote.",
                 "allow_empty": "Set true where no file is a normal outcome, such as an inbox with nothing new.",
+                MAKE_FOLDERS: "Set it when the folder above 'folder' may be missing, such as 'landed/2026-01/' on "
+                "a period's first run.",
                 **storage_field_help(writes=True),
             },
         )
@@ -364,10 +370,12 @@ def _check_folder(names: Sequence[str], named: pl.DataFrame, config: Mapping[str
         if place.exists() and not place.is_dir():
             raise ConfigError(f"{_TOOL} cannot land files in '{folder}': it is a file, not a folder")
         if not place.exists():
-            if not place.parent.is_dir():
+            if config.get(MAKE_FOLDERS):
+                refuse_a_file_in_the_way(_TOOL, "folder", folder, place.parent)
+            elif not place.parent.is_dir():
                 raise ConfigError(
                     f"{_TOOL} cannot land files in '{folder}': the folder '{place.parent}' it goes in does not "
-                    "exist. Create it first, or change config field 'folder'"
+                    f"exist. Create it first, or change config field 'folder', or add '{MAKE_FOLDERS}: true' to make it"
                 )
             return
     if manifest.casefold() == MANIFEST and holds(_TOOL, "folder", folder, SETTINGS, config):

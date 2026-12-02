@@ -1,9 +1,12 @@
-"""Writing one file per value of a column, shared by write_csv and write_excel.
+"""Writing one file per value of a column, shared by write_csv, write_excel and write_pdf.
 
 The step's ``path`` holds one ``*``, such as ``out/regions/*.xlsx``, and each value of the column in
 ``file_name_from`` takes its place. Everything that could stop the write is checked before any file is
 written or removed: each value as a file name, two values naming one file, each file's rows, and the
 files already in the folder.
+
+With ``file_name_port`` the column is read from that port alone, which must hold one row, and the step
+writes one file named by its value. The other ports are written whole, and need not carry the column.
 
 Why: docs/design/tools.md#one-file-per-value
 """
@@ -18,10 +21,11 @@ from typing import Any, Final
 import polars as pl
 
 from ..authoring import ConfigError, ConfigField, DataError, require_columns
-from ._files import LOCK_FILE_START
+from ._files import LOCK_FILE_START, MAKE_FOLDERS, refuse_a_file_in_the_way
 from ._storage import delete_objects, is_remote, objects_in_folder
 
 FILE_NAME_FROM: Final[str] = "file_name_from"
+FILE_NAME_PORT: Final[str] = "file_name_port"
 CLEAR_MATCHING_FILES: Final[str] = "clear_matching_files"
 EXCEPT_MATCHING: Final[str] = "except_matching"
 
@@ -47,6 +51,84 @@ _DEVICE_NAMES: Final[frozenset[str]] = frozenset(
 )
 #: The longest name a value may give, leaving room for the folder and ending on any computer.
 MAX_NAME: Final[int] = 200
+
+
+#: The note each writer's help gives 'file_name_port'.
+FILE_NAME_PORT_NOTE: Final[str] = (
+    "file_name_port names a port holding exactly one row, such as a period's one row; its 'file_name_from' "
+    "column names the one file the step writes, in place of the '*' in 'path'. The other ports are written "
+    "whole and need not carry that column. Zero rows or several are refused before anything is written. The "
+    "name is checked as each name of file_name_from is, and the folder too: except_matching, "
+    "clear_matching_files, a matching file this run does not write, and overwrite."
+)
+#: The field help each writer gives 'file_name_port'.
+FILE_NAME_PORT_HELP: Final[str] = (
+    "Set it to name one file after a value the rows do not carry, such as path 'out/ledger_*.csv' with "
+    "file_name_from 'file_name' and file_name_port 'period', a port of one row."
+)
+
+
+def file_name_port_field() -> ConfigField:
+    """The 'file_name_port' setting, the same on every writer that takes 'file_name_from'."""
+    return ConfigField(
+        type="string",
+        description="With 'file_name_from': a port of exactly one row whose 'file_name_from' column names the one "
+        "file this step writes. The other ports need not carry the column. Left out, the column is read from the "
+        "rows written, one file per value.",
+        non_empty=True,
+    )
+
+
+def check_file_name_port(tool: str, config: Mapping[str, Any], written_ports: Sequence[str] | None = None) -> None:
+    """Refuse 'file_name_port' without 'file_name_from', and, where ``written_ports`` is given, one of them.
+
+    write_csv and write_pdf read the name from a port of its own, so it may not be a port they write.
+    write_excel may write the naming port as a tab too, so it passes None.
+    """
+    port = config.get(FILE_NAME_PORT)
+    if port is None:
+        return
+    if config.get(FILE_NAME_FROM) is None:
+        raise ConfigError(
+            f"config field '{FILE_NAME_PORT}' names port {port!r}, but '{FILE_NAME_FROM}' names no column. Give the "
+            f"column of {port!r} whose one value names the file, such as '{FILE_NAME_FROM}: file_name'"
+        )
+    if written_ports is not None and port in written_ports:
+        raise ConfigError(
+            f"config field '{FILE_NAME_PORT}' names port {port!r}, which {tool} also writes. The name comes from a "
+            f"port of one row of its own; connect it to a port such as 'file_name'"
+        )
+
+
+def one_file_name(tool: str, frame: pl.DataFrame, column: str, port: str) -> str:
+    """The value of ``column`` in the one row of ``port``, checked as a file name.
+
+    Refuses a missing or non-text column, zero rows or several, and a value that cannot name a file.
+    """
+    require_columns(frame, [column], FILE_NAME_FROM, port)
+    dtype = frame.schema[column]
+    if dtype != pl.String:
+        raise ConfigError(
+            f"config field '{FILE_NAME_FROM}' names column {column!r} of port {port!r}, which holds {dtype}, but a "
+            f"file name is text. Make the name with a formula, for example concat('ledger_', [period])"
+        )
+    if frame.height != 1:
+        raise DataError(
+            f"{tool} refuses port {port!r} in '{FILE_NAME_PORT}': it holds {frame.height:,} rows, and the file's name "
+            f"is taken from exactly one. Nothing was written. Make it one row in a step before this one",
+            offending=frame.head(5),
+            total=frame.height,
+        )
+    _refuse_names_no_file_can_have(tool, frame, column)
+    return frame[column][0]
+
+
+def name_from_port(tool: str, frames: Mapping[str, pl.DataFrame], config: Mapping[str, Any]) -> str | None:
+    """The one file name 'file_name_port' gives, or None when the step does not name one."""
+    port = config.get(FILE_NAME_PORT)
+    if port is None:
+        return None
+    return one_file_name(tool, frames[port], config[FILE_NAME_FROM], port)
 
 
 def check_path(tool: str, path: str, column: str | None) -> None:
@@ -282,9 +364,13 @@ def check_folder(
         return
     folder = Path(path).parent
     if not folder.is_dir():
+        if config.get(MAKE_FOLDERS):
+            # Made just before the first write; nothing can be in a folder that is not there yet.
+            refuse_a_file_in_the_way(tool, "path", path, folder)
+            return
         raise ConfigError(
             f"{tool} cannot write to '{path}': the folder '{folder}' does not exist. Create the folder first, "
-            f"or change config field 'path'"
+            f"or change config field 'path', or add '{MAKE_FOLDERS}: true' to make it"
         )
     present = matching(path, config.get(EXCEPT_MATCHING))
     odd = sorted(found.name for found in present if found.is_symlink() or not found.is_file())

@@ -1001,6 +1001,15 @@
           "required": false,
           "type": "string"
         },
+        "make_folders": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
         "max_pages": {
           "default": 1000,
           "enum": null,
@@ -1631,6 +1640,15 @@
           "non_empty": true,
           "required": true,
           "type": "string"
+        },
+        "make_folders": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "manifest": {
           "default": "manifest.json",
@@ -4002,6 +4020,24 @@
           "required": false,
           "type": "string"
         },
+        "file_name_port": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "make_folders": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
+        },
         "overwrite": {
           "default": false,
           "enum": null,
@@ -4053,9 +4089,7 @@
           "type": "string"
         }
       },
-      "input_ports": [
-        "rows"
-      ],
+      "input_ports": "from config",
       "output_ports": [
         "rows",
         "written"
@@ -4153,6 +4187,15 @@
           "required": false,
           "type": "string"
         },
+        "file_name_port": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "keep_template_tabs": {
           "default": null,
           "enum": null,
@@ -4169,6 +4212,15 @@
           "non_empty": true,
           "required": false,
           "type": "array"
+        },
+        "make_folders": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "overwrite": {
           "default": false,
@@ -10786,6 +10838,15 @@
           "required": false,
           "type": "string"
         },
+        "file_name_port": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "letterhead": {
           "default": null,
           "enum": null,
@@ -10907,6 +10968,15 @@
           "non_empty": false,
           "required": false,
           "type": "number"
+        },
+        "make_folders": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "margin": {
           "default": 0.5,

@@ -57,7 +57,7 @@ from ._api_landing import (
 )
 from ._csv_text import csv_frame
 from ._declared_types import validate_column_types
-from ._files import file_read, stacked_files
+from ._files import MAKE_FOLDERS, make_folders_field, file_read, stacked_files
 from ._http import (
     Client,
     Response,
@@ -442,6 +442,7 @@ class GetApi:
                 description="With 'land_to': true replaces answers already landed in the folder.",
                 default=False,
             ),
+            MAKE_FOLDERS: make_folders_field("land_to"),
             "replay_from": ConfigField(
                 type="string",
                 description="A folder answers were landed in. The rows are read from its files, checked against "
@@ -567,6 +568,8 @@ class GetApi:
                 "before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name "
                 "ending in .json or .csv as 'format' says; two requests naming one file are refused before "
                 "any request.",
+                "The 'land_to' folder is made when the folder it goes in exists. With make_folders: true, every "
+                "missing folder above it is made too, once every answer has come back, just before the first is saved.",
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
                 "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
@@ -622,6 +625,8 @@ class GetApi:
                 "max_rows": "For example 1048575.",
                 "land_to": "For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.",
                 "land_name": "For example 'rates.json'.",
+                MAKE_FOLDERS: "Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on "
+                "a period's first run.",
                 "replay_from": "For example 'landed/${rules.period}/rates', the folder a run landed in.",
                 **storage_field_help(writes=True),
             },
@@ -833,6 +838,8 @@ def _check_landing_settings(config: Mapping[str, Any]) -> None:
     if land_to is None:
         if config["overwrite"]:
             raise ConfigError(f"{_TOOL} takes 'overwrite' only with 'land_to', the folder answers are landed in")
+        if config.get(MAKE_FOLDERS):
+            raise ConfigError(f"{_TOOL} takes '{MAKE_FOLDERS}' only with 'land_to', the folder answers are landed in")
         if config["land_name"] is not None and replay_from is None:
             raise ConfigError(
                 f"{_TOOL} takes 'land_name' only with 'land_to', the folder answers are landed in, or 'replay_from'"

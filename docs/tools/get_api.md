@@ -81,6 +81,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `land_to` | string | optional |  | A folder to save every answer in exactly as it came, with a manifest.json listing them, so a later run can replay them. On this computer or an 's3://' address. |
 | `land_name` | string | optional |  | With 'land_to' and one request: the landed file's name, such as 'rates.json'. Left out, 'page-0001.json' and so on. |
 | `overwrite` | boolean | default `false` |  | With 'land_to': true replaces answers already landed in the folder. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder 'land_to' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
 | `replay_from` | string | optional |  | A folder answers were landed in. The rows are read from its files, checked against its manifest, and the web API is never called. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 | `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
@@ -108,6 +109,7 @@ More on some settings:
 - `max_rows`: For example 1048575.
 - `land_to`: For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.
 - `land_name`: For example 'rates.json'.
+- `make_folders`: Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on a period's first run.
 - `replay_from`: For example 'landed/${rules.period}/rates', the folder a run landed in.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 - `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
@@ -140,6 +142,7 @@ More on some settings:
 - A plan with no rows is refused unless allow_empty: true. A request name that is blank or repeated, a blank value, and a body that is not JSON are refused, naming the request, before any request is sent.
 - max_rows refuses a request whose pages together give that many rows or more, naming it. An export that stops at a cap, such as 1,048,575 rows, then stops the run instead of looking complete.
 - land_to: <folder> saves every answer byte for byte, as 'page-0001.json', 'page-0002.json' and so on, or as 'land_name' (one request) or 'land_name_column' (a plan) name it. With paging, a named request's first page takes the name and each later page adds its number before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name ending in .json or .csv as 'format' says; two requests naming one file are refused before any request.
+- The 'land_to' folder is made when the folder it goes in exists. With make_folders: true, every missing folder above it is made too, once every answer has come back, just before the first is saved.
 - manifest.json lists each landed file under its name, so read_json with key_column: file reads it as a table: 'request' (its name, or null for one request), 'source' (the method's address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', 'sha256', 'rows' and 'page', and 'total' with total_at. landing.json beside it keeps the method, format and records_at (and column_names_at, column_name_key and total_at when set), and each request's name and the SHA-256 of its body.
 - The answers are written first, landing.json next and manifest.json last, only once every answer has been read and turned into rows. A run that fails leaves no manifest, so it can never be replayed by mistake. A folder already holding a manifest is refused unless overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an answer that holds a secret value itself is refused, not saved. The folder is made if its parent exists.
 - A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and set overwrite: true while trying a flow out, or a later run is refused for the manifest the preview left.

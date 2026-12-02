@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from typing import IO, Any, Final
 
 from ..authoring import ConfigError, ConfigField
+from ._files import make_output_folder
 from ._storage import is_remote, upload
 
 PERMISSIONS: Final[str] = "permissions"
@@ -50,8 +51,10 @@ def opened_for_writing(path: str, config: Mapping[str, Any], tool: str = "the st
 
     A file already there is emptied, then made the owner's alone, before a byte is written to it.
     An address in storage, such as 's3://bucket/key', is written to a temporary file first, the same
-    bytes a local write gives, and uploaded once the whole file is written.
+    bytes a local write gives, and uploaded once the whole file is written. With 'make_folders', the
+    folder is made here, just before the first byte, so nothing refused earlier leaves a folder behind.
     """
+    make_output_folder(path, config)
     if is_remote(path):
         # Up to 64 MB stays in memory; a larger file spills to a temporary file.
         with tempfile.SpooledTemporaryFile(max_size=64 * 1024 * 1024) as out:

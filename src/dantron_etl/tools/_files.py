@@ -8,7 +8,7 @@ from typing import Final
 
 import polars as pl
 
-from ..authoring import SCRATCH_TOKEN, ConfigError, DataError, FileRead, check_output_column
+from ..authoring import SCRATCH_TOKEN, ConfigError, ConfigField, DataError, FileRead, check_output_column
 from ._storage import is_remote
 
 _QUOTE_CHAR: Final[str] = '"'
@@ -31,8 +31,31 @@ def require_file_to_read(tool: str, path: str) -> None:
         raise ConfigError(f"{tool} found no file at '{path}'")
 
 
-def require_output_folder(tool: str, path: str) -> None:
+#: The setting that makes a writer's missing folder, and any folder above it, just before it writes.
+MAKE_FOLDERS: Final[str] = "make_folders"
+
+#: The field help each writer gives 'make_folders'.
+MAKE_FOLDERS_HELP: Final[str] = (
+    "Set it when the folder changes from run to run, such as 'out/2026-01/', so no script has to make it first."
+)
+
+
+def make_folders_field(field: str = "path") -> ConfigField:
+    """The 'make_folders' setting of a step that writes into the folder of ``field``."""
+    return ConfigField(
+        type="boolean",
+        description=f"Set true to make the folder '{field}' goes in, and any folder above it, when it is missing. "
+        "It is made only after every check has passed, just before the first file is written. Left out, a "
+        "missing folder stops the run.",
+        default=False,
+    )
+
+
+def require_output_folder(tool: str, path: str, make: bool = False) -> None:
     """Refuse a path whose folder is not there, so the run does not fail at its last step.
+
+    With ``make`` (the step's 'make_folders'), a missing folder is made later, just before the first
+    write; only a file standing where a folder must go is refused now.
 
     A path still holding the ``{scratch}`` token names the folder the catalog checker opens for a
     worked example. That folder does not exist until the example runs, so it is not checked here.
@@ -41,11 +64,37 @@ def require_output_folder(tool: str, path: str) -> None:
     if SCRATCH_TOKEN in path or is_remote(path):
         return
     folder = Path(path).parent
-    if not folder.is_dir():
-        raise ConfigError(
-            f"{tool} cannot write to '{path}': the folder '{folder}' does not exist. Create the "
-            f"folder first, or change config field 'path'"
-        )
+    if folder.is_dir():
+        return
+    if make:
+        refuse_a_file_in_the_way(tool, "path", path, folder)
+        return
+    raise ConfigError(
+        f"{tool} cannot write to '{path}': the folder '{folder}' does not exist. Create the "
+        f"folder first, or change config field 'path', or add '{MAKE_FOLDERS}: true' to make it"
+    )
+
+
+def refuse_a_file_in_the_way(tool: str, field: str, value: str, folder: Path) -> None:
+    """Refuse a folder that cannot be made because a file stands where it, or a folder above it, must go."""
+    for place in (folder, *folder.parents):
+        if place.is_dir():
+            return
+        if place.exists() or place.is_symlink():
+            raise ConfigError(
+                f"{tool} cannot make the folder '{folder}' for config field '{field}' ('{value}'): '{place}' is a "
+                f"file, not a folder. Move that file, or change '{field}'"
+            )
+
+
+def make_output_folder(path: str, config: Mapping[str, object]) -> None:
+    """Make the folder ``path`` goes in, and any folder above it, when the step says 'make_folders'.
+
+    Called just before a file is written, so a step refused for any reason leaves no folder behind.
+    An address in storage needs no folder, so nothing is made for it.
+    """
+    if config.get(MAKE_FOLDERS) and not is_remote(path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
 
 
 def refuse_to_overwrite(tool: str, path: str, field: str, allowed: bool) -> None:
