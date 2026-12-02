@@ -443,7 +443,11 @@ tab built in memory gets its figures as the normal writer gives them.
 
 A formula on another tab may read the streamed table: its range is known from the rows, which the
 flow holds anyway. A table whose tab has 'overflow' is refused to such a formula, since its rows may
-run on to tabs no single range covers. 'overflow' is refused with a template, whose tabs could take a
+run on to tabs no single range covers. Most kinds name the table by its port, which the settings show,
+so they are refused at load. 'terms' names the tab in a value of its own port, so a terms row naming
+that tab is refused once the rows are known, still before any file is written. 0.20.1 compared the
+name of the terms' column with the tab's, never refused, and wrote a SUM over the first tab only.
+'overflow' is refused with a template, whose tabs could take a
 new tab's name. A test writes every streaming case both ways and compares every cell.
 
 ### One tab from different ports in different workbooks
@@ -1243,12 +1247,14 @@ point, so it is refused. With a list, `key_column` is refused, because it would 
 
 **Any other object is one record.** A status card such as `{"landed_at": "...", "rows": 3}` is one
 row. The line is drawn on the values alone: all objects means a record per key, so `key_column` is
-needed; anything else is one record, with nested objects as dotted columns. One more guard applies
-to the whole file only: an object with a key holding a list of objects is refused, naming the key,
-because that list is most likely the records and `records_at` was left out. At `records_at` the
-caller has said where the record is, so such a list is a field, kept as text. get_api uses the same
-rule, since a one-object answer is common there too; it has no `key_column`, so an object of objects
-is refused there.
+needed; anything else is one record, with nested objects as dotted columns. One more guard applies,
+at `records_at` and to the whole file alike: an object holding a list, at any depth, that is empty
+or holds objects is refused, naming each such list's path. That list is most likely the records:
+`{"status": "ok", "result": {"items": [...]}}` read as one row would turn many records into one, and
+`{"count": 0, "items": []}` would turn none into one. 0.20.1 checked only the top of the whole file,
+so both were read as one row; 0.20.2 refuses them. A list of plain values, such as `["a", "b"]`, is a
+field, kept as text. get_api uses the same rule, since a one-object answer is common there too; it
+has no `key_column`, so an object of objects is refused there.
 
 **A key named twice in one object is refused.** Python's JSON reader keeps the last value quietly.
 In an object of objects that drops a row. get_api keeps its earlier behaviour here.
