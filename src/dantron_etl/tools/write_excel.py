@@ -562,6 +562,9 @@ class WriteExcel:
                 "'clear_filters: true' also shows every item, clearing the template's filters, and writes '(All)' "
                 "beside each page filter's label. Filters laid out in several columns are refused with it.",
                 "A program that reads the file before a spreadsheet has opened it sees the pivot's cells empty.",
+                "Fields a pivot derives itself, such as 'Quarters (Date)' grouped from a date or a calculated field, are "
+                "not columns: they are rebuilt on refresh. The field a grouping is built from must be written. Field "
+                "names are matched exactly as the template stores them.",
                 "'template_values_only: true' writes each formula on a template tab that stays as the "
                 "result the template last saved, a plain value that every program reads alike. A formula "
                 "with no saved result, from a template never saved in a spreadsheet, or with an error "
