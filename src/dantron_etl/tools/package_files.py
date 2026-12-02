@@ -33,6 +33,7 @@ from ..authoring import (
     require_columns,
     scratch_path,
 )
+from ._archives import check_archive_settings
 from ._per_value import refuse_unsafe_file_names
 from ._receipts import REMOVED, SKIPPED, WRITTEN
 from ._storage import is_remote
@@ -193,6 +194,7 @@ class PackageFiles:
                 "package_files cannot set 'permissions: owner_only' on Windows, which has no owner-only setting "
                 "for a folder; run the flow on Linux or macOS, or leave 'permissions' out"
             )
+        check_archive_settings("package_files", config, writes=("folder",))
         if is_remote(config["folder"]):
             raise ConfigError(
                 f"package_files makes its bundle on this computer only, for now, but config field 'folder' is "

@@ -40,6 +40,7 @@ More on some settings:
 - With 'patterns_from', a pattern that matches nothing is not an error: its row goes to `unmatched`, all its columns kept, and the run goes on. Only when no pattern matches any file does the run stop, unless allow_empty: true. A pattern that is null or blank stops the run.
 - With 'paths_matching', `unmatched` is empty when the pattern matches, and holds the pattern in a column 'pattern' when it matches nothing under allow_empty: true.
 - A pattern in S3, such as 's3://bucket/out/*/2026-11.pdf', lists the objects under it the same way: '*' stays within one folder of the key and '**' crosses folders. 'modified' is when the object was last stored. A pattern in 'patterns_from' may be an 's3://' address too.
+- A pattern can look inside zip archives: 'sent/*.zip!*.xlsx' lists each .xlsx file in each archive, without unpacking. 'path' is the archive, '!', and the path inside; 'folder' is the archive (and the folder inside it); 'bytes' is the unpacked size; 'modified' is the date the archive stores, read as UTC.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
@@ -109,6 +110,34 @@ Rows out:
 | {scratch}/out/2026-11/Late_*.pdf | late notices |
 
 The first pattern's '**' takes in every folder under each Extracts_ folder, so it lists three files, each carrying its row's 'item'. No late notice was made, so the second pattern goes to `unmatched` and the run goes on.
+
+## Example 3
+
+list the ledger inside each month's zip archive, without unpacking it
+
+```yaml fragment
+tool: list_files
+config:
+  paths_matching: '{scratch}/sent/*.zip!**/ledger.csv'
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| path | name | folder | bytes | modified |
+|---|---|---|---|---|
+| {scratch}/sent/2026-01.zip!ledger.csv | ledger.csv | 2026-01.zip | 28 | 2026-12-01 09:30:00+00:00 |
+| {scratch}/sent/2026-02.zip!reports/ledger.csv | ledger.csv | 2026-02.zip!reports | 15 | 2026-12-01 09:30:00+00:00 |
+
+`unmatched` (no rows)
+
+| pattern |
+|---|
+
+The part before '!' matches the archives; the part after matches the files inside each. '**' takes in any folder inside, none included, so the ledger at the top of one archive and the one in 'reports' are both listed. The notes file and the folder entry are not.
 
 ---
 

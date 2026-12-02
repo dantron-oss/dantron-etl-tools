@@ -11,7 +11,9 @@ the chain that writes a file. A step that reads from the web, such as get_api, o
 post_api and put_api, names no file or table of the project, so it touches nothing here, except a
 landing folder: get_api's 'land_to' and land_files' 'folder' write every file in the folder, and
 get_api's 'replay_from' reads every file in it. A read of a file or a pattern inside a landing folder,
-such as read_json of its manifest, meets the landing that writes it.
+such as read_json of its manifest, meets the landing that writes it. A file inside a zip archive,
+'sent/2026-03.zip!ledger.xlsx', is a read of the archive, 'sent/2026-03.zip'; a pattern
+'sent/*.zip!*.xlsx' is a read of the archives 'sent/*.zip' matches.
 
 Why: docs/design/chains.md#after-is-written-down-and-checked-against-the-hand-offs
 """
@@ -26,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from ..spec import Pipeline
+from ..tools._archives import archive_of
 from ..tools._storage import is_remote
 
 __all__ = ["READER_CATEGORY", "WRITER_CATEGORY", "Target", "Touch", "touches"]
@@ -144,10 +147,13 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
         # '*' matches every path, so every file written in the chain is a hand-off to this step.
         return [Target("file", f"any file the patterns on port '{port}' match", "*", pattern=True, anywhere=True)]
     if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
-        return [_file(config["paths_matching"], root, pattern=True)]
+        # Inside an archive, the archive is the file read; it is a pattern only when its own name holds one.
+        written = archive_of(config["paths_matching"])
+        return [_file(written, root, pattern=written == config["paths_matching"] or any(mark in written for mark in "*?["))]
     if isinstance(config.get("path"), str) and config["path"]:
-        # A writer's path holding '*' writes one file per value of a column.
-        return [_file(config["path"], root, pattern="*" in config["path"])]
+        # A writer's path holding '*' writes one file per value of a column. A file inside an archive reads the archive.
+        written = archive_of(config["path"])
+        return [_file(written, root, pattern="*" in written)]
     connection = config.get("connection")
     if not isinstance(connection, str) or not connection:
         return []

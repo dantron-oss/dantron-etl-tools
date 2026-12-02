@@ -26,6 +26,7 @@ from ..authoring import (
     ToolHelp,
 )
 from ..column_types import DECLARED_TYPES
+from ._archives import check_archive_settings
 from ._spreadsheet import (
     MAX_CELL_TEXT,
     MAX_CELL_DIGITS,
@@ -1066,6 +1067,7 @@ class WriteExcel:
         """
         refuse_owner_only_on_windows("write_excel", config)
         check_addresses("write_excel", config, ("path", "template"), written=("path",))
+        check_archive_settings("write_excel", config, writes=("path",), other=("template",))
         path = config["path"]
         require_xlsx_path("write_excel", path)
         validate_streaming(config)

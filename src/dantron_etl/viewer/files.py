@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import codecs
 import os
+import zipfile
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -23,6 +25,7 @@ from typing import Any
 
 from ..config import ConfigField, apply_defaults, with_base_dir
 from ..spec import Pipeline
+from ..tools._archives import split_archive
 from ..tools._storage import is_remote
 from ..tools._csv_text import normalise_newlines, parse_records, skip_lines, strip_bom
 
@@ -180,13 +183,17 @@ def facts(named: NamedFile, project_root: Path, *, opens: bool = True) -> dict[s
         )
         return shown
 
-    real = os.path.realpath(named.path)
-    if real != os.path.normpath(named.path):
+    inside = split_archive(named.path)
+    archive = named.path if inside is None else inside[0]
+    real = os.path.realpath(archive)
+    if real != os.path.normpath(archive):
         shown["real_path"] = real
         said.append(f"This path is a link. The file it leads to is {real}.")
     shown["outside_project"] = not _inside(real, Path(os.path.realpath(project_root)))
     shown["folder_exists"] = os.path.isdir(os.path.dirname(real))
-    if os.path.isdir(real):
+    if inside is not None:
+        _archive_facts(shown, real, inside[1])
+    elif os.path.isdir(real):
         shown["is_folder"] = True
         said.append("A folder is at this path, not a file.")
     elif os.path.isfile(real):
@@ -202,6 +209,33 @@ def facts(named: NamedFile, project_root: Path, *, opens: bool = True) -> dict[s
     if shown["outside_project"]:
         said.append(f"It is outside the project folder, {project_root}. The pipeline names it there.")
     return shown
+
+
+def _archive_facts(shown: dict[str, Any], archive: str, entry: str) -> None:
+    """What is known about a file inside a zip archive, read from the archive's list of files, never unpacked."""
+    said: list[str] = shown["said"]
+    if not os.path.isfile(archive):
+        said.append(f"There is no archive at {archive}, so no file inside it.")
+        return
+    try:
+        with zipfile.ZipFile(archive) as opened:
+            info = opened.getinfo(entry)
+    except KeyError:
+        said.append(f"The archive {archive} is there, but holds no file {entry}.")
+        return
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError):
+        said.append(f"The file at {archive} is not a zip archive, or it is damaged.")
+        return
+    if info.is_dir():
+        shown["is_folder"] = True
+        said.append(f"{entry} is a folder inside the archive {archive}, not a file.")
+        return
+    shown.update(exists=True, size=info.file_size, can_preview=not info.flag_bits & 1)
+    shown["modified"] = "{:04d}-{:02d}-{:02d} {:02d}:{:02d}:{:02d}".format(*info.date_time)
+    what = "empty" if info.file_size == 0 else _size(info.file_size)
+    said.append(f"The file is inside the zip archive {archive}: {what}, dated {shown['modified'][:16]} in the archive.")
+    if info.flag_bits & 1:
+        said.append("It is encrypted, so the viewer cannot show it.")
 
 
 # ---------------------------------------------------------------------------
@@ -225,9 +259,14 @@ def _cut_note(rows_shown: int, rows_total: int | None, columns_shown: int, colum
 
 
 def _head(path: str) -> tuple[bytes, bool]:
-    """The first bytes of a file, and whether there was more after them."""
-    with open(path, "rb") as handle:
-        data = handle.read(PREVIEW_BYTES + 1)
+    """The first bytes of a file, or of a file inside a zip archive, and whether there was more after them."""
+    inside = split_archive(path)
+    if inside is None:
+        with open(path, "rb") as handle:
+            data = handle.read(PREVIEW_BYTES + 1)
+    else:
+        with zipfile.ZipFile(inside[0]) as opened, opened.open(inside[1]) as handle:
+            data = handle.read(PREVIEW_BYTES + 1)
     return data[:PREVIEW_BYTES], len(data) > PREVIEW_BYTES
 
 
@@ -293,10 +332,16 @@ def _workbook(named: NamedFile, path: str, sheet: str | None) -> dict[str, Any]:
     """The sheet names, and the first rows of one sheet exactly as its cells hold them."""
     import fastexcel
 
-    if os.path.getsize(path) > MAX_WORKBOOK_BYTES:
+    inside = split_archive(path)
+    size = os.path.getsize(path) if inside is None else _archived(path).file_size
+    if size > MAX_WORKBOOK_BYTES:
         return _nothing(path, f"The viewer cannot show this workbook: it is over {_size(MAX_WORKBOOK_BYTES)}.")
     try:
-        reader = fastexcel.read_excel(path)
+        if inside is None:
+            reader = fastexcel.read_excel(path)
+        else:
+            with zipfile.ZipFile(inside[0]) as opened:
+                reader = fastexcel.read_excel(opened.read(inside[1]))
         names = list(reader.sheet_names)
     except Exception as error:  # noqa: BLE001 -- any reason a workbook will not open is told, not raised
         return _nothing(path, f"The viewer cannot open this workbook: {error}")
@@ -342,6 +387,23 @@ def _text(path: str) -> dict[str, Any]:
     return {"kind": "text", "path": path, "lines": lines[:PREVIEW_LINES], "more": more, "note": note}
 
 
+def _archived(path: str) -> zipfile.ZipInfo:
+    """The listing of a file inside a zip archive, or LookupError saying why there is nothing to show."""
+    archive, entry = split_archive(path) or (path, "")
+    if not os.path.isfile(archive):
+        raise LookupError("There is no archive here, so no file inside it to show.")
+    try:
+        with zipfile.ZipFile(archive) as opened:
+            info = opened.getinfo(entry)
+    except KeyError:
+        raise LookupError(f"The archive holds no file {entry} to show.") from None
+    except (zipfile.BadZipFile, OSError, EOFError, ValueError):
+        raise LookupError("The archive is not a zip file, or it is damaged.") from None
+    if info.is_dir() or info.flag_bits & 1:
+        raise LookupError("The viewer cannot show this: it is a folder or an encrypted file inside the archive.")
+    return info
+
+
 def preview(named: NamedFile, sheet: str | None = None) -> dict[str, Any]:
     """The first rows of the file, read the way its step reads it, or why there is nothing to show.
 
@@ -352,14 +414,34 @@ def preview(named: NamedFile, sheet: str | None = None) -> dict[str, Any]:
         return _nothing(None, f"This file is in cloud storage, at {named.written}. The viewer does not reach into storage.")
     if named.path is None:
         return _nothing(None, "The viewer cannot work out where this file is.")
-    path = os.path.realpath(named.path)
-    if not os.path.isfile(path):
-        return _nothing(path, "There is no file here to show.")
-    if os.path.getsize(path) == 0:
-        return _nothing(path, "The file is empty.")
-    suffix = Path(path).suffix.lower()
-    if named.path.lower().endswith(_TABLES) or suffix in _TABLES:
+    inside = split_archive(named.path)
+    if inside is not None:
+        # A file inside a zip archive is read from the archive in memory, as the step reads it. The
+        # archive is named as written, so a link to it with another name still reads as an archive.
+        path = f"{os.path.abspath(inside[0])}!{inside[1]}"
+        try:
+            info = _archived(path)
+        except LookupError as reason:
+            return _nothing(path, str(reason))
+        if info.file_size == 0:
+            return _nothing(path, "The file is empty.")
+    else:
+        path = os.path.realpath(named.path)
+        if not os.path.isfile(path):
+            return _nothing(path, "There is no file here to show.")
+        if os.path.getsize(path) == 0:
+            return _nothing(path, "The file is empty.")
+    try:
+        return _shown(named, path, sheet)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as error:
+        return _nothing(path, f"The viewer cannot read this file from its archive, which is damaged: {error}.")
+
+
+def _shown(named: NamedFile, path: str, sheet: str | None) -> dict[str, Any]:
+    """The first look inside a file there is to show: a table, a workbook or text."""
+    suffix, written = Path(path).suffix.lower(), (named.path or "").lower()
+    if written.endswith(_TABLES) or suffix in _TABLES:
         return _table(named, path)
-    if named.path.lower().endswith(_WORKBOOKS) or suffix in _WORKBOOKS:
+    if written.endswith(_WORKBOOKS) or suffix in _WORKBOOKS:
         return _workbook(named, path, sheet)
     return _text(path)

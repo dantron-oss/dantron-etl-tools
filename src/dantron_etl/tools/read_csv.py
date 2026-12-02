@@ -27,6 +27,7 @@ from ..authoring import (
     check_output_column,
     scratch_path,
 )
+from ._archives import archive_note, check_archive_settings, entry_bytes, entry_size, in_archive, matching_entries
 from ._csv_text import csv_frame
 from ._declared_types import validate_column_types
 from ._storage import (
@@ -214,6 +215,7 @@ class ReadCsv:
                 "which version of each file the figures came from.",
                 "A name starting '~$', the lock file a spreadsheet program leaves while a file is open, "
                 "is refused rather than skipped.",
+                archive_note(".csv"),
                 *STORAGE_NOTES,
             ),
             field_help={
@@ -232,6 +234,7 @@ class ReadCsv:
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse the wrong extension, a bad delimiter, a negative skip, and a bad column_types list."""
         check_addresses("read_csv", config, ("path", "paths_matching"))
+        check_archive_settings("read_csv", config, reads=("path", "paths_matching"))
         if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) is None:
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
@@ -244,6 +247,15 @@ class ReadCsv:
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
         pattern = config.get("paths_matching")
+        if in_archive(pattern):
+            for one in matching_entries("read_csv", "paths_matching", pattern, config):
+                if one.size == 0:
+                    raise ConfigError(f"read_csv found no bytes in '{one.shown}', matched by '{pattern}'")
+            return
+        if in_archive(config.get("path")):
+            if entry_size("read_csv", "path", config["path"], config) == 0:
+                raise ConfigError(f"read_csv found no bytes in '{config['path']}'")
+            return
         if is_remote(pattern):
             for name, found in matching_objects("read_csv", "paths_matching", pattern, config):
                 if found.size == 0:
@@ -267,7 +279,7 @@ class ReadCsv:
         pattern = config.get("paths_matching")
         if pattern is None:
             path = config["path"]
-            data = read_bytes("read_csv", "path", path, config) if is_remote(path) else Path(path).read_bytes()
+            data = _bytes(path, config)
             return Ports({"rows": csv_frame("read_csv", data, path, config)})
         frames: list[tuple[str, pl.DataFrame]] = []
         files: list[FileRead] = []
@@ -282,6 +294,8 @@ class ReadCsv:
 
 def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
     """Each file the pattern matches, by the name it is shown by, with a way to read its bytes."""
+    if in_archive(pattern):
+        return [(one.shown, one.read) for one in matching_entries("read_csv", "paths_matching", pattern, config)]
     if is_remote(pattern):
         found = matching_objects("read_csv", "paths_matching", pattern, config)
         return [
@@ -289,6 +303,13 @@ def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callabl
             for name, one in found
         ]
     return [(name, path.read_bytes) for name, path in matching_files("read_csv", "paths_matching", pattern)]
+
+
+def _bytes(path: str, config: Mapping[str, Any]) -> bytes:
+    """The bytes of the one file at 'path': inside an archive, in storage, or on this computer."""
+    if in_archive(path):
+        return entry_bytes("read_csv", "path", path, config)
+    return read_bytes("read_csv", "path", path, config) if is_remote(path) else Path(path).read_bytes()
 
 
 @contextmanager

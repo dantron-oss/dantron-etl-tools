@@ -34,6 +34,7 @@ from ..errors import ToolError
 from ..expr import ExpressionError
 from ..focus import FocusError, FocusSpec
 from ..preview import FILTER_PREFIX, PAGE_NAME, PortStore, PreviewError
+from ..tools._archives import archive_of
 from ..trace import StepEvent
 from .action_web import ActionRefused, action_page, action_progress, actions_section, outside_holds, start_action
 from .assets import escape as _e
@@ -460,7 +461,8 @@ def _target(named: NamedFile) -> Target:
     """Where the file really is, through any link, and whether it and its folder are there."""
     if named.path is None:
         raise _Refused(409, "the viewer cannot work out where this file is, so it cannot show it")
-    real = os.path.realpath(named.path)
+    # A file inside a zip archive is shown as the archive: a file manager opens the archive, not a path into it.
+    real = os.path.realpath(archive_of(named.path))
     return Target(real, os.path.exists(real), os.path.isdir(os.path.dirname(real)))
 
 

@@ -73,6 +73,7 @@ More on some settings:
 - Every workbook must give the same columns, in any order; one that differs is refused, naming it. file_column holds each workbook's name, and the saved run records each one's name, rows and SHA-256 hash.
 - as_text reads the sheet four times (as text, figures, true/false and dates) and takes each cell from the right reading, so a large sheet takes a few times longer.
 - The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes back 99999999999.990005493.
+- A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.xlsx'. A pattern may match archives and files: 'sent/*.zip!*.xlsx'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
@@ -207,6 +208,30 @@ Rows out:
 | Partner B | #N/A |
 
 Partner B's region cell holds the error #N/A, left by a lookup. With 'error_cells: text' it reads as the text '#N/A', so a filter can find it. Left out, it would read as empty, and the step's note would count it.
+
+## Example 6
+
+read a workbook inside a zip archive, as it was delivered
+
+```yaml fragment
+tool: read_excel
+config:
+  path: '{scratch}/sent/2026-03.zip!reports/ledger.xlsx'
+  sheet: Ledger
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| account | amount |
+|---|---|
+| 4000 | 1234.56 |
+| 1000 | -1234.56 |
+
+The path is the archive, '!', then the workbook's path inside it. The workbook is read from the archive in memory; nothing is unpacked to disk.
 
 ---
 

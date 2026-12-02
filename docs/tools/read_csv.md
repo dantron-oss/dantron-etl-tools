@@ -59,6 +59,7 @@ More on some settings:
 - Every file must have the same columns, in any order; a file that differs is refused, naming it. A column empty in one file takes the others' type, whole numbers and decimals together become decimals, and any other difference is refused.
 - file_column holds each file's name from the pattern's folder, such as 'bank_june.csv'. The saved run records each file's name, rows and SHA-256 hash, so it says exactly which version of each file the figures came from.
 - A name starting '~$', the lock file a spreadsheet program leaves while a file is open, is refused rather than skipped.
+- A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.csv'. A pattern may match archives and files: 'sent/*.zip!*.csv'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
