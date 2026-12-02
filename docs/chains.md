@@ -104,7 +104,7 @@ A `list_files` step given its patterns in rows (`patterns_from`), or a reader gi
 it is taken to read any file: its pipeline must run after every pipeline in the chain that writes a
 file.
 A landing folder counts as every file in it. get_api's `land_to` and land_files' `folder` write
-it; get_api's `replay_from` reads it, and so does a read of a file or pattern inside it, such as
+it, and land_files' `manifest_to` writes that one file too; get_api's `replay_from` reads it, and so does a read of a file or pattern inside it, such as
 `read_json` of `landed/2026-01/manifest.json`. A pipeline that replays or reads landed files must
 run after the one that lands them.
 A table is matched by its connection's environment variable name, its schema and its name, without

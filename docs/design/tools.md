@@ -1483,6 +1483,20 @@ the bytes that were compared.
 **An output step, so a preview never lands.** get_api is a reader and lands during a preview; a
 land_files step is held back like every writer.
 
+**`manifest_to` puts the record somewhere else, never nowhere.** A consumer needed to put one report
+into a delivery folder that others read, with nothing else added. The manifest is the evidence of
+what was copied, so it is moved, not dropped. Inside the folder is refused, so the folder really gets
+only the files. With `manifest_to`, `overwrite: true` replaces the manifest and any landed name, but
+removes nothing else from the folder: the old manifest records each file's source, not the folder it
+went to, so a file it lists may be someone else's in a different folder. A file the earlier run
+landed and this one does not stays in the folder, unlisted.
+
+**Every folder a step makes with `owner_only` is the owner's alone.** Until 0.24.0 only the landing
+folder was; folders `make_folders` made above it, and every folder a writer made, followed the umask
+(usually 0755), so the names of the folders, often a period or a partner, could be listed by others.
+Now every folder the step makes is 0700, set with chmod after it is made, so a umask cannot change
+it. A folder already there is never touched: it may be shared on purpose.
+
 ## package_files
 
 **It runs after the writers because they hand it their receipts.** A writer used to end a flow, so

@@ -125,7 +125,7 @@ More on some settings:
 
 ## Notes
 
-- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. Every folder the step makes, with make_folders too, is the owner's alone as well; a folder already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - A number column is written as its 'formats' rule says: decimal places, digits grouped in threes, and text before or after, such as '$'. A decimal column with no rule is refused rather than drawn as 1260.0; a whole number column with none is written as it is.
 - A minus sign goes before the prefix: -$40.00.
 - A 'formats' rule names one 'column', or a 'type' to reach every column of it, such as the period columns a cross_tab made. A rule with 'when' holds on the rows that column picks and beats one without: whole numbers on a count row, percentages on a rate row. A column rule beats a type rule.

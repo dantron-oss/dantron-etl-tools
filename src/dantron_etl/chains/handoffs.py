@@ -11,7 +11,8 @@ given its paths in rows ('paths_from'), is taken to read any file at all: its pa
 not known until it runs, so it must run after every pipeline in the chain that writes a file. A step that reads from the web, such as get_api, or sends to it, such as
 post_api and put_api, names no file or table of the project, so it touches nothing here, except a
 landing folder: get_api's 'land_to' and land_files' 'folder' write every file in the folder, and
-get_api's 'replay_from' reads every file in it. A read of a file or a pattern inside a landing folder,
+get_api's 'replay_from' reads every file in it. land_files' 'manifest_to' is one more file it writes.
+A read of a file or a pattern inside a landing folder,
 such as read_json of its manifest, meets the landing that writes it. A file inside a zip archive,
 'sent/2026-03.zip!ledger.xlsx', is a read of the archive, 'sent/2026-03.zip'; a pattern
 'sent/*.zip!*.xlsx' is a read of the archives 'sent/*.zip' matches.
@@ -43,6 +44,8 @@ _LANDING_FOLDERS: dict[str, dict[str, str]] = {
     "get_api": {"land_to": "writes", "replay_from": "reads"},
     "land_files": {"folder": "writes"},
 }
+# The settings that name one file a landing step writes outside its folder.
+_LANDING_FILES: dict[str, tuple[str, ...]] = {"land_files": ("manifest_to",)}
 
 
 @dataclass(frozen=True)
@@ -112,6 +115,10 @@ def touches(spec: Pipeline, root: Path) -> tuple[tuple[Touch, ...], tuple[Touch,
                 folder = step.config.get(field)
                 if isinstance(folder, str) and folder:
                     (written if how == "writes" else reads).append(Touch(step_id, step.tool, _folder(folder, root)))
+            for field in _LANDING_FILES.get(step.tool, ()):
+                path = step.config.get(field)
+                if isinstance(path, str) and path:
+                    written.append(Touch(step_id, step.tool, _file(path, root)))
             continue
         category = tool.category
         if category not in (READER_CATEGORY, WRITER_CATEGORY):

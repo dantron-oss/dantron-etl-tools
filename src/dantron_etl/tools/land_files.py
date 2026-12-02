@@ -3,6 +3,7 @@
 get_api's 'land_to' keeps a web API's answers as they came. land_files keeps the other files a run
 uses, such as a spreadsheet someone sent, in the same kind of folder, so everything a run used is
 landed one way and read back one way: read_json with key_column: file reads either manifest.
+With 'manifest_to' the manifest is written at that path instead, so the folder gets only the files.
 
 Every check comes before anything is copied. Each file is read twice and copied only when both reads
 agree, and each copy is read back and compared with what was read. The manifest is written last, so
@@ -13,6 +14,8 @@ Why: docs/design/tools.md#land_files
 
 import datetime as dt
 import hashlib
+import json
+import os
 import posixpath
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -50,6 +53,7 @@ from ._api_landing import (
     remove_file,
     write_landing,
 )
+from ._archives import MARK, in_archive
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
 from ._files import MAKE_FOLDERS, make_folders_field, refuse_a_file_in_the_way
 from ._per_value import name_key, refuse_unsafe_file_names
@@ -106,6 +110,14 @@ class LandFiles:
                 default=MANIFEST,
                 non_empty=True,
             ),
+            "manifest_to": ConfigField(
+                type="string",
+                description="A path to write the manifest at instead of in 'folder', such as "
+                "'records/landed_2026-01.json'. The folder then gets only the landed files. Left out, the "
+                "manifest goes in 'folder'.",
+                non_empty=True,
+                file_path=True,
+            ),
             "overwrite": ConfigField(
                 type="boolean",
                 description="Set true to replace a file already at a landed name, and the manifest this step "
@@ -133,7 +145,7 @@ class LandFiles:
                 "gives it, and optionally a 'name' to land it under. Left out, a file keeps its own name. "
                 "`landed` lists each file landed: its name, its source, its size in bytes and its checksum."
             ),
-            examples=(_landing_example(), _beside_answers_example()),
+            examples=(_landing_example(), _beside_answers_example(), _manifest_elsewhere_example()),
             notes=(
                 "Every check comes before anything is copied: each source is there and is a file; each name "
                 "is a safe file name, with no folder in it; no two rows land on one name, capitals ignored; "
@@ -158,6 +170,16 @@ class LandFiles:
                 "A folder already holding this step's manifest is refused unless overwrite: true. "
                 "overwrite: true replaces the manifest and any file at a landed name, and removes a file "
                 "the old manifest listed that this run does not land, so it does not linger.",
+                "manifest_to writes the manifest at another path, with the same content, so the folder gets "
+                "only the landed files: one report put into a delivery folder, with nothing else added. The "
+                "manifest is never left out: it is the record of what was copied. A file already in the "
+                "folder is left as it is, and a landed name already there is refused unless overwrite: true. "
+                "Refused before anything is copied: a manifest_to inside 'folder'; one in a zip archive; one "
+                "given with 'manifest'; and one whose folder is missing, unless make_folders: true. A file "
+                "already at manifest_to is refused unless overwrite: true, and refused even then when "
+                "land_files did not write it. With manifest_to, overwrite never removes a file from the "
+                "folder that this run does not land, because the old manifest does not say which folder its "
+                "files went to.",
                 "An empty 'files' port stops the run unless allow_empty: true, because an empty landing "
                 "looks like a quiet month even when a step upstream failed. With it, the manifest lists "
                 "nothing.",
@@ -165,16 +187,18 @@ class LandFiles:
                 "The folder is made when the folder it goes in exists. With make_folders: true, every missing "
                 "folder above it is made too, after every check has passed, just before the first file is copied.",
                 OWNER_ONLY_NOTE,
-                "With permissions: owner_only the folder land_files makes is the owner's alone too. A folder "
-                "already there keeps its permissions, and so do folders make_folders makes above it; the "
-                "landed files and the manifest in it are the owner's alone either way. It is refused with an "
-                "'s3://' folder, where the bucket's policy decides.",
+                "With permissions: owner_only every folder land_files makes is the owner's alone too, the ones "
+                "make_folders makes above it included. A folder already there keeps its permissions; the "
+                "landed files and the manifest are the owner's alone either way. It is refused with an "
+                "'s3://' folder or manifest_to, where the bucket's policy decides.",
                 "A source may be an 's3://' address, as list_files gives one, and the folder may be one too.",
                 *STORAGE_WRITE_NOTES,
             ),
             field_help={
                 "folder": "For example 'landed/${rules.period}/files', one folder per period.",
                 "manifest": "For example 'files.json', when a get_api step lands its answers in the same folder.",
+                "manifest_to": "For example 'records/delivery_${rules.period}.json', to put a report into a "
+                "delivery folder and keep the record of what was copied beside the flow.",
                 "overwrite": "Set true while trying a flow out, or a second run is refused for the manifest the "
                 "first one wrote.",
                 "allow_empty": "Set true where no file is a normal outcome, such as an inbox with nothing new.",
@@ -187,17 +211,20 @@ class LandFiles:
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a manifest name that cannot be one, a folder in storage that cannot be served, and unused S3 settings."""
         refuse_owner_only_on_windows(_TOOL, config)
-        folder, manifest = config["folder"], config["manifest"]
-        _check_manifest_name(manifest)
+        folder, manifest, manifest_to = config["folder"], config["manifest"], config.get("manifest_to")
+        _check_manifest_name("manifest", manifest)
         check_folder_setting(_TOOL, "folder", folder)
+        if manifest_to is not None:
+            _check_manifest_to(folder, manifest, manifest_to)
         for field in (S3_ENCRYPTION, S3_KMS_KEY_ID):
-            if config.get(field) is not None and not is_remote(folder):
+            if config.get(field) is not None and not (is_remote(folder) or is_remote(manifest_to)):
                 raise ConfigError(
                     f"{_TOOL} was given {field!r}, which says how S3 stores a landed file, but 'folder' is not an "
                     "'s3://' address, so it would do nothing. Leave it out"
                 )
         # A source on the port may be an address, so a sign-in setting is not refused as unused there.
-        check_addresses(_TOOL, {**config, "folder": joined(folder, manifest)}, ("folder",), written=("folder",), any_address=True)
+        fields = ("folder",) if manifest_to is None else ("folder", "manifest_to")
+        check_addresses(_TOOL, {**config, "folder": joined(folder, manifest)}, fields, written=fields, any_address=True)
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Check every file, every name and the folder before anything is copied."""
@@ -244,7 +271,17 @@ class LandFiles:
                 )
 
         try:
-            write_landing(_TOOL, "folder", folder, [file.name for file in files], put, entries, config, manifest=config["manifest"])
+            write_landing(
+                _TOOL,
+                "folder",
+                folder,
+                [file.name for file in files],
+                put,
+                entries,
+                config,
+                manifest=config["manifest"],
+                manifest_at=config.get("manifest_to"),
+            )
         except BaseException:
             for path in copied:
                 try:
@@ -261,21 +298,87 @@ class LandFiles:
 # ---------------------------------------------------------------------------
 
 
-def _check_manifest_name(manifest: str) -> None:
+def _check_manifest_name(field: str, manifest: str) -> None:
     """Refuse a manifest name that is not a safe file name ending in '.json', or is get_api's settings file."""
     try:
-        refuse_unsafe_file_names(_TOOL, pl.DataFrame({"manifest": [manifest]}), "manifest")
+        refuse_unsafe_file_names(_TOOL, pl.DataFrame({field: [manifest]}), field)
     except DataError as error:
         raise ConfigError(str(error)) from None
     if not manifest.lower().endswith(".json"):
         raise ConfigError(
-            f"{_TOOL} config field 'manifest' is {manifest!r}, which does not end in '.json'; the manifest is JSON, "
+            f"{_TOOL} config field {field!r} is {manifest!r}, which does not end in '.json'; the manifest is JSON, "
             "read with read_json"
         )
     if manifest.casefold() == SETTINGS:
         raise ConfigError(
-            f"{_TOOL} config field 'manifest' is {manifest!r}, the name get_api keeps for a landing's settings; "
+            f"{_TOOL} config field {field!r} is {manifest!r}, the name get_api keeps for a landing's settings; "
             "choose another, such as 'files.json'"
+        )
+
+
+def _check_manifest_to(folder: str, manifest: str, manifest_to: str) -> None:
+    """Refuse a manifest_to given with 'manifest', inside an archive, with a name no manifest can have, or inside 'folder'."""
+    if manifest != MANIFEST:
+        raise ConfigError(
+            f"{_TOOL} was given 'manifest' ({manifest!r}) and 'manifest_to' ('{manifest_to}'). 'manifest' names the "
+            "manifest in the folder; 'manifest_to' puts it somewhere else. Give one of them"
+        )
+    if in_archive(manifest_to):
+        raise ConfigError(
+            f"{_TOOL} config field 'manifest_to' is '{manifest_to}', which holds {MARK!r}, so it names a file inside a "
+            "zip archive. The manifest is written on this computer or in storage, never inside an archive"
+        )
+    if _inside(manifest_to, folder):
+        raise ConfigError(
+            f"{_TOOL} config field 'manifest_to' is '{manifest_to}', which is inside the landing folder '{folder}'. "
+            "manifest_to keeps the manifest out of the folder; to keep it in the folder, leave manifest_to out"
+        )
+    _check_manifest_name("manifest_to", _own_name(manifest_to))
+
+
+def _inside(path: str, folder: str) -> bool:
+    """Whether ``path`` is ``folder`` or inside it, as written or once links are followed, capitals ignored."""
+    if is_remote(path) or is_remote(folder):
+        return is_remote(path) and is_remote(folder) and path.casefold().startswith(folder.rstrip("/").casefold() + "/")
+    pairs = ((os.path.abspath(path), os.path.abspath(folder)), (str(Path(path).resolve()), str(Path(folder).resolve())))
+    return any(Path(one.casefold()).is_relative_to(Path(other.casefold())) for one, other in pairs)
+
+
+def _check_manifest_target(config: Mapping[str, Any]) -> None:
+    """Refuse a manifest_to whose folder is missing, that is a folder, or that holds a manifest it may not replace."""
+    manifest_to, overwrite = config["manifest_to"], config["overwrite"]
+    if is_remote(manifest_to):
+        there = stored_size(_TOOL, "manifest_to", manifest_to, config) is not None
+    else:
+        place = Path(manifest_to)
+        if place.is_dir():
+            raise ConfigError(f"{_TOOL} cannot write its manifest at '{manifest_to}': it is a folder, not a file")
+        if not place.parent.is_dir():
+            if not config.get(MAKE_FOLDERS):
+                raise ConfigError(
+                    f"{_TOOL} cannot write its manifest at '{manifest_to}': the folder '{place.parent}' does not "
+                    f"exist. Create it first, or change config field 'manifest_to', or add '{MAKE_FOLDERS}: true' to "
+                    "make it"
+                )
+            refuse_a_file_in_the_way(_TOOL, "manifest_to", manifest_to, place.parent)
+        there = place.exists() or place.is_symlink()
+    if not there:
+        return
+    try:
+        listed = json.loads(get_file(_TOOL, "manifest_to", manifest_to, config))
+    except (OSError, ValueError):
+        listed = None
+    if not _written_here(listed):
+        raise ConfigError(
+            f"{_TOOL} refuses to write its manifest at '{manifest_to}': the file already there was not written by "
+            "land_files, so it is another step's record or someone's file. overwrite: true does not change this. "
+            "Change config field 'manifest_to'"
+        )
+    if not overwrite:
+        raise ConfigError(
+            f"{_TOOL} refuses to write its manifest at '{manifest_to}': a manifest is already there, the record of "
+            "files landed before, perhaps the ones a month-end was built on. Name a new path, such as one per "
+            "period, or set overwrite: true to replace it"
         )
 
 
@@ -325,6 +428,8 @@ def _planned(files: pl.DataFrame, config: Mapping[str, Any]) -> list[_File]:
     planned = [
         _File(name, source, request if "name" in files.columns else None) for name, source, request in zip(names, sources, given)
     ]
+    if config.get("manifest_to") is not None:
+        _check_manifest_target(config)
     _check_folder([file.name for file in planned], named, config)
     return planned
 
@@ -373,6 +478,7 @@ def _refuse_missing(source: str, named: pl.DataFrame, config: Mapping[str, Any])
 def _check_folder(names: Sequence[str], named: pl.DataFrame, config: Mapping[str, Any]) -> None:
     """Refuse a folder that cannot be made, holds another writer's manifest, or holds a file at a landed name."""
     folder, manifest, overwrite = config["folder"], config["manifest"], config["overwrite"]
+    elsewhere = config.get("manifest_to") is not None
     if not is_remote(folder):
         place = Path(folder)
         if place.exists() and not place.is_dir():
@@ -386,12 +492,12 @@ def _check_folder(names: Sequence[str], named: pl.DataFrame, config: Mapping[str
                     f"exist. Create it first, or change config field 'folder', or add '{MAKE_FOLDERS}: true' to make it"
                 )
             return
-    if manifest.casefold() == MANIFEST and holds(_TOOL, "folder", folder, SETTINGS, config):
+    if not elsewhere and manifest.casefold() == MANIFEST and holds(_TOOL, "folder", folder, SETTINGS, config):
         raise ConfigError(
             f"{_TOOL} refuses to land files in '{folder}': it holds {SETTINGS}, so a get_api step lands answers "
             f"there, and {MANIFEST} is that step's manifest. Give this step its own, such as manifest: files.json"
         )
-    if holds(_TOOL, "folder", folder, manifest, config):
+    if not elsewhere and holds(_TOOL, "folder", folder, manifest, config):
         if not _written_here(read_landed_json(_TOOL, "folder", folder, manifest, config)):
             raise ConfigError(
                 f"{_TOOL} refuses to land files in '{folder}': its {manifest} was not written by land_files, so "
@@ -404,7 +510,8 @@ def _check_folder(names: Sequence[str], named: pl.DataFrame, config: Mapping[str
                 "landed before, perhaps the ones a month-end was built on. Name a new folder, such as one per "
                 "period, or set overwrite: true to replace them"
             )
-    if manifest.casefold() != MANIFEST and holds(_TOOL, "folder", folder, MANIFEST, config):
+    # A manifest.json this step does not write is another landing's: a name it lists is never landed over.
+    if (elsewhere or manifest.casefold() != MANIFEST) and holds(_TOOL, "folder", folder, MANIFEST, config):
         listed = read_landed_json(_TOOL, "folder", folder, MANIFEST, config)
         if not isinstance(listed, dict):
             raise ConfigError(
@@ -548,6 +655,38 @@ def _beside_answers_example() -> WorkedExample:
         outputs=Ports({"landed": landed}),
         check_row_order=True,
         setup=_inbox_and_answers,
+    )
+
+
+@contextmanager
+def _inbox_and_delivery() -> Iterator[None]:
+    """The inbox, and a delivery folder that already holds a file someone put there."""
+    with _inbox():
+        scratch_path(_DELIVERY).mkdir()
+        scratch_path(f"{_DELIVERY}/readme.txt").write_bytes(b"Reports for Partner A.\n")
+        yield
+
+
+_DELIVERY: Final[str] = f"{SCRATCH_TOKEN}/delivery"
+
+
+def _manifest_elsewhere_example() -> WorkedExample:
+    files = pl.DataFrame({"path": [f"{_INBOX}/rates_2026-01.csv"]})
+    landed = pl.DataFrame(
+        [("rates_2026-01.csv", f"{_INBOX}/rates_2026-01.csv", len(_RATES), _sha(_RATES))],
+        schema=_RECEIPT,
+        orient="row",
+    )
+    return WorkedExample(
+        scenario="put one file into a delivery folder that already holds others, adding nothing else",
+        configuration={"folder": _DELIVERY, "manifest_to": f"{_LANDED}/delivery_2026-01.json"},
+        explanation="The file is copied into the delivery folder, next to the readme.txt already there, which is "
+        "left as it is. The manifest goes to manifest_to, in the landed folder, with the same content it would "
+        "have in the delivery folder. The delivery folder gets the one file and nothing else.",
+        inputs=Ports({_PORT: files}),
+        outputs=Ports({"landed": landed}),
+        check_row_order=True,
+        setup=_inbox_and_delivery,
     )
 
 
