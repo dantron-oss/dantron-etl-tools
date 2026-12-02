@@ -7,6 +7,23 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **`dantron-etl repair-pivots --rebuild-on-open` mends workbooks whose pivot caches' rows are
+  gone.** In some files openpyxl wrote the first cache's rows into every part, so the other caches had
+  nothing to relink to and were refused. With this flag, each such cache keeps no rows and is rebuilt
+  from its tab when the file is next opened in a spreadsheet. Until then its pivot's cells keep their
+  last values, which a program reading the file without a spreadsheet will see. A cache reading
+  another workbook or a connection, or a file where a cache's rows could be in two places, is still
+  refused.
+
+### Fixed
+
+- **`repair-pivots` no longer links a cache to a copy of another cache's rows.** 0.20.4 could relink a
+  cache to a byte-identical copy of another cache's records, so its pivot showed the other cache's
+  figures until refreshed. Such a file is now listed as "cannot be repaired without
+  --rebuild-on-open". Run `--check` again over files repaired with 0.20.4.
+
 ## [0.20.4] - 2026-12-02
 
 A command to repair existing workbooks whose pivot caches read another cache's rows.
