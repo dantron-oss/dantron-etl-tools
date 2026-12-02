@@ -328,14 +328,28 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Client:
-    """Sends requests for one step: its timeout, its retries, and the secrets its messages must hide."""
+    """Sends requests for one step: its timeout, its retries, and the secrets its messages must hide.
 
-    def __init__(self, tool: str, *, timeout: float, retries: int, max_wait: float, secrets: Secrets) -> None:
+    ``retry_on_timeout`` counts a request that times out as one to ask again, under the same retries
+    and waits as a 429. Only a tool that reads sets it: a send that timed out may have arrived.
+    """
+
+    def __init__(
+        self,
+        tool: str,
+        *,
+        timeout: float,
+        retries: int,
+        max_wait: float,
+        secrets: Secrets,
+        retry_on_timeout: bool = False,
+    ) -> None:
         self.tool = tool
         self.timeout = timeout
         self.retries = retries
         self.max_wait = max_wait
         self.secrets = secrets
+        self.retry_on_timeout = retry_on_timeout
 
     def refusal(self, text: str) -> ConfigError:
         """A refusal of ``text``, cleaned of every secret."""
@@ -366,6 +380,7 @@ class Client:
         opener = urllib.request.build_opener(*handlers)
         sent = {"Accept": "application/json", "User-Agent": _USER_AGENT, **headers}
         attempt = 0
+        timeouts = 0
         while True:
             request = urllib.request.Request(url, data=data, headers=sent, method="POST" if data is not None else "GET")
             try:
@@ -387,8 +402,20 @@ class Client:
                     self._wait(error, attempt, url, what)
                     attempt += 1
                     continue
-                raise self._status_refusal(error, url, what, attempt) from None
+                raise self._status_refusal(error, url, what, attempt, timeouts) from None
             except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
+                if self.retry_on_timeout and timed_out(error):
+                    timeouts += 1
+                    if attempt < self.retries:
+                        sleep(min(2.0**attempt, self.max_wait))
+                        attempt += 1
+                        continue
+                    raise self.refusal(
+                        f"could not get {what} from {shown(url)}: it timed out {timeouts} "
+                        f"time{'' if timeouts == 1 else 's'} in {attempt + 1} "
+                        f"tr{'y' if attempt == 0 else 'ies'}, waiting {self.timeout:g} seconds each time. Raise "
+                        "'timeout' to wait longer for each answer, or 'retries' to ask more times"
+                    ) from None
                 raise self.refusal(f"could not get {what} from {shown(url)}: {_reason(error, self.timeout)}") from None
 
     def _wait(self, error: urllib.error.HTTPError, attempt: int, url: str, what: str) -> None:
@@ -401,12 +428,16 @@ class Client:
             )
         sleep(asked if asked is not None else min(2.0**attempt, self.max_wait))
 
-    def _status_refusal(self, error: urllib.error.HTTPError, url: str, what: str, attempts: int) -> ConfigError:
+    def _status_refusal(
+        self, error: urllib.error.HTTPError, url: str, what: str, attempts: int, timeouts: int = 0
+    ) -> ConfigError:
         try:
             body = error.read()
         except Exception:  # noqa: BLE001 - a body that cannot be read is simply not quoted
             body = b""
         tries = f" after {attempts + 1} tries" if attempts else ""
+        if timeouts:
+            tries += f" ({timeouts} of them timed out)"
         return self.refusal(
             f"got HTTP {error.code} {error.reason} for {what} from {shown(url)}{tries}: {excerpt(body, self.secrets) or '(no body)'}"
         )
@@ -424,6 +455,13 @@ def excerpt(body: bytes, secrets: "Secrets | None" = None) -> str:
         text = secrets.clean(text)
     text = text[:BODY_SHOWN].replace("\r", " ").replace("\n", " ").strip()
     return text + ("..." if len(body) > BODY_SHOWN else "")
+
+
+def timed_out(error: BaseException) -> bool:
+    """Whether a failed request timed out, connecting or waiting for the answer."""
+    if isinstance(error, urllib.error.URLError) and isinstance(error.reason, BaseException):
+        error = error.reason
+    return isinstance(error, TimeoutError)
 
 
 def _reason(error: BaseException, timeout: float) -> str:

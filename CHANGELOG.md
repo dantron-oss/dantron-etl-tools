@@ -7,6 +7,26 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-02
+
+A chain's plan no longer shows a start time it cannot know, and get_api can ask again after a timeout.
+
+### Added
+
+- **get_api can ask again after a timeout.** `retry_on_timeout: true` asks again when an answer does
+  not come within `timeout`, under the same `retries` and waits as a 429, for a GET and for a POST that
+  reads. When the retries run out, the refusal says how many times it timed out. post_api and put_api
+  have no such setting, because a send that timed out may have arrived.
+
+### Fixed
+
+- **A chain's plan no longer shows a moment it cannot know.** A derived value worked out from
+  `run_started()`, directly or through another derived value, is shown as "set when the run starts" in
+  the plan, on the chain's page and in its check. A file or table named with it has that part shown as
+  `<set when the run starts>`. Before, the plan showed a time that the run then did not use, so a person
+  confirmed a file name that never appeared. The run still reads the clock when it starts, and its
+  saved record holds the real value.
+
 ## [0.24.0] - 2026-12-02
 
 A step that shows key lines when a run ends, readers that pick columns and take their files from a
@@ -1427,7 +1447,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.1...v0.22.0

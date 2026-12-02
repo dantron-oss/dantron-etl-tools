@@ -56,6 +56,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `max_pages` | integer | default `1000` |  | The most pages one run asks for. Needing more stops the run; it never cuts short. |
 | `timeout` | number | default `30` |  | How many seconds to wait for each answer. |
 | `retries` | integer | default `3` |  | How many times to ask again after 'too many requests' (429) or a server failure (500, 502, 503, 504). |
+| `retry_on_timeout` | boolean | default `false` |  | Ask again, under 'retries', when an answer does not come within 'timeout'. |
 | `max_wait` | number | default `60` |  | The longest wait in seconds before asking again. A server asking for longer stops the run. |
 | `column_types` | array | optional |  | Columns whose worked-out type is wrong, with the type they should be. |
 | `column_types[].column` | string | required |  | The column name, with dots for a nested key, such as 'rate.v'. |
@@ -111,6 +112,7 @@ More on some settings:
 - `requests_from`: For example {port: windows, name_column: window, params: [{name: start, column: start}, {name: end, column: end}], land_name_column: file}.
 - `request_column`: For example 'window'.
 - `max_rows`: For example 1048575.
+- `retry_on_timeout`: For example true, for an API that is sometimes slow to answer. A sending tool has no such setting: a send that timed out may still have arrived.
 - `land_to`: For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.
 - `land_name`: For example 'rates.json'.
 - `make_folders`: Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on a period's first run.
@@ -138,6 +140,7 @@ More on some settings:
 - A key missing from a record is null in that row. A column named in 'column_types' that no record has is refused.
 - No records at all is refused, because it usually means a wrong address or filter. When none is a correct answer, set allow_empty: true and list every column in 'column_types', so the empty table still has its columns.
 - Each answer is waited for up to 'timeout' seconds. 'too many requests' (429) and a server failure (500, 502, 503, 504) are asked again up to 'retries' times, waiting as long as the Retry-After header says, or 1, 2, 4 seconds without it. A wait longer than 'max_wait' stops the run.
+- A request that times out stops the run at once. With retry_on_timeout: true it is asked again too, under the same 'retries' and waits, for every request the step makes, a POST that reads included. When the retries run out, the refusal says how many times it timed out.
 - Any other HTTP error, or an answer that is not JSON, stops the run, naming the status, the address with its query values hidden, and the start of the answer.
 - The saved run records each page: its address, its records and the SHA-256 of the answer, so it says exactly what the figures came from.
 - method: post sends a POST to an address that answers a query, such as a saved report's '/api/card/4820/query/json'. It is still reading. 'body' gives the JSON to send, as text, and may hold ${rules.*}; 'body_from' takes it from a port holding exactly one row. The body must be valid JSON, or the step is refused before anything is sent. It goes with 'Content-Type: application/json'. Without a body, an empty POST is sent.

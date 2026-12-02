@@ -559,7 +559,7 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
     print("Running it will write:")
     for member in covered:
         for write in plan.members[member].write_list:
-            print(f"  {member}: {write.target}  [{write.detail}]")
+            print(f"  {member}: {plan.shown(write.target)}  [{plan.shown(write.detail)}]")
     if not arguments.yes:
         try:
             typed = input(f"Type the chain's name ({name}) to go ahead: ").strip()
@@ -580,6 +580,8 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
 
 def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
     """A chain's plan in plain lines: values, order, hand-offs, and what comes from and goes outside."""
+    from .chains.plan import SET_WHEN_RUN_STARTS
+
     lines = [f"Chain {plan.name}: {plan.title}"]
     if plan.values:
         lines.append("Parameters:")
@@ -599,8 +601,9 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         lines.append("Worked out from them:")
         for key, value in plan.derived.items():
             expression = plan.chain.derived[key].expression
-            again = ", worked out again when the run starts" if plan.chain.reads_run_started(key) else ""
-            lines.append(f"  {key}: {value} = {expression}{again}, used by {', '.join(plan.users(key))}")
+            # A value from run_started() is not known until the run starts: never show the moment of the plan.
+            shown = SET_WHEN_RUN_STARTS if plan.set_when_run_starts(key) else value
+            lines.append(f"  {key}: {shown} = {expression}, used by {', '.join(plan.users(key))}")
     at_once = "1 pipeline at a time" if plan.max_parallel == 1 else f"up to {plan.max_parallel} pipelines at a time"
     lines.append(f"Runs {at_once}, in this order:")
     width = max(len(name) for name in plan.order)
@@ -610,13 +613,13 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         lines.append(f"  {name.ljust(width)}  {after}{skipped}")
     if plan.handoffs:
         lines.append("What passes between them:")
-        lines += [f"  {one.writer} -> {one.reader}: {one.target.shown}" for one in plan.handoffs]
+        lines += [f"  {one.writer} -> {one.reader}: {plan.shown(one.target.shown)}" for one in plan.handoffs]
     if plan.outside:
         lines.append("Read from outside the chain:")
-        lines += [f"  {target.shown} ({', '.join(readers)})" for target, readers in plan.outside]
+        lines += [f"  {plan.shown(target.shown)} ({', '.join(readers)})" for target, readers in plan.outside]
     if plan.results:
         lines.append("Written and not read again inside the chain:")
-        lines += [f"  {target.shown} ({writer})" for target, writer in plan.results]
+        lines += [f"  {plan.shown(target.shown)} ({writer})" for target, writer in plan.results]
     return "\n".join(lines)
 
 

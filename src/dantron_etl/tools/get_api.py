@@ -289,6 +289,11 @@ class GetApi:
                 "(500, 502, 503, 504).",
                 default=3,
             ),
+            "retry_on_timeout": ConfigField(
+                type="boolean",
+                description="Ask again, under 'retries', when an answer does not come within 'timeout'.",
+                default=False,
+            ),
             "max_wait": ConfigField(
                 type="number",
                 description="The longest wait in seconds before asking again. A server asking for longer stops "
@@ -542,6 +547,9 @@ class GetApi:
                 "failure (500, 502, 503, 504) are asked again up to 'retries' times, waiting as long as the "
                 "Retry-After header says, or 1, 2, 4 seconds without it. A wait longer than 'max_wait' stops "
                 "the run.",
+                "A request that times out stops the run at once. With retry_on_timeout: true it is asked again "
+                "too, under the same 'retries' and waits, for every request the step makes, a POST that reads "
+                "included. When the retries run out, the refusal says how many times it timed out.",
                 "Any other HTTP error, or an answer that is not JSON, stops the run, naming the status, the "
                 "address with its query values hidden, and the start of the answer.",
                 "The saved run records each page: its address, its records and the SHA-256 of the answer, so "
@@ -638,6 +646,8 @@ class GetApi:
                 "start}, {name: end, column: end}], land_name_column: file}.",
                 "request_column": "For example 'window'.",
                 "max_rows": "For example 1048575.",
+                "retry_on_timeout": "For example true, for an API that is sometimes slow to answer. A sending "
+                "tool has no such setting: a send that timed out may still have arrived.",
                 "land_to": "For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.",
                 "land_name": "For example 'rates.json'.",
                 MAKE_FOLDERS: "Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on "
@@ -715,6 +725,7 @@ class GetApi:
             retries=config["retries"],
             max_wait=config["max_wait"],
             secrets=Secrets(),
+            retry_on_timeout=config["retry_on_timeout"],
         )
         if config["replay_from"] is not None:
             reads = _replayed_reads(client, requests, config)
