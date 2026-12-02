@@ -507,6 +507,8 @@ class TestTextFunctions:
             pytest.param("concat([partner], '_x0041_')", "_x0041_", id="a_text_read_as_one_character"),
             pytest.param("len(concat([partner], '\U0001F600'))", "U+FFFF", id="a_counted_character_past_ffff"),
             pytest.param("upper([partner])", "cannot use upper()", id="another_text_function"),
+            # fill() is a text function of the language, and a spreadsheet has no function that does the same.
+            pytest.param("fill('{p}', 'p', [partner])", "cannot use fill()", id="fill_has_no_spreadsheet_function"),
         ],
     )
     def test_text_written_into_a_formula_that_cannot_hold_it_is_refused(self, tmp_path: Path, value: str, says: str) -> None:

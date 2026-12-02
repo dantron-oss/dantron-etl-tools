@@ -11,6 +11,7 @@ Why: docs/design/tools.md#write_excel
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -1538,7 +1539,7 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
                 f"write_excel refuses column {name!r} on port {port!r}, bound for tab {sheet!r}: "
                 f"a cell holds a double, which keeps {MAX_CELL_DIGITS} significant digits, and "
                 f"values such as {shown} have more, so the tab would show a different figure. "
-                f"Round the column upstream, or cast it to String to show every digit as text",
+                f"{_how_to_fit_a_cell(name, too_long[name])}",
                 offending=too_long,
                 total=frame.height,
             )
@@ -1555,6 +1556,25 @@ def _refuse_what_no_cell_holds(entry: Mapping[str, Any], frame: pl.DataFrame) ->
                 offending=offending,
                 total=frame.height,
             )
+
+
+def _how_to_fit_a_cell(name: str, too_long: pl.Series) -> str:
+    """What to do about an exact column with more significant digits than a cell keeps.
+
+    The places offered are the most that keep the largest value to the digits a cell keeps; every
+    smaller value then fits too. Where even its whole number has too many digits, rounding cannot help.
+    """
+    largest = too_long.abs().max()
+    as_text = "or cast it to String to show every digit as text"
+    if not isinstance(largest, Decimal):
+        return f"Round the column upstream, {as_text}"
+    places = MAX_CELL_DIGITS - 1 - largest.adjusted()
+    if places < 0:
+        return (
+            f"Values such as {largest} have more whole digits than a cell keeps, so rounding cannot help: cast "
+            f"the column to String to show every digit as text"
+        )
+    return f"Round it with round([{name}], {places}) in a formula step before this one, {as_text}"
 
 
 def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> dict[str, int]:
