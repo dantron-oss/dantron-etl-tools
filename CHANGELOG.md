@@ -7,6 +7,20 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-02
+
+get_api reads rows given as lists, and checks the rows it read against the source's own count.
+
+### Added
+
+- **Rows given as lists, named elsewhere in the answer.** `get_api` and `read_json` read
+  `{"cols": [...], "rows": [[...]]}` with `column_names_at` and `column_name_key`. Each list becomes
+  a row in the names' order, read exactly as an object's values are. A row of the wrong length, a bad
+  or repeated name, and pages that name different columns are refused, naming the page and the row.
+- **Check the rows against the source's own count.** `get_api`'s `total_at: '@odata.count'` reads the
+  total from the first answer of each request. The run stops, before anything is landed, when the rows
+  read differ from it. Each manifest entry records it as `total`, and `replay_from` checks it again.
+
 ## [0.21.0] - 2026-12-02
 
 Exact refs and a count in write_excel formulas, writers that share a folder, and dates and times read
@@ -1269,7 +1283,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.5...v0.21.0
 [0.20.5]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.4...v0.20.5
 [0.20.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...v0.20.4

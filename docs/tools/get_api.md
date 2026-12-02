@@ -38,6 +38,9 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `auth.client_secret_from` | string | optional |  | With 'oauth2_client_credentials': the environment variable holding the client secret. |
 | `auth.scope` | string | optional |  | With 'oauth2_client_credentials', if the token address needs it: the scope to ask for. |
 | `records_at` | string | optional |  | Where the list of records sits in each answer, as keys joined with dots, such as 'data.items'. Left out, the answer itself is the list. One object there is one record. |
+| `column_names_at` | string | optional |  | Where each answer holds the list of column names, in order, when each record at 'records_at' is a list of values rather than an object, such as 'data.cols'. |
+| `column_name_key` | string | optional |  | With 'column_names_at': when that list holds objects, the key of each that holds its name, such as 'name'. Left out, the list holds the names as text. |
+| `total_at` | string | optional |  | Where the first answer of each request says how many records the source has, such as '@odata.count'. The rows read must come to that number, or the run stops. |
 | `paging` | object | optional |  | How to get the next page. Left out, one request is made. |
 | `paging.next_link` | string | optional |  | Where each answer holds the address of the next page, such as 'links.next'. |
 | `paging.link_header` | boolean | optional |  | true: follow the next page named in the answer's Link header. |
@@ -93,6 +96,9 @@ More on some settings:
 - `header_from`: For example [{name: X-Api-Key, env: PARTNER_A_API_KEY}].
 - `auth`: For example {kind: bearer, token_from: API_TOKEN}.
 - `records_at`: For example 'observations', or 'data.items'.
+- `column_names_at`: For example 'data.cols', for {"data": {"cols": ["region", "amount"], "rows": [["North", 1234.56]]}} with records_at: data.rows.
+- `column_name_key`: For example 'name', for cols holding [{"name": "region"}, {"name": "amount"}]. Required when the names are objects; refused when they are text.
+- `total_at`: For example '@odata.count', for {"@odata.count": 2, "value": [...]} asked with $count=true.
 - `paging`: For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.
 - `column_types`: For example [{column: d, type: Date}, {column: FXUSDCAD.v, type: Decimal, places: 4}].
 - `body`: For example '{"parameters": [{"type": "date", "value": "${rules.period}"}]}'.
@@ -118,6 +124,8 @@ More on some settings:
 - 'max_pages' (1,000 unless set) is the most requests one run makes, the empty page that ends the paging included. Needing more stops the run; the rows are never cut short.
 - A path such as 'data.items' steps into each key in turn. A key that holds dots itself, such as '@odata.nextLink', is read whole when the object has it.
 - An answer that is one object, such as {"status": "ok", "count": 3}, is one record, one row, at 'records_at' or as the whole answer, by read_json's rule. An object whose values are all objects is refused, and so is an empty one. So is an object holding a list, at any depth, that is empty or holds objects, such as {"count": 0, "items": []}: the refusal names its path for 'records_at'. A list of plain values does not stop one record.
+- Some services give each record as a list of values and the column names once, elsewhere in the answer, such as {"data": {"cols": [{"name": "region"}], "rows": [["North"]]}}. Set records_at: data.rows and column_names_at: data.cols, and column_name_key: name when the names are objects. Each list becomes a row, its values in the names' order, read exactly as an object's values are. A row with too few or too many values, a record that is not a list, and a name that is missing, not text, blank or given twice are refused, naming the page and the row. Every page and request must give the same names; ones that differ are refused. No rows with names present is an empty table with those columns, under allow_empty.
+- total_at: '@odata.count' checks the rows against the source's own count. The first answer of each request must hold a whole number there; later pages' numbers are ignored. Once every page of the request is read, its rows must equal that number, or the run stops before anything is landed or returned, naming the request and both numbers. Text such as "41250" is refused, not read as a number. With land_to, each manifest entry records it as 'total', and replay_from checks it again from the landed answers.
 - Types are worked out from every page: whole numbers, decimals (Float64), true/false or text. A column holding numbers in some records and text in others is refused; say what it is in 'column_types'. A list is kept as its JSON text, such as '["a", "b"]'.
 - 'column_types' corrects a column's type, as in read_csv. Values that are text, such as '1.3708', convert to numbers or dates. A Decimal is built from the number exactly as the answer wrote it, never through a float. A value with more places than declared is refused, never rounded.
 - A key missing from a record is null in that row. A column named in 'column_types' that no record has is refused.
@@ -132,11 +140,11 @@ More on some settings:
 - A plan with no rows is refused unless allow_empty: true. A request name that is blank or repeated, a blank value, and a body that is not JSON are refused, naming the request, before any request is sent.
 - max_rows refuses a request whose pages together give that many rows or more, naming it. An export that stops at a cap, such as 1,048,575 rows, then stops the run instead of looking complete.
 - land_to: <folder> saves every answer byte for byte, as 'page-0001.json', 'page-0002.json' and so on, or as 'land_name' (one request) or 'land_name_column' (a plan) name it. With paging, a named request's first page takes the name and each later page adds its number before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name ending in .json or .csv as 'format' says; two requests naming one file are refused before any request.
-- manifest.json lists each landed file under its name, so read_json with key_column: file reads it as a table: 'request' (its name, or null for one request), 'source' (the method's address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', 'sha256', 'rows' and 'page'. landing.json beside it keeps the method, format and records_at, and each request's name and the SHA-256 of its body.
+- manifest.json lists each landed file under its name, so read_json with key_column: file reads it as a table: 'request' (its name, or null for one request), 'source' (the method's address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', 'sha256', 'rows' and 'page', and 'total' with total_at. landing.json beside it keeps the method, format and records_at (and column_names_at, column_name_key and total_at when set), and each request's name and the SHA-256 of its body.
 - The answers are written first, landing.json next and manifest.json last, only once every answer has been read and turned into rows. A run that fails leaves no manifest, so it can never be replayed by mistake. A folder already holding a manifest is refused unless overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an answer that holds a secret value itself is refused, not saved. The folder is made if its parent exists.
 - A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and set overwrite: true while trying a flow out, or a later run is refused for the manifest the preview left.
 - replay_from: <folder> reads the answers landed there instead of calling the web API: no request is made and no credential or address variable is read. Each file is checked against the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built exactly as the live call built them, by the step's records_at, format, column_types and max_rows.
-- A replay is refused when the folder was landed with another method, format or records_at, or for other requests: a different number, a different name, or a different body. 'replay_from' with 'land_to' is refused.
+- A replay is refused when the folder was landed with another method, format, records_at, column_names_at, column_name_key or total_at, or for other requests: a different number, a different name, or a different body. 'replay_from' with 'land_to' is refused.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
@@ -297,6 +305,38 @@ Rows out:
 | South | 100.10 |
 
 A month-end run landed this saved report's CSV answer. The replay reads card_4820.csv from the folder, checks it against the SHA-256 in manifest.json, and reads it exactly as the live answer was read. No request is made, so REPORTS_API_URL and any credential need not be set.
+
+## Example 5
+
+rows given as lists, named in the answer, checked against its count
+
+```yaml fragment
+tool: get_api
+config:
+  url_from: RATES_API_URL
+  url_path: api/query/totals
+  records_at: data.rows
+  column_names_at: data.cols
+  column_name_key: name
+  total_at: row_count
+  column_types:
+  - column: amount
+    type: Decimal
+    places: 2
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| region | amount |
+|---|---|
+| North | 1234.56 |
+| South | 100.10 |
+
+The service gives each row as a list of values and the column names once, under 'data.cols', each in an object's 'name'. Each list becomes a row in the names' order. 'row_count' says the source has 2 rows, and 2 were read; any other number would stop the run.
 
 ---
 
