@@ -42,7 +42,8 @@ checked with an explicit stack, not recursion (a recursive check would crash on 
 to refuse), and `RecursionError` and `MemoryError` from the parser become ordinary refusals. A flat
 list of ten thousand values passes the depth limit, so a breadth limit (`MAX_NODES`) refuses it by the
 limit that actually applies. `MAX_NODES` sits below half of `MAX_TEXT_LENGTH`, since about two
-characters buy one node.
+characters buy one node. One limit applies after compiling: `MAX_COMPILED_PARTS` bounds the engine's
+own tree (see [Each value worked out once](#each-value-worked-out-once)).
 
 The limits are public because they are part of the contract: a limit an author cannot see is one they
 cannot design around. They are generous next to any real condition (the widest is a membership test
@@ -291,6 +292,31 @@ written) and, when any branch is exact, compiles every branch at the largest of 
 (`compile_exact_for`). A value too large for those places stops the step only on the rows that take
 that branch, through `refuse_exact_too_large`, the same helper a tool uses for any exact answer it
 works out itself.
+
+### Each value worked out once
+
+Each exact operation reads its values several times: a product about ten times, to check its
+size and then work it out. Up to 0.19.2 a value that was itself a calculation was copied into the
+engine's tree at each read, so every level of nesting multiplied the tree. `[a] * [g] * [r]`
+compiled to 76,967 parts, and the engine took 585 MB over it on ten rows; `round([a] * round([g], 12) * [r], 10)`
+passed two million parts, and a run of it on 13,477 rows passed 28 GB. Some functions did the same
+(`mod`, `month_end`, `months_between`, float `round`).
+
+`once` (`expr/once.py`) now builds each operation on stand-ins first and counts the reads. A value
+read once, or one of no more than four parts, stays where it is, so `[a] * [b]` on two columns
+compiles exactly as before. A larger value read twice is worked out once. The operation then runs
+on the result a batch of rows at a time: the same polars expression, on whole columns, through
+`map_batches(..., is_elementwise=True)`. Being elementwise, it runs once for the whole column even
+inside `group_by` and `over`, never once per group. The answer keeps the name and type the copied
+form gave, so every exact answer is unchanged. A test holds the 0.19.2 builders as an oracle and
+compares the two on random values; a second compares with Python's decimals. The tree now grows by
+a fixed amount per operation, and the reported expression compiles to 138 parts.
+
+A guard stays behind it: an expression whose tree passes `MAX_COMPILED_PARTS` (100,000) is refused
+before any row is read, and the refusal says to split it across formula steps. Written plainly,
+nothing reaches it. The costliest operation, an exact product, is about 120 parts per part of
+text, so the longest expression `MAX_NODES` allows comes to about 60,000. A test holds every
+function to that bound.
 
 ## Quoting and literals
 
