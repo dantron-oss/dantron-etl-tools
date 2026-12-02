@@ -7,6 +7,11 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-02
+
+A new tool, read_json (39 tools now), a `fill()` function for text, error cells read on purpose, and
+more control over templates and hidden columns.
+
 ### Added
 
 - **Read a JSON file with `read_json`.** It reads one `.json` file, or every file a pattern
@@ -1017,7 +1022,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.4...v0.19.0
 [0.18.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.3...v0.18.4
