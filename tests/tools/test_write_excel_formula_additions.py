@@ -3,9 +3,10 @@
 would read as a pattern.
 
 Each formula written is worked out again here from the cells it points at in the saved file, by a
-small spreadsheet of its own (IF, SUMIFS, AVERAGEIFS, SUMPRODUCT over arrays, SUM, ROUND, LEN, LEFT,
-RIGHT, SUBSTITUTE and &, counting characters as a spreadsheet does), and must give the figure saved
-in its cell. SUMIFS and AVERAGEIFS read each criterion as a spreadsheet does: * and ? as wildcards,
+small spreadsheet of its own (IF, SUMIFS, AVERAGEIFS, COUNTIFS, SUMPRODUCT over arrays, SUM, ROUND,
+LEN, LEFT, RIGHT, SUBSTITUTE and &, counting characters as a spreadsheet does), and must give the
+figure saved in its cell. SUMIFS, AVERAGEIFS and COUNTIFS read each criterion as a spreadsheet
+does: * and ? as wildcards,
 ~ as their escape, and a leading < > = <= >= <> as a comparison.
 
 The rules pinned here, each with its mirror:
@@ -31,9 +32,21 @@ The rules pinned here, each with its mirror:
   key: worked out as a spreadsheet does, each gives the flow's figure. Its mirror: a key column with
   neither is written as the cell alone, as before, and only the key column that needs it is
   escaped. An empty key is still refused.
+- 'count_from' is =COUNTIFS over another table's rows whose 'match' columns equal this row's, text
+  ignoring capitals, with 'match' or with 'match_this' and 'match_other', one criterion per key; a
+  row nothing matches gives 0. Its keys are escaped as 'sum_from's are, and a plain key column is
+  the cell alone. A figure the count does not give is refused. Where the other table has no rows
+  the cell is =0 and the figure must be 0; a 'sum_from' over that table is refused. An empty key is
+  refused, with rows on the other table or none. Keys of different types, or of a type a spreadsheet
+  does not match as the flow does, and a key either table does not write, are refused, the same with
+  no rows on this table as with many. 'when' and 'round' work as for every kind. A port that is not
+  a table, a port written to several tabs, two kinds, two match forms, half a pair, pairs of
+  different lengths and a 'column' setting are refused. A key column 'drop_empty_columns' leaves out
+  of one workbook is refused, naming it.
 """
 
 import re
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
@@ -321,6 +334,10 @@ def _averageifs(values: list[Any], *pairs: Any) -> float:
     return sum(numbers) / len(numbers)
 
 
+def _countifs(*pairs: Any) -> float:
+    return float(len(_matching(list(range(len(pairs[0]))), pairs)))
+
+
 def _substitute(text: Any, old: Any, new: Any) -> str:
     return _text(text).replace(_text(old), _text(new))
 
@@ -342,6 +359,7 @@ def _round(value: Any, places: float) -> float:
 _FUNCTIONS = {
     "SUM": _sum, "SUMIFS": _sumifs, "SUMPRODUCT": _sumproduct, "IF": _if, "ROUND": _round,
     "LEN": _len, "LEFT": _left, "RIGHT": _right, "AVERAGEIFS": _averageifs, "SUBSTITUTE": _substitute,
+    "COUNTIFS": _countifs,
 }
 
 
@@ -383,6 +401,8 @@ class TestTheSpreadsheetHere:
         assert Spreadsheet(book, "T").evaluate("=SUMPRODUCT((A1:A2=\"Q1\")*B1:B2*B1:B2)/SUMIFS(B1:B2,A1:A2,\"q1\")") == 2.0
         assert Spreadsheet(book, "T").evaluate('=IF(SUM(C1:C2)=0,"",1)') == ""
         assert Spreadsheet(book, "T").evaluate("=ROUND(B1/3,2)") == 0.67
+        assert Spreadsheet(book, "T").evaluate('=COUNTIFS(A1:A2,"q*")') == 2.0
+        assert Spreadsheet(book, "T").evaluate('=COUNTIFS(A1:A2,"q2",B1:B2,2)') == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -838,3 +858,183 @@ class TestTheSmallSpreadsheetReadsCriteriaAsASpreadsheetDoes:
     )
     def test_a_criterion(self, cell: Any, criterion: Any, meets: bool) -> None:
         assert _meets(cell, criterion) is meets
+
+
+# ---------------------------------------------------------------------------
+# 'count_from': how many rows of another table match this row's keys
+# ---------------------------------------------------------------------------
+
+# Partner A twice in other capitals, Partner B once, Partner C never.
+LEDGER = pl.DataFrame(
+    {"partner": ["Partner A", "PARTNER A", "Partner B", "Partner D"], "region": ["North", "South", "North", "North"], "amount": [1234.56, 99.0, 40.0, 7.5]}
+)
+COUNTED = pl.DataFrame({"partner": ["partner a", "Partner B", "Partner C"], "lines": [2, 1, 0]})
+COUNT_FROM = {"column": "lines", "count_from": {"port": "ledger", "match": ["partner"]}}
+
+
+def counted_config(path: Path, rule: dict[str, Any], summary_entry: dict[str, Any] | None = None, **ledger_entry: Any) -> dict[str, Any]:
+    return {
+        "path": str(path),
+        "sheets": [
+            {"port": "counted", "sheet": "Summary", "formulas": [rule], **(summary_entry or {})},
+            {"port": "ledger", "sheet": "Ledger", **ledger_entry},
+        ],
+    }
+
+
+def formulas_in(path: Path, sheet: str, column: str, rows: range) -> list[Any]:
+    tab = openpyxl.load_workbook(path)[sheet]
+    return [tab[f"{column}{row}"].value for row in rows]
+
+
+def saved_in(path: Path, sheet: str, column: str, rows: range) -> list[Any]:
+    tab = openpyxl.load_workbook(path, data_only=True)[sheet]
+    return [tab[f"{column}{row}"].value for row in rows]
+
+
+class TestCountFrom:
+    def test_counts_the_matching_rows_ignoring_capitals_and_a_row_nothing_matches_is_0(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        write({"counted": COUNTED, "ledger": LEDGER}, counted_config(path, COUNT_FROM))
+        assert formulas_in(path, "Summary", "B", range(2, 5)) == [f"=COUNTIFS('Ledger'!$A$2:$A$5,A{row})" for row in range(2, 5)]
+        assert saved_in(path, "Summary", "B", range(2, 5)) == [2, 1, 0]
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_match_this_and_match_other_pair_columns_of_different_names(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        rule = {"column": "lines", "count_from": {"port": "ledger", "match_this": ["name"], "match_other": ["partner"]}}
+        write({"counted": COUNTED.rename({"partner": "name"}), "ledger": LEDGER}, counted_config(path, rule))
+        assert formula_at(path, "Summary", "B2") == "=COUNTIFS('Ledger'!$A$2:$A$5,A2)"
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_each_key_is_a_criterion_and_all_of_them_must_match(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        counted = pl.DataFrame({"region": ["North", "North", "South"], "partner": ["partner a", "Partner B", "Partner B"], "lines": [1, 1, 0]})
+        rule = {"column": "lines", "count_from": {"port": "ledger", "match": ["region", "partner"]}}
+        write({"counted": counted, "ledger": LEDGER}, counted_config(path, rule))
+        assert formula_at(path, "Summary", "C2") == "=COUNTIFS('Ledger'!$B$2:$B$5,A2,'Ledger'!$A$2:$A$5,B2)"
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_a_figure_the_count_does_not_give_is_refused_and_nothing_is_written(self, tmp_path: Path) -> None:
+        wrong = COUNTED.with_columns(pl.Series("lines", [3, 1, 0]))
+        message = refusal(DataError, {"counted": wrong, "ledger": LEDGER}, counted_config(tmp_path / "a.xlsx", COUNT_FROM))
+        assert "=COUNTIFS('Ledger'!$A$2:$A$5,A2)" in message and "gives 2.0 where the flow's figure is 3.0" in message
+        assert not (tmp_path / "a.xlsx").exists()
+
+    def test_keys_a_spreadsheet_would_read_as_a_pattern_count_only_themselves(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        summary = MARKED_SUMMARY.with_columns(pl.Series("repaid", [1, 1, 1, 1, 1, 2]))
+        write({"summary": summary, "log": MARKED_LOG}, marked_config(path, {"column": "repaid", "count_from": {"port": "log", "match": ["entity"]}}))
+        assert formula_at(path, "Summary", "B2") == "=COUNTIFS('Log'!$A$2:$A$14," + ESCAPED.format("A2") + ")"
+        assert saved_at(path, "Summary", "B7") == 2, "plain and PLAIN, as a spreadsheet counts them"
+        assert every_formula_gives_its_saved_figure(path) == 6
+
+    def test_a_plain_key_column_is_the_cell_alone(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        summary = pl.DataFrame({"entity": ["E1", "plain"], "repaid": [1, 2]})
+        write({"summary": summary, "log": MARKED_LOG}, marked_config(path, {"column": "repaid", "count_from": {"port": "log", "match": ["entity"]}}))
+        assert formula_at(path, "Summary", "B2") == "=COUNTIFS('Log'!$A$2:$A$14,A2)"
+        assert every_formula_gives_its_saved_figure(path) == 2
+
+    def test_whole_number_and_date_keys_count(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        ledger = pl.DataFrame({"account": [4000, 1000, 4000], "month": [date(2026, 1, 31), date(2026, 1, 31), date(2026, 2, 28)]})
+        counted = pl.DataFrame({"account": [4000, 1000], "month": [date(2026, 1, 31), date(2026, 2, 28)], "lines": [1, 0]})
+        write({"counted": counted, "ledger": ledger}, counted_config(path, {"column": "lines", "count_from": {"port": "ledger", "match": ["account", "month"]}}))
+        assert formula_at(path, "Summary", "C2") == "=COUNTIFS('Ledger'!$A$2:$A$4,A2,'Ledger'!$B$2:$B$4,B2)"
+        assert saved_in(path, "Summary", "C", range(2, 4)) == [1, 0]
+
+    def test_an_empty_other_table_gives_the_figure_0(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        write({"counted": COUNTED.with_columns(pl.lit(0).alias("lines")), "ledger": LEDGER.head(0)}, counted_config(path, COUNT_FROM, allow_empty=True))
+        assert formulas_in(path, "Summary", "B", range(2, 5)) == ["=0", "=0", "=0"]
+        assert saved_in(path, "Summary", "B", range(2, 5)) == [0, 0, 0]
+
+    def test_a_figure_other_than_0_over_an_empty_table_is_refused(self, tmp_path: Path) -> None:
+        message = refusal(DataError, {"counted": COUNTED, "ledger": LEDGER.head(0)}, counted_config(tmp_path / "a.xlsx", COUNT_FROM, allow_empty=True))
+        assert "would write =0" in message and "the flow's figure is 2.0" in message
+
+    def test_a_sum_over_the_same_empty_table_is_refused(self, tmp_path: Path) -> None:
+        rule = {"column": "lines", "sum_from": {"port": "ledger", "column": "amount", "match": ["partner"]}}
+        frames = {"counted": COUNTED.with_columns(pl.lit(0.0).alias("lines")), "ledger": LEDGER.head(0)}
+        assert "has no rows to add up" in refusal(DataError, frames, counted_config(tmp_path / "a.xlsx", rule, allow_empty=True))
+
+    @pytest.mark.parametrize("ledger_rows", [4, 0], ids=["other_table_with_rows", "other_table_empty"])
+    def test_an_empty_key_is_refused(self, tmp_path: Path, ledger_rows: int) -> None:
+        counted = COUNTED.with_columns(pl.Series("partner", ["partner a", None, "Partner C"]))
+        frames = {"counted": counted, "ledger": LEDGER.head(ledger_rows)}
+        message = refusal(DataError, frames, counted_config(tmp_path / "a.xlsx", COUNT_FROM, allow_empty=True))
+        assert "an empty key" in message and "'count_from'" in message
+
+    @pytest.mark.parametrize("height", [0, 3], ids=["no_rows", "rows"])
+    @pytest.mark.parametrize(
+        ("counted", "ledger", "words"),
+        [
+            pytest.param(COUNTED, LEDGER.with_columns(pl.Series("partner", [1, 2, 1, 3])), "which hold String here and Int64", id="types_differ"),
+            pytest.param(
+                COUNTED.with_columns(pl.Series("partner", [1.5, 2.5, 3.5])),
+                LEDGER.with_columns(pl.Series("partner", [1.5, 1.5, 2.5, 4.5])),
+                "which hold Float64 here and Float64",
+                id="a_type_not_matched_exactly",
+            ),
+            pytest.param(COUNTED.rename({"partner": "name"}), LEDGER, "matching on 'partner', which tab 'Summary' does not write", id="missing_here"),
+            pytest.param(COUNTED, LEDGER.rename({"partner": "name"}), "matching on 'partner', which port 'ledger' does not write", id="missing_there"),
+        ],
+    )
+    def test_keys_that_cannot_match_are_refused_with_no_rows_as_with_many(
+        self, tmp_path: Path, counted: pl.DataFrame, ledger: pl.DataFrame, words: str, height: int
+    ) -> None:
+        frames = {"counted": counted.head(height), "ledger": ledger}
+        message = refusal(ConfigError, frames, counted_config(tmp_path / "a.xlsx", COUNT_FROM, {"allow_empty": True}))
+        assert words in message and "'count_from'" in message
+        assert not (tmp_path / "a.xlsx").exists()
+
+    def test_when_puts_the_count_only_on_the_rows_it_picks(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        counted = COUNTED.with_columns(pl.Series("is_counted", [True, False, True]), pl.Series("lines", [2, 7, 0]))
+        write({"counted": counted, "ledger": LEDGER}, counted_config(path, {**COUNT_FROM, "when": "is_counted"}))
+        assert formulas_in(path, "Summary", "B", range(2, 5)) == ["=COUNTIFS('Ledger'!$A$2:$A$5,A2)", 7, "=COUNTIFS('Ledger'!$A$2:$A$5,A4)"]
+
+    def test_round_wraps_the_count(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        write({"counted": COUNTED, "ledger": LEDGER}, counted_config(path, {**COUNT_FROM, "round": 0}))
+        assert formula_at(path, "Summary", "B2") == "=ROUND(COUNTIFS('Ledger'!$A$2:$A$5,A2),0)"
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    @pytest.mark.parametrize(
+        ("count_from", "words"),
+        [
+            pytest.param({"port": "nowhere", "match": ["partner"]}, "'count_from' port 'nowhere' in 'formulas' rule 1 on tab 'Summary', which is not a table this step writes", id="a_port_that_is_not_a_table"),
+            pytest.param({"port": "ledger", "match": ["partner"], "match_this": ["partner"], "match_other": ["partner"]}, "never both forms", id="both_forms"),
+            pytest.param({"port": "ledger", "match_this": ["partner"]}, "never both forms", id="half_a_pair"),
+            pytest.param({"port": "ledger"}, "never both forms", id="no_match"),
+            pytest.param({"port": "ledger", "match_this": ["partner"], "match_other": ["partner", "region"]}, "different lengths", id="pairs_of_different_lengths"),
+            pytest.param({"port": "ledger", "match": ["partner"], "column": "amount"}, "count_from.column", id="a_column_to_add_up"),
+        ],
+    )
+    def test_a_rule_that_cannot_work_is_refused_at_load(self, tmp_path: Path, count_from: dict[str, Any], words: str) -> None:
+        message = refusal(ConfigError, {"counted": COUNTED, "ledger": LEDGER}, counted_config(tmp_path / "a.xlsx", {"column": "lines", "count_from": count_from}))
+        assert words in message
+
+    def test_two_kinds_in_one_rule_are_refused(self, tmp_path: Path) -> None:
+        rule = {**COUNT_FROM, "sum_from": {"port": "ledger", "column": "amount", "match": ["partner"]}}
+        assert "give exactly one" in refusal(ConfigError, {"counted": COUNTED, "ledger": LEDGER}, counted_config(tmp_path / "a.xlsx", rule))
+
+    def test_a_port_written_to_several_tabs_is_refused(self, tmp_path: Path) -> None:
+        config = counted_config(tmp_path / "a.xlsx", COUNT_FROM, sheet="L *", sheet_name_from="region")
+        assert "one per value" in refusal(ConfigError, {"counted": COUNTED, "ledger": LEDGER}, config)
+
+    def test_a_key_column_left_out_of_one_workbook_is_refused_naming_it(self, tmp_path: Path) -> None:
+        ledger = pl.DataFrame({"book": ["X", "Y"], "partner": ["Partner A", "Partner A"], "code": ["c1", None]})
+        counted = pl.DataFrame({"book": ["X", "Y"], "code": ["c1", "c2"], "lines": [1, 0]})
+        config = {
+            "path": str(tmp_path / "*.xlsx"),
+            "file_name_from": "book",
+            "sheets": [
+                {"port": "counted", "sheet": "Summary", "formulas": [{"column": "lines", "count_from": {"port": "ledger", "match": ["code"]}}]},
+                {"port": "ledger", "sheet": "Ledger", "drop_empty_columns": [{"column": "code"}]},
+            ],
+        }
+        message = refusal(DataError, {"counted": counted, "ledger": ledger}, config)
+        assert "column 'code' of port 'ledger'" in message and "'Y.xlsx'" in message
+        assert list(tmp_path.iterdir()) == []

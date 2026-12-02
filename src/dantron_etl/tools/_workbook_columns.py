@@ -30,7 +30,7 @@ _NOT_TURNED: Final[tuple[str, ...]] = (
 )
 HIDDEN_COLUMNS: Final[str] = "hidden_columns"
 #: The formula kinds that name another table by its port, under their own key.
-_NAMING_KINDS: Final[tuple[str, ...]] = ("sum_from", "average_from", "lookup", "count", "across", "row_total")
+_NAMING_KINDS: Final[tuple[str, ...]] = ("sum_from", "average_from", "lookup", "count", "across", "row_total", "count_from")
 
 
 def column_fields() -> dict[str, ConfigField]:
@@ -520,11 +520,13 @@ def _reads(
     if total is not None:
         home = total.get("port") or own
         reads += [(home, column) for column in [*(total.get("columns") or ()), *(total.get("where") or {})]]
-    for kind in ("sum_from", "average_from", "lookup"):
+    for kind in ("sum_from", "average_from", "lookup", "count_from"):
         source = rule.get(kind)
         if source is not None:
+            # A count_from adds nothing up, so it reads only its keys.
+            summed = [source["column"]] if source.get("column") is not None else []
             reads += [(own, column) for column in _as_list(source.get("match") or source.get("match_this"))]
-            reads += [(source["port"], column) for column in [*_as_list(source.get("match") or source.get("match_other")), source["column"]]]
+            reads += [(source["port"], column) for column in [*_as_list(source.get("match") or source.get("match_other")), *summed]]
     total_of = rule.get("sum_of")
     if total_of is not None:
         # The column summed: its own 'column', or the one the rule fills, of the same name in that table.
