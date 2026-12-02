@@ -104,9 +104,10 @@ class PackageFiles:
                 "copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its "
                 "'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', and "
                 "'must_contain', text its name must hold. Wire the 'written' receipts of the steps that "
-                "wrote the files into it, joined with union, so this step runs after them."
+                "wrote the files into it, joined with union, so this step runs after them. A row with no "
+                "'path' and a 'folder' makes that folder in the bundle, empty."
             ),
-            examples=(_bundle_example(),),
+            examples=(_bundle_example(), _empty_folder_example()),
             notes=(
                 "Every file is checked before anything is copied: it is there and is a file; a workbook, "
                 "document or zip opens as one; a PDF starts and ends as one; its name holds its "
@@ -125,7 +126,15 @@ class PackageFiles:
                 "permissions: owner_only is refused on Windows, which has no such setting; run the flow "
                 "on Linux or macOS.",
                 "An empty 'files' port stops the run unless allow_empty: true, because an empty bundle "
-                "looks like a quiet month even when a step upstream failed.",
+                "looks like a quiet month even when a step upstream failed. Rows that only make a "
+                "folder do not count as files here.",
+                "A row whose 'path' is empty and whose 'folder' is set makes that folder in the bundle, "
+                "with nothing in it, so a README can say a section is empty this month. Its 'bundled' row "
+                "has no source, the folder with '/' at the end, 0 bytes and no checksum, and the zip holds "
+                "it as a folder. A row with neither 'path' nor 'folder' is refused.",
+                "A folder made empty must stay empty: a file, or another folder, placed inside it is "
+                "refused, and so is the same folder twice. Such a row may not have a 'name' or a "
+                "'must_contain', which describe a file. Its 'status' may be empty; 'skipped' leaves it out.",
             ),
             field_help={
                 "folder": "Put the period in the name, such as 'out/bundles/Monthly_${rules.period}', so each "
@@ -169,8 +178,11 @@ class PackageFiles:
             rows = []
             for source, inside in planned:
                 target = building / inside
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, target)
+                if source is None:
+                    target.mkdir(parents=True, exist_ok=True)
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(source, target)
                 rows.append((source, inside))
             if config["readme"]:
                 lines = inputs["readme"]["text"].fill_null("").to_list()
@@ -208,15 +220,24 @@ def _free_folder(folder: Path, config: Mapping[str, Any]) -> Path:
     return folder.with_name(f"{folder.name}_v{version}")
 
 
-def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[Path, str]]:
-    """Each file to bundle and where it goes inside the bundle, every check made. Nothing is written."""
+def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str | None, str]]:
+    """Each file to bundle and where it goes inside the bundle, every check made. Nothing is written.
+
+    A folder to make empty has no source, and its place ends in '/'.
+    """
     files = inputs["files"]
     require_columns(files, ["path"], "files", "files")
     for name in ("path", "folder", "name", "must_contain", "status"):
         if name in files.columns and files.schema[name] != pl.String:
             raise ConfigError(f"package_files needs column {name!r} on port 'files' to hold text; it holds {files.schema[name]}")
+    no_path = _missing("path")
+    folder_row = no_path & ~_missing("folder") if "folder" in files.columns else pl.lit(False)
     if "status" in files.columns:
-        odd = files.filter(~pl.col("status").is_in([WRITTEN, SKIPPED]) | pl.col("status").is_null())
+        # A row that only makes a folder is built in the flow, not a writer's receipt, so it may have no status.
+        odd = files.filter(
+            (pl.col("status").is_not_null() & ~pl.col("status").is_in([WRITTEN, SKIPPED]))
+            | (pl.col("status").is_null() & ~folder_row)
+        )
         if odd.height:
             raise DataError(
                 f"package_files was given a 'status' of {odd['status'][0]!r} on port 'files'; a writer's receipt says "
@@ -224,41 +245,95 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[Path, str]]
                 offending=odd,
                 total=files.height,
             )
-        files = files.filter(pl.col("status") == WRITTEN)
+        files = files.filter((pl.col("status") == WRITTEN) | (pl.col("status").is_null() & folder_row))
     if config["readme"]:
         readme = inputs["readme"]
         require_columns(readme, ["text"], "readme", "readme")
         if readme.schema["text"] != pl.String:
             raise ConfigError(f"package_files needs column 'text' on port 'readme' to hold text; it holds {readme.schema['text']}")
-    if files.height == 0 and not config["allow_empty"]:
+    if files.filter(~no_path).height == 0 and not config["allow_empty"]:
         raise DataError(
             "package_files was given no file to bundle, and an empty bundle looks like a quiet month even when a "
             "step upstream failed; set allow_empty: true if that is normal",
             offending=None,
             total=0,
         )
-    blank = files.filter(pl.col("path").is_null() | (pl.col("path").str.strip_chars() == ""))
+    blank = files.filter(no_path & ~folder_row)
     if blank.height:
-        raise DataError("package_files was given a row with no 'path' on port 'files'", offending=blank, total=files.height)
+        raise DataError(
+            "package_files was given a row with no 'path' on port 'files', and no 'folder' to make empty either",
+            offending=blank,
+            total=files.height,
+        )
 
     # Each file as the 'files' port names it, so the receipt reads the same on every system.
-    planned: list[tuple[str, str]] = []
+    planned: list[tuple[str | None, str]] = []
     seen: dict[str, str] = {README.casefold(): README} if config["readme"] else {}
     for row in files.iter_rows(named=True):
-        source = Path(row["path"])
-        inside = _inside(row, source)
-        _refuse_unusable(source, inside, row, files)
-        key = inside.casefold()
+        if _is_blank(row["path"]):
+            inside = _empty_folder(row, files)
+            source_text = f"the empty folder '{inside}'"
+            offending = files.filter(no_path & (pl.col("folder") == row["folder"]))
+        else:
+            source = Path(row["path"])
+            inside = _inside(row, source)
+            _refuse_unusable(source, inside, row, files)
+            source_text = row["path"]
+            offending = files.filter(pl.col("path") == row["path"])
+        key = inside.rstrip("/").casefold()
         if key in seen:
+            # Only two files keep their old wording; a folder made empty is named as one.
+            what = "two files" if not inside.endswith("/") and not seen[key].startswith("the empty folder") else "two things"
             raise DataError(
-                f"package_files would put two files at '{inside}' in the bundle ('{seen[key]}' and '{source}'); "
-                f"give one another 'name' or 'folder'",
-                offending=files.filter(pl.col("path") == row["path"]),
+                f"package_files would put {what} at '{inside.rstrip('/')}' in the bundle ('{seen[key]}' and "
+                f"'{source_text}'); give one another 'name' or 'folder'",
+                offending=offending,
                 total=files.height,
             )
-        seen[key] = row["path"]
-        planned.append((row["path"], inside))
+        seen[key] = source_text
+        planned.append((None if _is_blank(row["path"]) else row["path"], inside))
+    _refuse_filled_folders(planned, files)
     return planned
+
+
+def _missing(column: str) -> pl.Expr:
+    """True where the text column is null, empty, or only spaces."""
+    return pl.col(column).is_null() | (pl.col(column).str.strip_chars() == "")
+
+
+def _is_blank(value: str | None) -> bool:
+    return value is None or not value.strip()
+
+
+def _empty_folder(row: Mapping[str, Any], files: pl.DataFrame) -> str:
+    """The place of a folder to make empty, ending in '/', or a refusal of a file's setting on its row."""
+    for name in ("name", "must_contain"):
+        if not _is_blank(row.get(name)):
+            raise DataError(
+                f"package_files was given a row with no 'path' and 'folder' {row['folder']!r}, which makes an empty "
+                f"folder, but it also has {name!r} {row[name]!r}, which describes a file. Give the row a 'path', or "
+                f"leave {name!r} empty",
+                offending=files.filter(_missing("path") & (pl.col("folder") == row["folder"])),
+                total=files.height,
+            )
+    inside = row["folder"].rstrip("/")
+    _refuse_unsafe(inside, f"empty folder {row['folder']!r}")
+    return inside + "/"
+
+
+def _refuse_filled_folders(planned: list[tuple[str | None, str]], files: pl.DataFrame) -> None:
+    """Refuse a file or folder placed inside a folder the 'files' port asked to be made empty."""
+    for source, folder in planned:
+        if source is not None:
+            continue
+        for _, inside in planned:
+            if inside != folder and inside.casefold().startswith(folder.casefold()):
+                raise DataError(
+                    f"package_files was asked to make the folder '{folder}' empty, but '{inside}' goes inside it; a "
+                    f"README saying it is empty would be wrong. Drop the row that makes it empty, or move '{inside}'",
+                    offending=files.filter(_missing("path") & (pl.col("folder").str.strip_chars_end("/") == folder.rstrip("/"))),
+                    total=files.height,
+                )
 
 
 def _inside(row: Mapping[str, Any], source: Path) -> str:
@@ -266,19 +341,25 @@ def _inside(row: Mapping[str, Any], source: Path) -> str:
     name = row.get("name") or source.name
     folder = row.get("folder") or ""
     inside = str(PurePosixPath(folder) / name) if folder else name
+    _refuse_unsafe(inside, str(source))
+    return inside
+
+
+def _refuse_unsafe(inside: str, source: str) -> None:
+    """Refuse a place in the bundle that climbs out of it, starts from the root, or holds a refused character."""
     parts = PurePosixPath(inside).parts
     if (
-        PurePosixPath(inside).is_absolute()
+        not inside
+        or PurePosixPath(inside).is_absolute()
         or any(part in ("", ".", "..") for part in parts)
         or any(_UNSAFE.search(part) or part != part.strip() for part in parts)
     ):
         raise DataError(
             f"package_files cannot place a file at '{inside}' in the bundle: a 'folder' or 'name' may not climb out "
             f"of it, start from the root, or hold a character a computer refuses in a file name",
-            offending=pl.DataFrame({"path": [str(source)], "inside": [inside]}),
+            offending=pl.DataFrame({"path": [source], "inside": [inside]}),
             total=1,
         )
-    return inside
 
 
 def _refuse_unusable(source: Path, inside: str, row: Mapping[str, Any], files: pl.DataFrame) -> None:
@@ -328,6 +409,12 @@ def _write_zip(folder: Path, target: Path, inside: list[str], owner_only: bool) 
         with zipfile.ZipFile(building, "w", zipfile.ZIP_DEFLATED) as out:
             for name in sorted(inside):
                 part = zipfile.ZipInfo(name, date_time=_FIXED_TIME)
+                if name.endswith("/"):
+                    # An empty folder: a folder entry, with no bytes.
+                    part.compress_type = zipfile.ZIP_STORED
+                    part.external_attr = (0o40700 << 16) | 0x10
+                    out.writestr(part, b"")
+                    continue
                 part.compress_type = zipfile.ZIP_DEFLATED
                 part.external_attr = 0o600 << 16
                 out.writestr(part, (folder / name).read_bytes())
@@ -335,6 +422,10 @@ def _write_zip(folder: Path, target: Path, inside: list[str], owner_only: bool) 
             if check.testzip() is not None or sorted(check.namelist()) != sorted(inside):
                 raise DataError(f"package_files wrote '{target.name}' but it does not read back whole", offending=None, total=len(inside))
             for name in inside:
+                if name.endswith("/"):
+                    if not check.getinfo(name).is_dir():
+                        raise DataError(f"package_files wrote '{target.name}' but folder '{name}' reads back as a file", offending=None, total=len(inside))
+                    continue
                 if check.read(name) != (folder / name).read_bytes():
                     raise DataError(f"package_files wrote '{target.name}' but '{name}' reads back different", offending=None, total=len(inside))
         if owner_only:
@@ -345,7 +436,10 @@ def _write_zip(folder: Path, target: Path, inside: list[str], owner_only: bool) 
         raise
 
 
-def _measure(path: Path) -> tuple[int, str]:
+def _measure(path: Path) -> tuple[int, str | None]:
+    """A file's size and SHA-256; an empty folder's are 0 and none."""
+    if path.is_dir():
+        return 0, None
     data = path.read_bytes()
     return len(data), hashlib.sha256(data).hexdigest()
 
@@ -391,6 +485,30 @@ def _bundle_example() -> WorkedExample:
         "holds the two lines of 'readme'. The row a writer skipped is left out. Both names hold '2026-11', so "
         "neither is a file from another month. 'bundled' lists the three files with their sizes and checksums.",
         inputs=Ports({"files": files, "readme": readme}),
+        outputs=Ports({"bundled": bundled}),
+        check_row_order=True,
+        setup=_bundle_setup,
+    )
+
+
+def _empty_folder_example() -> WorkedExample:
+    files = pl.DataFrame({"path": [f"{SCRATCH_TOKEN}/summary_2026-11.csv", None], "folder": [None, "Late notices"]})
+    text = "Late notices is empty: none were sent in 2026-11."
+    bundled = pl.DataFrame(
+        [
+            (f"{SCRATCH_TOKEN}/summary_2026-11.csv", "summary_2026-11.csv", 9, hashlib.sha256(b"total\n10\n").hexdigest()),
+            (None, "Late notices/", 0, None),
+            (None, README, len(text) + 1, hashlib.sha256(f"{text}\n".encode()).hexdigest()),
+        ],
+        schema=_RECEIPT,
+        orient="row",
+    )
+    return WorkedExample(
+        scenario="keep a section's folder in the bundle when it has nothing in it this month",
+        configuration={"folder": _BUNDLE_FOLDER, "readme": True},
+        explanation="The second row has no 'path', so it makes the folder 'Late notices' with nothing in it, and the "
+        "README says why. Its 'bundled' row has no source, 0 bytes and no checksum.",
+        inputs=Ports({"files": files, "readme": pl.DataFrame({"text": [text]})}),
         outputs=Ports({"bundled": bundled}),
         check_row_order=True,
         setup=_bundle_setup,

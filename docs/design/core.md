@@ -120,7 +120,8 @@ exhausted the second time. A callable gives a fresh one on every call.
 When an example's configuration holds `{scratch}`, `check_tool` opens a temporary directory before
 `setup` is entered and replaces the token in a private copy of the configuration. `setup` reaches
 the same directory through `scratch_path`. The directory is removed after the check, whatever the
-check decided.
+check decided. A text cell of an input frame holding `{scratch}` opens it too, for a tool given its
+paths in rows, as `list_files` is given its patterns with `patterns_from`.
 
 The directory belongs to the checker, not the example. Anything written inside it goes with it. A
 file an example writes anywhere else is not seen or cleaned up by any check; this does not close

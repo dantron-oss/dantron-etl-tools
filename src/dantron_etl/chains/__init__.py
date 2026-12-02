@@ -5,7 +5,8 @@ after, and parameters shared by all of them. Not imported by ``import`` of the l
 
 - :func:`load_chain` reads a chain, loads its pipelines and checks the order against what they read
   and write. Nothing runs.
-- :func:`run_chain` runs a checked chain for real, side by side where the order allows.
+- :func:`run_chain` runs a checked chain for real, side by side where the order allows, one run per
+  chain and values at a time (:class:`ChainAlreadyRunning` refuses a second).
 - :func:`run_member` runs one pipeline of a chain, for a scheduler that runs each as its own task.
 - :func:`suggest_chain` writes a first chain file from what a set of pipelines read and write.
 - :func:`chain_runs` lists a chain's saved runs.
@@ -15,6 +16,7 @@ Why: docs/design/chains.md
 
 from .chain_file import CHAIN_KEYS, DEFAULT_MAX_PARALLEL, MEMBER_KEYS, ChainError
 from .plan import ChainPlan, Handoff, MemberPlan, load_chain
+from .run_lock import ChainAlreadyRunning
 from .running import ChainRun, MemberResult, chain_runs, run_chain, run_member
 from .suggest import suggest_chain
 
@@ -22,6 +24,7 @@ __all__ = [
     "CHAIN_KEYS",
     "DEFAULT_MAX_PARALLEL",
     "MEMBER_KEYS",
+    "ChainAlreadyRunning",
     "ChainError",
     "ChainPlan",
     "ChainRun",

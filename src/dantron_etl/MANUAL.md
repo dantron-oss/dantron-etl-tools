@@ -271,7 +271,10 @@ Capabilities that each replace a shape you would otherwise build badly:
   rows, which shows one name as many rows beside columns that have nothing to do with it.
 - **Which files are in a folder** (every partner's statement made, this month's bundle complete) —
   `list_files`, one row per file a pattern matches, with its path, size and time changed. No file
-  is read. Not a script that lists the folder, whose answer no step can check.
+  is read. `**` crosses folders. For a list of expected files, put the patterns in a table and use
+  `patterns_from: <port>`: each file carries its pattern row's other columns, and the patterns that
+  matched nothing come out on `unmatched`, to check with `assert_rows`. Not a script that lists the
+  folder, whose answer no step can check.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
@@ -284,10 +287,20 @@ Capabilities that each replace a shape you would otherwise build badly:
   is written, and a matching file this run does not write stops the run unless
   `clear_matching_files: true`. Not one write step per region, which goes stale the week a region
   is added.
+- **A tab of hundreds of thousands of rows** — `write_excel` with `streaming: true`. Rows are
+  written a slice at a time, so memory stays flat, and the cells are the same as without it. Add
+  `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
+  on to `Ledger 2`, `Ledger 3` and so on. A template, blocks and formulas that read other rows are
+  refused with it. Not a CSV handed over instead, and not a split into tabs made in a script.
 - **A deliverable folder, checked, never replacing one sent** — `package_files`, fed the
   `written` receipts of the steps that wrote the files (joined with `union`), so it runs after
   them. It checks every file before copying any, writes a README and a zip, and makes
   `<folder>_v2` rather than replacing a bundle already there. Not a project script that copies files.
+  A row with no `path` and a `folder` makes that folder empty in the bundle, so the README can say
+  a section had nothing this month.
+- **Grid columns in calendar order** (`Jan 2026`, `Feb 2026`, ... rather than text order) —
+  `cross_tab` with `names_order_from: month_start`, a column holding each label's date. Each label
+  must have one date. Not `names` typed out, which has to be edited every period.
 - **A header under a title block whose height changes** — `read_excel` with
   `header_row_containing: [Store Name, Sales Total]`: the header is the first row holding
   every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.
@@ -1026,7 +1039,8 @@ Each of these has caught a real pipeline.
   must already exist. A file already at `path` is refused unless the step says it may be replaced,
   so a flow that runs every night needs `overwrite: true` on `write_csv` and `write_excel` from its
   first night, or its second run will not load. On `write_excel` the same word also lets a sheet
-  entry replace a tab of the template.
+  entry replace a tab of the template. To keep a template tab's own cells, pictures and formulas
+  and write the rows into it, use `template_tab: fill` with `clear` instead; it needs no `overwrite`.
 - **Config names an environment variable, never a secret.** `connection: DATABASE_URL` is the name
   of the variable; the value is read from the environment. No credential may enter a pipeline file,
   so that a definition is safe to commit and safe to hand to someone else as a template.
@@ -1261,6 +1275,11 @@ pipelines:
   after listing every write; `--set name=value`, `--from <pipeline>`, `--until <pipeline>`.
   `dantron-etl check chains/<chain>.yaml` checks it alone.
 - **A failure stops only what waits for it.** The other branches finish.
+- **One real run per chain and values at a time.** A second is refused with `ChainAlreadyRunning`,
+  naming who holds the lock and since when. A lock left by a killed run on the same computer is
+  cleared by the next run; one from another computer names the file to delete.
+- **A `list_files` step with `patterns_from`** is taken to read any file, so its pipeline must run
+  after every pipeline in the chain that writes a file.
 - **`max_parallel`** (default 2) is how many pipelines run at the same moment. It never changes a
   figure, only memory and time. Lower it to 1 for a large pipeline.
 - **Under Prefect**, use the recipe in the docs page `docs/chains.md`: `load_chain` once for the check,

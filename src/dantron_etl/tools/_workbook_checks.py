@@ -14,10 +14,12 @@ import polars as pl
 
 from ..authoring import ConfigError
 from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
-from ._workbook_style import validate_style
+from ._workbook_style import STYLE_PROPERTIES, validate_row_height, validate_style
 
 #: The widest a spreadsheet column can be, in characters.
 _MAX_WIDTH: Final[float] = 255
+#: The widest a fitted column gets unless 'fit_max_width' says otherwise.
+_FIT_CAP: Final[float] = 60
 
 #: The built-in table styles, listed here so openpyxl is not imported to check one.
 _TABLE_STYLES: Final[frozenset[str]] = frozenset(
@@ -117,7 +119,40 @@ def validate_layout(entry: Mapping[str, Any]) -> None:
 
     header = entry.get("header")
     if header is not None:
-        validate_style(sheet, "a 'header'", header)
+        # A header may set only the heading row's height.
+        if header.get("height") is None or any(header.get(name) is not None for name in STYLE_PROPERTIES):
+            validate_style(sheet, "a 'header'", header)
+        validate_row_height(f"'header' 'height' on tab {sheet!r}", header.get("height"))
+
+    band = entry.get("header_band")
+    if band is not None:
+        if band.get("style") is not None:
+            validate_style(sheet, "the 'header_band' 'style'", band["style"])
+        elif band.get("fill_unbanded"):
+            raise ConfigError(
+                f"write_excel was given 'fill_unbanded' in 'header_band' on tab {sheet!r} without a 'style'; it gives the "
+                f"band's own style to the band-row cells with no band. Add a 'style', or take it out."
+            )
+
+    if entry.get("notes_width") is not None:
+        raise ConfigError(
+            f"write_excel was given 'notes_width' on tab {sheet!r}, which is not a notes tab; it sets the width of a "
+            f"notes tab's paragraphs. Use 'widths' for a table's columns."
+        )
+
+    floor = entry.get("fit_min_width")
+    if floor is not None:
+        if not entry.get("fit_widths"):
+            raise ConfigError(
+                f"write_excel was given 'fit_min_width' on tab {sheet!r} without 'fit_widths: true'; it sets the least "
+                f"width of fitted columns, and nothing is fitted. Add 'fit_widths: true', or take it out."
+            )
+        widest = entry.get("fit_max_width") or _FIT_CAP
+        if not 0 < floor <= widest:
+            raise ConfigError(
+                f"write_excel was given 'fit_min_width' {floor!r} on tab {sheet!r}; it must be more than 0 and no more "
+                f"than the widest a fitted column gets, {widest:g} ('fit_max_width', or 60 when left out)."
+            )
 
     cap = entry.get("fit_max_width")
     if cap is not None:
@@ -231,6 +266,7 @@ def validate_layout_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> No
 
     if entry.get("table") is None:
         return
+    _validate_excluded_columns(entry, frame)
     seen: dict[str, str] = {}
     for column in frame.columns:
         earlier = seen.get(column.lower())
@@ -241,6 +277,39 @@ def validate_layout_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> No
                 f"one of them upstream, or leave 'table' out."
             )
         seen[column.lower()] = column
+
+
+def table_width(entry: Mapping[str, Any], frame: pl.DataFrame) -> int:
+    """How many of the written columns, from the left, a spreadsheet table covers: all but 'exclude_columns'."""
+    return frame.width - len((entry.get("table") or {}).get("exclude_columns") or ())
+
+
+def _validate_excluded_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
+    """Refuse 'exclude_columns' naming a column not written, one twice, every column, or columns not at the right edge."""
+    excluded = list(entry["table"].get("exclude_columns") or ())
+    if not excluded:
+        return
+    sheet = entry["sheet"]
+    missing = [name for name in excluded if name not in frame.columns]
+    if missing:
+        raise ConfigError(
+            f"write_excel was given 'exclude_columns' {missing} on tab {sheet!r}, which port {entry['port']!r} does not "
+            f"write; it writes: {', '.join(frame.columns)}"
+        )
+    if len(set(excluded)) != len(excluded):
+        raise ConfigError(f"write_excel was given 'exclude_columns' {excluded} on tab {sheet!r}, which names a column twice.")
+    if len(excluded) >= frame.width:
+        raise ConfigError(
+            f"write_excel was given 'exclude_columns' {excluded} on tab {sheet!r}, which leaves the table no column. "
+            f"Leave 'table' out instead."
+        )
+    edge = frame.columns[frame.width - len(excluded) :]
+    if set(edge) != set(excluded):
+        raise ConfigError(
+            f"write_excel was given 'exclude_columns' {excluded} on tab {sheet!r}; columns written beside the table must "
+            f"be the right-most ones written, and the right-most {len(excluded)} are {edge}. Move "
+            f"{[name for name in excluded if name not in edge]} to the end of the port's columns upstream."
+        )
 
 
 def names_the_same_file(template: str, path: str) -> bool:

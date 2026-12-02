@@ -176,6 +176,12 @@ def validate_style(sheet: str, where: str, style: Mapping[str, Any]) -> None:
         )
 
 
+def validate_row_height(where: str, height: Any) -> None:
+    """Refuse a row height a spreadsheet does not take: more than 0, at most 409 points."""
+    if height is not None and not 0 < height <= MAX_ROW_HEIGHT:
+        raise ConfigError(f"write_excel was given a row height of {height!r} in {where}; a row is more than 0 and at most {MAX_ROW_HEIGHT:g} points high.")
+
+
 def validate_tab_look(entry: Mapping[str, Any], *, only_tab: bool) -> None:
     """Refuse a tab-look setting that cannot mean one thing, before any frame is seen."""
     sheet = entry["sheet"]

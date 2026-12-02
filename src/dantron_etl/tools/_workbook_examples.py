@@ -5,6 +5,7 @@ Part of ``write_excel``; the leading underscore keeps it out of the tool catalog
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from typing import Final
 
 import polars as pl
@@ -30,6 +31,49 @@ def _template_setup() -> Iterator[None]:
     book.save(scratch_path(_TEMPLATE_PATH))
     book.close()
     yield
+
+
+_FILLED_PATH: Final[str] = f"{SCRATCH_TOKEN}/partner_pack.xlsx"
+_FILL_TEMPLATE_PATH: Final[str] = f"{SCRATCH_TOKEN}/partner_template.xlsx"
+
+
+@contextmanager
+def _fill_setup() -> Iterator[None]:
+    """A partner's template: a Detail tab with bold headings, last month's rows, and a rate in I2."""
+    import openpyxl
+    from openpyxl.styles import Font
+
+    book = openpyxl.Workbook()
+    detail = book.active
+    detail.title = "Detail"
+    for column, heading in enumerate(("account", "region", "amount"), start=1):
+        detail.cell(row=1, column=column, value=heading).font = Font(bold=True)
+    for row, line in enumerate((("4000", "North", 1234.56), ("4000", "South", 99.0), ("1000", "North", 10.0)), start=2):
+        for column, value in enumerate(line, start=1):
+            detail.cell(row=row, column=column, value=value)
+    detail["I1"] = "Rate"
+    detail["I2"] = 0.2
+    book.save(scratch_path(_FILL_TEMPLATE_PATH))
+    book.close()
+    yield
+
+
+def fill_template_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="fill a partner's fixed template tab in place, keeping its own cells",
+        configuration={
+            "path": _FILLED_PATH,
+            "template": _FILL_TEMPLATE_PATH,
+            "sheets": [{"port": "detail", "sheet": "Detail", "template_tab": "fill", "clear": ["A2:H"]}],
+        },
+        explanation="The template's Detail tab holds last month's three rows and a rate in I2. 'clear' empties "
+        "A2:H down to the tab's last used row, so no old row lingers under this month's two. The rows are "
+        "written under the template's bold headings, and the rate in I1:I2 stays as it was. No 'overwrite' is "
+        "needed: the tab is meant to be filled.",
+        inputs=Ports({"detail": pl.DataFrame({"account": ["4000", "1000"], "region": ["North", "South"], "amount": [1234.56, -5.5]})}),
+        outputs=Ports({WRITTEN_PORT: receipt([(_FILLED_PATH, WRITTEN)])}),
+        setup=_fill_setup,
+    )
 
 
 def plain_write_example() -> WorkedExample:
@@ -277,6 +321,53 @@ def formulas_example() -> WorkedExample:
     )
 
 
+_INVOICES_PATH: Final[str] = f"{SCRATCH_TOKEN}/invoices.xlsx"
+
+
+def total_under_table_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="an invoice table with a check column beside it and a live total under it",
+        configuration={
+            "path": _INVOICES_PATH,
+            "sheets": [
+                {
+                    "port": "invoices",
+                    "sheet": "Invoices",
+                    "table": {"exclude_columns": ["ref_length"]},
+                    "formulas": [{"column": "ref_length", "value": "len([invoice_ref])"}],
+                    "blocks": [
+                        {
+                            "port": "total",
+                            "gap_after_previous": 1,
+                            "headings": False,
+                            "formulas": [{"column": "amount", "sum_of": {"port": "invoices"}}],
+                        }
+                    ],
+                }
+            ],
+        },
+        explanation="The invoices become a table over A1:C3. 'ref_length' is written beside it in column D, "
+        "outside the table, each cell =LEN(B2), checked against the flow's 18. The flow works out the total "
+        "with group_by; it sits one blank row under the table with no headings, and its amount cell is "
+        "=SUM('Invoices'!$C$2:$C$3), checked against the flow's 1,333.56. A month with no invoices "
+        "writes =0 there.",
+        inputs=Ports(
+            {
+                "invoices": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B"],
+                        "invoice_ref": ["INV-2026-01-000123", "INV-2026-01-000124"],
+                        "amount": [1234.56, 99.0],
+                        "ref_length": [18, 18],
+                    }
+                ),
+                "total": pl.DataFrame({"partner": ["Total"], "invoice_ref": [None], "amount": [1333.56]}, schema={"partner": pl.String, "invoice_ref": pl.String, "amount": pl.Float64}),
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_INVOICES_PATH, WRITTEN)])}),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 
@@ -293,4 +384,133 @@ def one_workbook_per_value_example() -> WorkedExample:
         "column names the file and is not written into it.",
         inputs=Ports({"rows": pl.DataFrame({"region": ["North", "South", "North"], "amount": [120.0, 290.0, 15.5]})}),
         outputs=Ports({WRITTEN_PORT: receipt([(_PER_REGION_PATH.replace("*", "North"), WRITTEN), (_PER_REGION_PATH.replace("*", "South"), WRITTEN)])}),
+    )
+
+
+_GRID_PATH: Final[str] = f"{SCRATCH_TOKEN}/quarters.xlsx"
+
+
+def empty_quarters_left_out_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="one tab per partner of a quarter grid, each showing only the quarters it has figures for, under labels",
+        configuration={
+            "path": _GRID_PATH,
+            "sheets": [
+                {
+                    "port": "grid",
+                    "sheet": "Grid *",
+                    "sheet_name_from": "partner",
+                    "drop_empty_columns": [{"type": "Float64"}],
+                    "heading_labels": [{"column": "line", "label": "Line"}, {"column": "2026-Q2", "label": "Apr-Jun 2026"}],
+                }
+            ],
+        },
+        explanation="Each partner gets its own tab, 'Grid Partner A' and 'Grid Partner B'. 'drop_empty_columns' reaches every decimal column, and a "
+        "quarter column empty on all of a partner's rows is left out of that partner's tab only. Partner A has "
+        "figures in both quarters, so its tab is headed Line, Apr-Jun 2026 and 2026-Q3. Partner B has 2026-Q3 "
+        "only, so its tab is headed Line and 2026-Q3, in A and B; the label for 2026-Q2 has no column to sit "
+        "over there and is not written. The columns keep their names for every other setting: a rule about "
+        "'line' still reaches the column headed Line.",
+        inputs=Ports(
+            {
+                "grid": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner A", "Partner B"],
+                        "line": ["Gross", "Fee", "Gross"],
+                        "2026-Q2": [1200.0, 120.0, None],
+                        "2026-Q3": [1234.56, 123.46, 800.0],
+                    }
+                )
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_GRID_PATH, WRITTEN)])}),
+    )
+
+
+_SIDE_BY_SIDE_PATH: Final[str] = f"{SCRATCH_TOKEN}/statement_*.xlsx"
+
+
+def side_by_side_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="one workbook per partner, its fee table two blank columns right of its quarter grid, however wide the grid is",
+        configuration={
+            "path": _SIDE_BY_SIDE_PATH,
+            "file_name_from": "partner",
+            "sheets": [
+                {
+                    "port": "grid",
+                    "sheet": "Statement",
+                    "at": "A2",
+                    "drop_empty_columns": [{"type": "Float64"}],
+                    "blocks": [
+                        {"port": "fees", "columns_after_previous": 2, "title": [{"text": "Fees", "style": "h2"}]},
+                        {"port": "adjustments", "gap_after_previous": 1, "omit_when_empty": True},
+                    ],
+                }
+            ],
+        },
+        explanation="Partner A's grid has figures for one quarter, so it is 'line' and 2026-Q2, in A and B, and its "
+        "fee table starts in E, after two blank columns, with its headings in row 2 beside the grid's and its "
+        "title 'Fees' in E1. Partner B's grid has two quarters, A to C, so its fee table starts in F. Only "
+        "Partner B has adjustments: in Partner A's workbook that block is left out, and in Partner B's it sits "
+        "one blank row under the fee table, in its column.",
+        inputs=Ports(
+            {
+                "grid": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B"],
+                        "line": ["Gross", "Gross"],
+                        "2026-Q2": [1200.0, 900.0],
+                        "2026-Q3": [None, 800.0],
+                    }
+                ),
+                "fees": pl.DataFrame({"partner": ["Partner A", "Partner B"], "fee": ["Card", "Card"], "rate": [0.029, 0.031]}),
+                "adjustments": pl.DataFrame({"partner": ["Partner B"], "reason": ["Refund"], "amount": [-40.0]}),
+            }
+        ),
+        outputs=Ports(
+            {
+                WRITTEN_PORT: receipt(
+                    [(_SIDE_BY_SIDE_PATH.replace("*", "Partner A"), WRITTEN), (_SIDE_BY_SIDE_PATH.replace("*", "Partner B"), WRITTEN)]
+                )
+            }
+        ),
+    )
+
+
+_TURNED_PATH: Final[str] = f"{SCRATCH_TOKEN}/payments_across.xlsx"
+
+
+def turned_table_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="payments laid across the tab, one payment per column, with a date row, a quarter row and an amount row",
+        configuration={
+            "path": _TURNED_PATH,
+            "sheets": [
+                {
+                    "port": "payments",
+                    "sheet": "Payments",
+                    "at": "B2",
+                    "orientation": "columns",
+                    "header": {"bold": True},
+                    "formats": [{"column": "amount", "format": "#,##0.00"}],
+                    "heading_labels": [{"column": "amount", "label": "Amount paid"}],
+                }
+            ],
+        },
+        explanation="The table is turned: the column names go down column B from B2, in bold, and each payment "
+        "takes the next column along, so the dates are in C2 and D2, the quarters in C3 and D3 and the amounts "
+        "in C4 and D4, shown as money. The amount row's heading reads 'Amount paid'. A third payment would take E.",
+        inputs=Ports(
+            {
+                "payments": pl.DataFrame(
+                    {
+                        "date": [date(2026, 1, 31), date(2026, 2, 28)],
+                        "quarter": ["2026-Q1", "2026-Q1"],
+                        "amount": [1234.56, 99.0],
+                    }
+                )
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_TURNED_PATH, WRITTEN)])}),
     )
