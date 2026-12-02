@@ -26,6 +26,7 @@
     "ends_with": 2,
     "fill": "3, 5, 7 ...",
     "floor": 1,
+    "format_date": 2,
     "format_number": 4,
     "greatest": "two or more",
     "least": "two or more",
@@ -2192,6 +2193,24 @@
           "non_empty": true,
           "required": true,
           "type": "string"
+        },
+        "folder_name_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "make_folders": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "on_existing": {
           "default": "refuse",

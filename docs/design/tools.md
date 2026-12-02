@@ -1504,7 +1504,16 @@ folder is made owner-only by the system, so the bundle is given the usual permis
 carry the time of the run, and the same run twice would then differ.
 
 **'must_contain' reads the name, not the content.** A stale file is nearly always named for its
-period, and reading inside a workbook or a PDF for text is a parser per kind of file.
+period, and reading inside a workbook or a PDF for text is a parser per kind of file. 'must_match'
+takes a regular expression for a name that may be spelled several ways. It searches the name, as
+'must_contain' does, and counts capitals the same way. It uses Python's own `re` a row at a time,
+because it checks a handful of file names, not a column of data.
+
+**The bundle's name can come from data, from one row.** 'folder' holds a '*', as a writer's 'path'
+does for one file per value, and the 'folder_name' port gives the one value for it. One row, not
+the first of several: a bundle named from whichever row came first would be a quiet wrong answer.
+The name goes through the writers' checks for a name made from data, so the rules for a safe name
+live in one place.
 
 ## write_pdf
 

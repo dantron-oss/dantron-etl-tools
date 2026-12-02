@@ -349,7 +349,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   them. It checks every file before copying any, writes a README and a zip, and makes
   `<folder>_v2` rather than replacing a bundle already there. Not a project script that copies files.
   A row with no `path` and a `folder` makes that folder empty in the bundle, so the README can say
-  a section had nothing this month.
+  a section had nothing this month. To name the bundle from data, write `folder: out/bundles/Bundle_*`
+  with `folder_name_from: name`, and wire one row to the `folder_name` port (built with
+  `format_date`, or chosen by `case_when`). A row's `must_match` is a regular expression its
+  name must match, such as `'November|Nov|2026-11'`. `make_folders: true` makes the folders above
+  the bundle, once every check has passed.
 - **Grid columns in calendar order** (`Jan 2026`, `Feb 2026`, ... rather than text order) —
   `cross_tab` with `names_order_from: month_start`, a column holding each label's date. Each label
   must have one date. Not `names` typed out, which has to be edited every period.
@@ -495,7 +499,7 @@ fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 
 Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `day_of_week`,
 `add_months`, `add_days`, `months_between`, `days_between`, `make_date`, `month_end`, `month_start`,
-`parse_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
+`parse_date`, `format_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
 `format_number`, `uuid5`, `fill`, `today`.
@@ -530,6 +534,15 @@ the month. `parse_date(text, format)` reads text as a date in a format written i
 `'%d/%m/%Y'`. A null stays null. Text that does not match the format, or names no real date, stops
 the step and names the values: it never becomes a blank date. A format without a day, such as
 `'%Y-%m'`, is refused when the file loads; write `parse_date(concat([period], '-01'), '%Y-%m-%d')`.
+
+`format_date(date, format)` writes a date or timestamp as text, the other way round:
+`format_date([report_date], '%Y%m%d')` gives `20261130`. A month's name comes from `'%B'`
+(`November`) or `'%b'` (`Nov`); there is no separate `month_name`. Month and day names are English
+on every computer. The format may use `%Y` `%y` `%m` `%d` `%B` `%b` `%A` `%a` `%j` `%H` `%M` `%S`
+and `%%`. Any other part is refused when the file loads: `%c` and `%p` follow the computer's
+language settings, and `%-d` is read by some computers and not others. So is a time of day (`%H`,
+`%M`, `%S`) on a `Date`, which has none. A null stays null; a timestamp in a time zone is written
+in its own zone.
 
 **Numbers.** `floor` and `ceil` go down or up to a whole number and keep the number's type, so a
 `Decimal` stays a `Decimal`. `sign` gives -1, 0 or 1. `mod(a, b)` is the remainder with the sign of
