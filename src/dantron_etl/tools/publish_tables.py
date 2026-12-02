@@ -16,11 +16,15 @@ from typing import Any, Final
 import polars as pl
 
 from ..db import (
+    CONNECTION_DESCRIPTION,
+    CONNECTION_FIELD_HELP,
+    CONNECTION_PARTS_NOTE,
     RowLoader,
+    check_connection_setting,
+    connection_uri,
     driver_for,
     open_connection,
     qualified_name,
-    resolve_connection_uri,
     validate_identifier,
 )
 from ..authoring import (
@@ -101,9 +105,8 @@ class PublishTables:
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "connection": ConfigField(
-                type="string",
-                description="The name of the environment variable that holds the database address, "
-                "such as 'TARGET_DATABASE_URL'. Never the address itself.",
+                type="string_or_object",
+                description=CONNECTION_DESCRIPTION.format(example=_EXAMPLE_CONNECTION),
                 required=True,
                 non_empty=True,
             ),
@@ -187,6 +190,7 @@ class PublishTables:
             ),
             examples=(_together_example(), _merge_example()),
             notes=(
+                CONNECTION_PARTS_NOTE,
                 "All the tables are saved together or none are. That is why this tool exists instead "
                 "of several write_table steps, which are one transaction each.",
                 "The stamp time is read once and written identically onto every table, so the tables "
@@ -220,8 +224,7 @@ class PublishTables:
                 "permanent table of that name is hidden while a merge runs.",
             ),
             field_help={
-                "connection": "For example 'TARGET_DATABASE_URL'. Set that variable in the environment "
-                "the flow runs in.",
+                "connection": CONNECTION_FIELD_HELP.format(example=_EXAMPLE_CONNECTION),
                 "stamp_column": "For example 'published_at'. Every table here must have it, and no "
                 "frame may.",
                 "tables": "For example {port: totals, table: monthly_totals, mode: replace}. Each port "
@@ -233,8 +236,10 @@ class PublishTables:
         """Refuse what the configuration alone shows, before any connection opens.
 
         A merge without keys or without `when_incoming_is_null`, that setting on another mode, a repeated port
-        or table, and a stamp named like a table. Each would otherwise fail silently.
+        or table, and a stamp named like a table. Each would otherwise fail silently. And a connection's parts that
+        cannot work.
         """
+        check_connection_setting(config["connection"])
         if config["schema"] is not None:
             validate_identifier(config["schema"], "schema")
 
@@ -271,7 +276,7 @@ class PublishTables:
         """
         entries = _entries(config)
         stamp = config["stamp_column"]
-        uri = resolve_connection_uri(config["connection"], "connection")
+        uri = connection_uri(config["connection"])
         with open_connection(uri) as connection:
             for entry in entries:
                 _require_a_table_these_rows_can_be_published_to(connection, entry, inputs[entry.port], stamp)
@@ -303,7 +308,7 @@ class PublishTables:
         """
         entries = _entries(config)
         stamp = _stamp_for(config)
-        uri = resolve_connection_uri(config["connection"], "connection")
+        uri = connection_uri(config["connection"])
         with open_connection(uri) as connection:
             loader = driver_for(connection)
             with loader.transaction(connection):

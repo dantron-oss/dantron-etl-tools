@@ -3,8 +3,9 @@
 The `files` port lists the files, usually the `written` receipts of the steps that wrote them, so
 this step runs after them. Every file is checked before anything is copied: it is there, it is not
 damaged, its name holds the text it must, and no two land on one name. A bundle already there is
-never replaced. The folder is built beside its place and moved there in one step, so a refusal or
-a failure leaves no half-built bundle.
+never deleted or overwritten: it stops the run, or the new one takes the next '_vN', or with
+move_aside it is moved into a '_replaced_<time>' folder beside it. The folder is built beside its
+place and moved there in one step, so a refusal or a failure leaves no half-built bundle.
 
 Why: docs/design/tools.md#package_files
 """
@@ -16,6 +17,7 @@ import shutil
 import tempfile
 import zipfile
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
@@ -27,6 +29,7 @@ from ..authoring import (
     ConfigError,
     ConfigField,
     DataError,
+    ExecutionError,
     Ports,
     ToolHelp,
     WorkedExample,
@@ -37,7 +40,9 @@ from ._per_value import refuse_unsafe_file_names
 from ._receipts import REMOVED, SKIPPED, WRITTEN
 from ._storage import is_remote
 
-_ON_EXISTING: Final[tuple[str, ...]] = ("refuse", "new_version")
+_ON_EXISTING: Final[tuple[str, ...]] = ("refuse", "new_version", "move_aside")
+#: The folder a bundle already there is moved into with on_existing: move_aside, beside it.
+_REPLACED: Final[str] = "_replaced_"
 _PERMISSIONS: Final[tuple[str, ...]] = ("owner_only",)
 README: Final[str] = "README.txt"
 #: Every part of a zip carries this time, the earliest a zip can record, so the same files give the same zip.
@@ -51,7 +56,7 @@ class PackageFiles:
     """Copy the listed files into a new folder, checked, with a README and optionally a zip beside it."""
 
     name = "package_files"
-    description = "Put the files a run wrote into one deliverable folder and zip, checked, never replacing one already sent."
+    description = "Put the files a run wrote into one deliverable folder and zip, checked, never deleting one already sent."
     category = "output"
     input_ports = ()
     output_ports = ("bundled",)
@@ -91,7 +96,9 @@ class PackageFiles:
             "on_existing": ConfigField(
                 type="string",
                 description="When the folder is already there: 'refuse' stops the run; 'new_version' makes "
-                "'<folder>_v2', '_v3' and so on. A bundle already there is never replaced.",
+                "'<folder>_v2', '_v3' and so on; 'move_aside' moves the old one, and its zip, into "
+                "'_replaced_<time>' beside it, then puts the new one in its place. A bundle already there is "
+                "never deleted or overwritten.",
                 default="refuse",
                 enum=_ON_EXISTING,
             ),
@@ -154,8 +161,15 @@ class PackageFiles:
                 "leaves no folder behind. Left out, the folder 'folder' goes in must exist.",
                 "A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it "
                 "did not write, is left out.",
-                "A bundle already there is never replaced. on_existing: new_version makes the next free "
-                "'<folder>_v2', '_v3' and so on instead of stopping.",
+                "A bundle already there is never deleted or overwritten. on_existing: new_version makes the next "
+                "free '<folder>_v2', '_v3' and so on instead of stopping.",
+                "on_existing: move_aside keeps the bundle's name for the new one. The old folder, and its zip "
+                "when zip is true, are moved whole into '_replaced_<UTC time>' beside it, such as "
+                "'out/bundles/_replaced_20261201T091500Z/Monthly_2026-11', and the new one is moved into "
+                "place. If anything fails after the old one has moved, it is moved back, so the place holds "
+                "the old bundle or the new one, never neither and never a mix. A '_replaced_' folder of the "
+                "same second already there stops the run before anything moves. The 'bundled' port lists the "
+                "new bundle only.",
                 "The folder is built beside its place and moved there in one step, so a refusal or a "
                 "failure leaves no half-built bundle.",
                 "Files are copied byte for byte. The 'bundled' port lists each file in the bundle, "
@@ -219,12 +233,14 @@ class PackageFiles:
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Check every file and every name, and the folder's name, before anything is copied."""
-        _free_folder(_named_folder(inputs, config), config)
+        folder = _free_folder(_named_folder(inputs, config), config)
+        _aside(folder, config, _utc_stamp())
         _planned(inputs, config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         planned = _planned(inputs, config)
         folder = _free_folder(_named_folder(inputs, config), config)
+        holder, old = _aside(folder, config, _utc_stamp())
         if config["make_folders"]:
             # Every check has passed: only now is the folder it goes in made.
             folder.parent.mkdir(parents=True, exist_ok=True)
@@ -248,17 +264,114 @@ class PackageFiles:
                 rows.append((None, README))
             if config.get("permissions") == "owner_only":
                 _owner_only(building)
-            building.rename(folder)
         except BaseException:
             shutil.rmtree(building, ignore_errors=True)
             raise
-        if config["zip"]:
-            _write_zip(folder, _zip_of(folder), [inside for _, inside in rows], config.get("permissions") == "owner_only")
-        receipt = [(source, inside, *_measure(folder / inside)) for source, inside in rows]
-        return Ports({"bundled": pl.DataFrame(receipt, schema=_RECEIPT, orient="row")})
+        if not old:
+            try:
+                building.rename(folder)
+            except BaseException:
+                shutil.rmtree(building, ignore_errors=True)
+                raise
+            return _finish(folder, rows, config)
+        return _put_in_place_moving_aside(building, folder, holder, old, rows, config)
 
 
 FOLDER_NAME: Final[str] = "folder_name"
+
+
+def _finish(folder: Path, rows: list[tuple[str | None, str]], config: Mapping[str, Any]) -> Ports:
+    """Write the zip beside the bundle in its place, and measure every file for the receipt."""
+    if config["zip"]:
+        _write_zip(folder, _zip_of(folder), [inside for _, inside in rows], config.get("permissions") == "owner_only")
+    receipt = [(source, inside, *_measure(folder / inside)) for source, inside in rows]
+    return Ports({"bundled": pl.DataFrame(receipt, schema=_RECEIPT, orient="row")})
+
+
+def _utc_stamp() -> str:
+    """The time now in UTC, as a folder name can hold it: '20261201T091500Z'."""
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _aside(folder: Path, config: Mapping[str, Any], stamp: str) -> tuple[Path, list[Path]]:
+    """With move_aside: the folder the old bundle goes into, and what is there to move (the folder, its zip).
+
+    Refuses a '_replaced_' folder of this second already there, before anything moves. Other settings, or
+    nothing there, give nothing to move.
+    """
+    holder = folder.parent / f"{_REPLACED}{stamp}"
+    if config["on_existing"] != "move_aside":
+        return holder, []
+    there = [path for path in ((folder, _zip_of(folder)) if config["zip"] else (folder,)) if os.path.lexists(path)]
+    if there and os.path.lexists(holder):
+        raise ConfigError(
+            f"package_files would move the bundle already at '{folder}' into '{holder}', but that is already there. "
+            f"Nothing was moved; run the step again in a second or two"
+        )
+    return holder, there
+
+
+def _put_in_place_moving_aside(
+    building: Path, folder: Path, holder: Path, old: list[Path], rows: list[tuple[str | None, str]], config: Mapping[str, Any]
+) -> Ports:
+    """Move the old bundle (and its zip) into ``holder``, move the new one into place, then zip and measure it.
+
+    All or nothing: if any of it fails, the new bundle is taken away and each old part moved back, so the place
+    holds the old bundle or the new one, never neither and never a mix. Nothing of the old bundle is deleted.
+    Why: docs/design/tools.md#package_files
+    """
+    moved: list[tuple[Path, Path]] = []
+    placed: list[Path] = []
+    made: list[Path] = []
+    try:
+        holder.mkdir()
+        made.append(holder)
+        if config.get("permissions") == "owner_only":
+            holder.chmod(0o700)
+        for path in old:
+            kept = holder / path.name
+            os.replace(path, kept)
+            moved.append((path, kept))
+        building.rename(folder)
+        placed.append(folder)
+        if config["zip"]:
+            _write_zip(folder, _zip_of(folder), [inside for _, inside in rows], config.get("permissions") == "owner_only")
+            placed.append(_zip_of(folder))
+        receipt = [(source, inside, *_measure(folder / inside)) for source, inside in rows]
+    except BaseException as failure:
+        _move_back(building, placed, moved, made, failure)
+        raise
+    return Ports({"bundled": pl.DataFrame(receipt, schema=_RECEIPT, orient="row")})
+
+
+def _move_back(building: Path, placed: list[Path], moved: list[tuple[Path, Path]], made: list[Path], failure: BaseException) -> None:
+    """Undo a move_aside that failed part way: take the new bundle away and put every old part back.
+
+    The new bundle was made by this step, so it is removed. If an old part cannot be put back, the step stops
+    saying where it is, so a person can move it by hand.
+    """
+    shutil.rmtree(building, ignore_errors=True)
+    for path in placed:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+    stuck = []
+    for path, kept in reversed(moved):
+        try:
+            os.replace(kept, path)
+        except OSError:
+            stuck.append(f"'{kept}' belongs at '{path}'")
+    if stuck:
+        raise ExecutionError(
+            f"package_files failed while putting the new bundle in place ({type(failure).__name__}: {failure}), and "
+            f"could not put the old bundle back: {'; '.join(stuck)}. Nothing was deleted; move it back by hand"
+        ) from failure
+    for holder in made:
+        try:
+            holder.rmdir()
+        except OSError:
+            pass
 
 
 def _check_star(config: Mapping[str, Any]) -> None:
@@ -327,11 +440,14 @@ def _zip_of(folder: Path) -> Path:
 
 
 def _free_folder(folder: Path, config: Mapping[str, Any]) -> Path:
-    """The folder to make: the one named, or with new_version the first '_vN' free for it and its zip."""
+    """The folder to make: the one named, or with new_version the first '_vN' free for it and its zip.
+
+    With move_aside it is the one named: what is there is moved aside first.
+    """
     def taken(candidate: Path) -> bool:
         return candidate.exists() or (config["zip"] and _zip_of(candidate).exists())
 
-    if not taken(folder):
+    if not taken(folder) or config["on_existing"] == "move_aside":
         return folder
     if config["on_existing"] == "refuse":
         raise ConfigError(f"package_files refuses to replace '{folder}', a bundle already there")

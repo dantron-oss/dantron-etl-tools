@@ -16,12 +16,16 @@ from typing import Any
 import polars as pl
 
 from ..db import (
+    CONNECTION_DESCRIPTION,
+    CONNECTION_FIELD_HELP,
+    CONNECTION_PARTS_NOTE,
     RowLoader,
     TableRules,
+    check_connection_setting,
+    connection_uri,
     driver_for,
     open_connection,
     qualified_name,
-    resolve_connection_uri,
     validate_identifier,
 )
 from ..authoring import (
@@ -53,9 +57,8 @@ class WriteTable:
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "connection": ConfigField(
-                type="string",
-                description="The name of the environment variable that holds the database address, "
-                "such as 'TARGET_DATABASE_URL'. Never the address itself.",
+                type="string_or_object",
+                description=CONNECTION_DESCRIPTION.format(example=_EXAMPLE_CONNECTION),
                 required=True,
                 non_empty=True,
             ),
@@ -97,6 +100,7 @@ class WriteTable:
             ),
             examples=(_replace_example(), _append_example()),
             notes=(
+                CONNECTION_PARTS_NOTE,
                 "'mode' has no default: 'replace' can be run twice safely and 'append' cannot, so the "
                 "flow must say which it means.",
                 "The table must already exist. This tool never creates or changes a table; that "
@@ -121,15 +125,15 @@ class WriteTable:
                 "The same rows pass on through `rows`, so the flow can continue after the write.",
             ),
             field_help={
-                "connection": "For example 'TARGET_DATABASE_URL'. Set that variable in the environment "
-                "the flow runs in.",
+                "connection": CONNECTION_FIELD_HELP.format(example=_EXAMPLE_CONNECTION),
                 "mode": "Use 'replace' for a table rebuilt on every run, 'append' for a log that grows.",
                 "allow_empty": "Set it when an empty result is normal for this table.",
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
-        """Refuse a schema or table that is not a plain name, before any connection opens."""
+        """Refuse a connection's parts, or a schema or table that is not a plain name, before any connection opens."""
+        check_connection_setting(config["connection"])
         if config["schema"] is not None:
             validate_identifier(config["schema"], "schema")
         validate_identifier(config["table"], "table")
@@ -140,7 +144,7 @@ class WriteTable:
         All are checked before anything is emptied or loaded; publish_tables runs the same checks.
         """
         frame = inputs["rows"]
-        uri = resolve_connection_uri(config["connection"], "connection")
+        uri = connection_uri(config["connection"])
         qualified = qualified_name(config["schema"], config["table"])
         with open_connection(uri) as connection:
             require_matching_table(connection, frame, qualified)
@@ -152,7 +156,7 @@ class WriteTable:
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         frame = inputs["rows"]
-        uri = resolve_connection_uri(config["connection"], "connection")
+        uri = connection_uri(config["connection"])
         qualified = qualified_name(config["schema"], config["table"])
         with open_connection(uri) as connection:
             _write_rows(connection, config["schema"], config["table"], qualified, config["mode"], frame)

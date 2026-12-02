@@ -361,7 +361,9 @@ Capabilities that each replace a shape you would otherwise build badly:
 - **A deliverable folder, checked, never replacing one sent** — `package_files`, fed the
   `written` receipts of the steps that wrote the files (joined with `union`), so it runs after
   them. It checks every file before copying any, writes a README and a zip, and makes
-  `<folder>_v2` rather than replacing a bundle already there. Not a project script that copies files.
+  `<folder>_v2` rather than replacing a bundle already there; when readers need the one fixed name,
+  `on_existing: move_aside` moves the old bundle and its zip into `_replaced_<UTC time>` beside it,
+  all or nothing. Not a project script that copies files.
   A row with no `path` and a `folder` makes that folder empty in the bundle, so the README can say
   a section had nothing this month. To name the bundle from data, write `folder: out/bundles/Bundle_*`
   with `folder_name_from: name`, and wire one row to the `folder_name` port (built with
@@ -1165,6 +1167,26 @@ Each of these has caught a real pipeline.
 - **Config names an environment variable, never a secret.** `connection: DATABASE_URL` is the name
   of the variable; the value is read from the environment. No credential may enter a pipeline file,
   so that a definition is safe to commit and safe to hand to someone else as a template.
+- **A Postgres address can be given as parts** when the environment holds them separately. On
+  `read_table`, `write_table` and `publish_tables`, `connection` may be a mapping; the host, port and
+  database are written or named by a variable, the user and password only ever named:
+
+  ```yaml fragment
+  connection:
+    host_from: DB_HOST        # or host: db.example.internal
+    port_from: DB_PORT        # or port: 5432; optional
+    database: sales           # or database_from: DB_NAME
+    user_from: DB_USER
+    password_from: DB_PASS    # optional
+  ```
+
+  Not a wrapper script that glues the variables into one address. A variable not set or blank stops
+  the step, naming the variable. SQLite keeps the one-variable form.
+- **A read from a system of record can insist on a read-only login.** `require_read_only: true` on
+  `read_table` stops the step, before a row is read, unless the session cannot write: on Postgres
+  `SHOW transaction_read_only` must say `on` (a login whose default is read-only, or a read-only
+  replica); a SQLite file must be opened as `file:<path>?mode=ro`. It checks only; it never changes
+  the session.
 
 ### Files in Amazon S3
 
@@ -1488,7 +1510,7 @@ If you build it, it has to meet the contract every other tool meets. A tool decl
   assert, output)
 - `input_ports` and `output_ports`, named
 - `config_template()` — every field typed (`string`, `integer`, `number`, `boolean`, `array`,
-  `object`, `expression`), described, and marked required or given a default
+  `object`, `expression`, `string_or_object`), described, and marked required or given a default
 - `help()` — a detailed description, **at least one worked example**, notes carrying the rulings,
   and per-field help
 - `validate_config(config)` — cross-field rules only; the boundary already checks the template

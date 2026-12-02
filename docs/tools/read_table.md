@@ -16,7 +16,7 @@ Use read_table to start a flow from a database table. The rows go to `rows`, eac
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `connection` | string | required |  | The name of the environment variable that holds the database address, such as 'SOURCE_DATABASE_URL'. Never the address itself. |
+| `connection` | string_or_object | required |  | The name of the environment variable that holds the database address, such as 'SOURCE_DATABASE_URL'. Never the address itself. For Postgres it may instead be the address's parts: host, port and database, each written or named by a variable (host_from), and user_from and password_from naming the variables that hold the login. |
 | `schema` | string | optional |  | The schema the table is in, such as 'sales'. Left out, the table name is used on its own. |
 | `table` | string | required |  | The table to read, such as 'orders'. A plain name, never a query. |
 | `columns` | array | optional |  | The columns to read, in the order they should arrive. Left out, every column is read. |
@@ -25,10 +25,12 @@ Use read_table to start a flow from a database table. The rows go to `rows`, eac
 | `where_in` | object | optional |  | Read only the rows whose key is among the keys on the `keys` port, which then has to be wired to an earlier step. Left out, the step has no input. |
 | `where_in.column` | string | required |  | The table's column to match, such as 'order_id'. |
 | `where_in.key` | string | required |  | The column on the `keys` port holding the values to match, such as 'order_id'. |
+| `require_read_only` | boolean | default `false` |  | Set true to stop the step unless the connection cannot write: on Postgres the session must say transaction_read_only is on; a SQLite file must be opened with mode=ro. It checks only, and changes nothing. |
 
 More on some settings:
 
-- `connection`: For example 'SOURCE_DATABASE_URL'. Set that variable in the environment the flow runs in.
+- `connection`: For example 'SOURCE_DATABASE_URL'. Set that variable in the environment the flow runs in. Or, for Postgres, {host_from: DB_HOST, port: 5432, database: sales, user_from: DB_USER, password_from: DB_PASS}.
+- `require_read_only`: Set it on a step that reads from a system of record, so a login that could change that system is refused before a row is read.
 - `schema`: For example 'sales'. The table is then read as sales.orders.
 - `table`: For example 'orders'.
 - `columns`: For example [order_id, posted_on, amount]. A name the table does not have is refused, listing the names it has.
@@ -38,6 +40,8 @@ More on some settings:
 ## Notes
 
 - 'connection' names an environment variable that holds the address, so the address and its password never sit in the pipeline file.
+- For Postgres, 'connection' may be the address's parts instead of one variable: host or host_from, port or port_from (optional), database or database_from, user_from, and password_from (optional). The user and the password are only ever named by a variable, never written in the file. A variable that is not set, or is blank, stops the step, naming the variable. Each part is quoted when the address is built, so an @ or / in a password needs no care.
+- require_read_only: true checks, right after connecting and before the table is read, that the connection cannot write. On Postgres it asks SHOW transaction_read_only, and anything but 'on' stops the step: connect as an account whose default is read-only, or to a read-only replica. A SQLite file is read-only only when its address says so, as file:<path>?mode=ro. The library never changes the session and never tries a write to find out.
 - Each column's type comes from all its values, not a sample. A column that is null in every row has type Null.
 - An empty table is typed from its definition instead: whole numbers, decimals and text, and on Postgres also true/false, dates, timestamps without a zone and times.
 - In an empty table, a column whose values could arrive as more than one kind (a numeric with no places stated, a zone-aware timestamp, any SQLite column of another type) stays Null.

@@ -2,7 +2,7 @@
 
 # `package_files`
 
-*output tool.* Put the files a run wrote into one deliverable folder and zip, checked, never replacing one already sent.
+*output tool.* Put the files a run wrote into one deliverable folder and zip, checked, never deleting one already sent.
 
 Use package_files to put a run's deliverables into one folder, ready to send: each file copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its 'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', 'must_contain', text its name must hold, and 'must_match', a pattern its name must match. Wire the 'written' receipts of the steps that wrote the files into it, joined with union, so this step runs after them. A row with no 'path' and a 'folder' makes that folder in the bundle, empty. To name the bundle from data, write 'folder' with a '*', such as 'out/bundles/*', and name a column of the 'folder_name' port in folder_name_from.
 
@@ -19,7 +19,7 @@ Use package_files to put a run's deliverables into one folder, ready to send: ea
 | `folder` | string | required |  | The folder to make, such as 'out/bundles/Monthly_2026-11'. Its parent must exist, unless make_folders is true. With folder_name_from, a '*' in its name, such as 'out/bundles/*', stands for the name. |
 | `folder_name_from` | string | optional |  | The column on the 'folder_name' port whose one value takes the place of the '*' in 'folder', such as a name made from the report date. The port must hold exactly one row. |
 | `make_folders` | boolean | default `false` |  | Set true to make the folder, and the folders above it, when it is not there. It is made only once every check has passed. |
-| `on_existing` | string | default `refuse` | `refuse`, `new_version` | When the folder is already there: 'refuse' stops the run; 'new_version' makes '<folder>_v2', '_v3' and so on. A bundle already there is never replaced. |
+| `on_existing` | string | default `refuse` | `refuse`, `new_version`, `move_aside` | When the folder is already there: 'refuse' stops the run; 'new_version' makes '<folder>_v2', '_v3' and so on; 'move_aside' moves the old one, and its zip, into '_replaced_<time>' beside it, then puts the new one in its place. A bundle already there is never deleted or overwritten. |
 | `readme` | boolean | default `false` |  | Set true to write README.txt from the 'readme' port's 'text' column, one line per row. |
 | `zip` | boolean | default `false` |  | Set true to also write '<folder>.zip' holding the folder's files, checked by reading it back. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open the folder and zip. Linux and macOS only. |
@@ -39,7 +39,8 @@ More on some settings:
 - folder_name_from names the bundle from data: 'folder' holds one '*', in the folder's own name, such as 'out/bundles/Bundle_*', and the one row of the 'folder_name' port gives the text for it. No row or several rows stop the run. The text must be safe as a name on any computer: no '/', '..', characters Windows refuses, device names such as CON, or a full stop or space at the end. A '*' without folder_name_from is refused, and so is the setting without a '*'.
 - make_folders: true makes the folder that 'folder' goes in, and the folders above it, when they are not there. They are made only after every check has passed, so a refused step leaves no folder behind. Left out, the folder 'folder' goes in must exist.
 - A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it did not write, is left out.
-- A bundle already there is never replaced. on_existing: new_version makes the next free '<folder>_v2', '_v3' and so on instead of stopping.
+- A bundle already there is never deleted or overwritten. on_existing: new_version makes the next free '<folder>_v2', '_v3' and so on instead of stopping.
+- on_existing: move_aside keeps the bundle's name for the new one. The old folder, and its zip when zip is true, are moved whole into '_replaced_<UTC time>' beside it, such as 'out/bundles/_replaced_20261201T091500Z/Monthly_2026-11', and the new one is moved into place. If anything fails after the old one has moved, it is moved back, so the place holds the old bundle or the new one, never neither and never a mix. A '_replaced_' folder of the same second already there stops the run before anything moves. The 'bundled' port lists the new bundle only.
 - The folder is built beside its place and moved there in one step, so a refusal or a failure leaves no half-built bundle.
 - Files are copied byte for byte. The 'bundled' port lists each file in the bundle, README.txt included, with its size and a SHA-256 checksum, for assert_rows to check.
 - zip: true writes '<folder>.zip' beside the folder, read back and compared with the files before the step ends. The same files always give the same zip.
