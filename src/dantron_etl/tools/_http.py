@@ -473,18 +473,3 @@ def _oauth2_token(client: Client, auth: Mapping[str, Any]) -> str:
             f"asked {shown(token_url)} for a token and got token_type {kind!r}; only a bearer token can be sent"
         )
     return token
-
-
-def json_text(value: Any) -> str:
-    """``value`` written back as JSON text, keeping each number exactly as it was read."""
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
-    if isinstance(value, list):
-        return "[" + ", ".join(json_text(item) for item in value) + "]"
-    if isinstance(value, dict):
-        return "{" + ", ".join(f"{json.dumps(key, ensure_ascii=False)}: {json_text(item)}" for key, item in value.items()) + "}"
-    return str(value)

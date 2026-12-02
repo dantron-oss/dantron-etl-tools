@@ -9,7 +9,6 @@ Why: docs/design/tools.md#get_api
 
 import decimal
 import json
-import math
 import re
 import threading
 import urllib.parse
@@ -21,19 +20,18 @@ from typing import Any, Final
 
 import polars as pl
 
-from ..column_types import DECLARED_TYPES, declared_dtype
+from ..column_types import DECLARED_TYPES
 from ..authoring import (
     REGISTRY,
     ConfigError,
     ConfigField,
-    DataError,
     FileRead,
     Ports,
     ToolHelp,
     WorkedExample,
     temporary_environment,
 )
-from ._declared_types import declared_series, validate_column_types
+from ._declared_types import validate_column_types
 from ._files import file_read
 from ._http import (
     Client,
@@ -47,14 +45,12 @@ from ._http import (
     credential_headers,
     excerpt,
     from_environment,
-    json_text,
     same_place,
     shown,
 )
+from ._json_records import found_at, kind_of, parse, records_frame
 
 _TOOL: Final[str] = "get_api"
-_INT64_MIN: Final[int] = -(2**63)
-_INT64_MAX: Final[int] = 2**63 - 1
 
 # The ways of paging, each with the settings it needs and the ones it may also take.
 _NEXT_LINK: Final[str] = "next_link"
@@ -390,7 +386,7 @@ class GetApi:
                 f"got no records from {shown(first)} over {len(pages)} page(s). If none is a correct answer, set "
                 "allow_empty: true and list every column in column_types"
             )
-        frame = _frame(records, config["column_types"] or [], config["allow_empty"])
+        frame = records_frame(_TOOL, records, config["column_types"] or [], config["allow_empty"], source="response")
         return Ports({"rows": frame}, files_read=pages)
 
 
@@ -541,7 +537,7 @@ def _link_header_next(response: Response) -> str | None:
 def _parsed(client: Client, response: Response, number: int) -> Any:
     """The answer read as JSON, every decimal kept exactly as written."""
     try:
-        return json.loads(response.body, parse_float=decimal.Decimal, parse_constant=_refuse_constant)
+        return parse(response.body)
     except (ValueError, RecursionError):
         kind = response.headers.get("Content-Type", "no content type")
         raise client.refusal(
@@ -550,31 +546,13 @@ def _parsed(client: Client, response: Response, number: int) -> Any:
         ) from None
 
 
-def _refuse_constant(name: str) -> Any:
-    raise ValueError(f"{name} is not a number JSON allows")
-
-
-def _found_at(document: Any, path: str) -> tuple[bool, Any]:
-    """Whether ``path`` is in ``document``, and what it holds. A key holding dots is read whole when present."""
-    current, remaining = document, path
-    while True:
-        if not isinstance(current, dict):
-            return False, None
-        if remaining in current:
-            return True, current[remaining]
-        head, dot, rest = remaining.partition(".")
-        if not dot or head not in current:
-            return False, None
-        current, remaining = current[head], rest
-
-
 def _value_at(document: Any, path: str, field: str, client: Client, number: int) -> str | None:
     """The text at ``path``, or None when it is missing, null or empty: the paging has ended."""
-    found, value = _found_at(document, path)
+    found, value = found_at(document, path)
     if not found or value is None or value == "":
         return None
     if isinstance(value, bool) or not isinstance(value, str | int):
-        raise client.refusal(f"{field} {path!r} holds {_kind_of(value)} on page {number}, not a link or cursor")
+        raise client.refusal(f"{field} {path!r} holds {kind_of(value)} on page {number}, not a link or cursor")
     return str(value)
 
 
@@ -585,169 +563,23 @@ def _records(client: Client, document: Any, records_at: str | None, number: int,
         if not isinstance(document, list):
             keys = ", ".join(document) if isinstance(document, dict) else ""
             raise client.refusal(
-                f"got {_kind_of(document)} on {where}, not a list of records. Name where the list is in "
+                f"got {kind_of(document)} on {where}, not a list of records. Name where the list is in "
                 f"records_at{'; the answer has keys: ' + keys if keys else ''}"
             )
         records = document
     else:
-        found, records = _found_at(document, records_at)
+        found, records = found_at(document, records_at)
         if not found:
-            keys = ", ".join(document) if isinstance(document, dict) else _kind_of(document)
+            keys = ", ".join(document) if isinstance(document, dict) else kind_of(document)
             raise client.refusal(f"found no {records_at!r} (records_at) on {where}; the answer has: {keys}")
         if not isinstance(records, list):
-            raise client.refusal(f"found {_kind_of(records)} at records_at {records_at!r} on {where}, not a list")
+            raise client.refusal(f"found {kind_of(records)} at records_at {records_at!r} on {where}, not a list")
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise client.refusal(
-                f"found {_kind_of(record)} as record {index + 1} on {where}; each record must be an object"
+                f"found {kind_of(record)} as record {index + 1} on {where}; each record must be an object"
             )
     return records
-
-
-def _kind_of(value: Any) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true/false"
-    if isinstance(value, dict):
-        return "an object"
-    if isinstance(value, list):
-        return "a list"
-    if isinstance(value, str):
-        return "text"
-    if isinstance(value, int):
-        return "a whole number"
-    return "a decimal"
-
-
-def _flatten(record: Mapping[str, Any], prefix: str, into: dict[str, Any], number: int) -> None:
-    """One record's keys as columns, a nested object's keys joined to its own with a dot."""
-    for key, value in record.items():
-        name = f"{prefix}.{key}" if prefix else key
-        if isinstance(value, dict):
-            _flatten(value, name, into, number)
-            continue
-        if name in into:
-            raise DataError(
-                f"{_TOOL} found column {name!r} twice in record {number}: once as a key holding a dot and "
-                "once as a nested key",
-                offending=None,
-                total=number,
-            )
-        into[name] = value
-
-
-def _columns(records: Sequence[Mapping[str, Any]]) -> dict[str, list[Any]]:
-    """Each column's values across every record, in the order the columns first appear; null where missing."""
-    columns: dict[str, list[Any]] = {}
-    for index, record in enumerate(records):
-        flat: dict[str, Any] = {}
-        _flatten(record, "", flat, index + 1)
-        for name, value in flat.items():
-            if name not in columns:
-                columns[name] = [None] * index
-            columns[name].append(value)
-        for values in columns.values():
-            if len(values) == index:
-                values.append(None)
-    for name in list(columns):
-        nested = [other for other in columns if other.startswith(name + ".")]
-        if not nested:
-            continue
-        if any(value is not None for value in columns[name]):
-            raise DataError(
-                f"{_TOOL} found key {name!r} holding a value in some records and an object (giving "
-                f"{nested[0]!r}) in others; one column cannot be both",
-                offending=None,
-                total=len(records),
-            )
-        del columns[name]  # null where the others have an object: its columns are null there
-    return columns
-
-
-def _frame(records: Sequence[Mapping[str, Any]], column_types: Sequence[Mapping[str, Any]], allow_empty: bool) -> pl.DataFrame:
-    """The records as a table, each column typed as declared, or worked out from every value."""
-    declared = {entry["column"]: entry for entry in column_types}
-    if not records:
-        return pl.DataFrame(
-            [pl.Series(name, [], dtype=declared_dtype(entry["type"], entry.get("places"))) for name, entry in declared.items()]
-        )
-    columns = _columns(records)
-    unknown = [name for name in declared if name not in columns]
-    if unknown:
-        raise ConfigError(
-            f"{_TOOL} declares column_types for column(s) {', '.join(unknown)} that no record has; the records "
-            f"have: {', '.join(columns)}"
-        )
-    order = list(columns)
-    if allow_empty:
-        undeclared = [name for name in columns if name not in declared]
-        if undeclared:
-            raise ConfigError(
-                f"{_TOOL} with allow_empty: true needs every column in column_types, so an empty answer gives the "
-                f"same columns; not listed: {', '.join(undeclared)}"
-            )
-        order = list(declared)
-    return pl.DataFrame(
-        [
-            declared_series(_TOOL, name, [_as_text(value) for value in columns[name]], declared[name], source="response")
-            if name in declared
-            else _worked_out(name, columns[name])
-            for name in order
-        ]
-    )
-
-
-def _as_text(value: Any) -> str | None:
-    """A value as the text a declared type is read from: a number exactly as written, a list as JSON."""
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return value
-    if isinstance(value, decimal.Decimal):
-        return format(value, "f")
-    if isinstance(value, int):
-        return str(value)
-    return json_text(value)
-
-
-def _worked_out(name: str, values: list[Any]) -> pl.Series:
-    """A column's type worked out from every value: whole numbers, decimals, true/false, text, or lists as text."""
-    kinds = {_kind_of(value) for value in values if value is not None}
-    if not kinds or kinds == {"text"}:
-        return pl.Series(name, values, dtype=pl.String)
-    if kinds == {"true/false"}:
-        return pl.Series(name, values, dtype=pl.Boolean)
-    if kinds == {"a list"}:
-        return pl.Series(name, [None if value is None else json_text(value) for value in values], dtype=pl.String)
-    if kinds == {"a whole number"}:
-        too_big = [value for value in values if value is not None and not _INT64_MIN <= value <= _INT64_MAX]
-        if too_big:
-            raise DataError(
-                f"{_TOOL} cannot read column {name!r} as whole numbers: a value is too big for Int64. Say what "
-                "the column is in column_types: Decimal or String keeps it exactly, Float64 rounds it",
-                offending=pl.DataFrame({name: [str(value) for value in too_big]}),
-                total=len(values),
-            )
-        return pl.Series(name, values, dtype=pl.Int64)
-    if kinds <= {"a whole number", "a decimal"}:
-        figures = [None if value is None else float(value) for value in values]
-        if any(value is not None and not math.isfinite(value) for value in figures):
-            raise DataError(
-                f"{_TOOL} cannot read column {name!r} as Float64: a value is too big. Declare it Decimal or String "
-                "in column_types",
-                offending=None,
-                total=len(values),
-            )
-        return pl.Series(name, figures, dtype=pl.Float64)
-    raise DataError(
-        f"{_TOOL} cannot work out the type of column {name!r}: it holds {', '.join(sorted(kinds))}. Say what "
-        "the column is in column_types: type String keeps every value as written",
-        offending=pl.DataFrame({name: [_as_text(value) for value in values if value is not None][:5]}),
-        total=len(values),
-    )
 
 
 # The worked examples call a small server on this computer, so the check never reaches the internet.
