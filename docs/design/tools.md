@@ -1062,9 +1062,9 @@ must run after one writing `stage/bank_w1.csv`.
 
 ## get_api
 
-**One input tool for a JSON web API, GET only.** It is Alteryx's Download tool for the common case:
-ask a service for records and get a table. Sending data (PUT, POST) is a separate tool when it is
-needed, because a step that changes another system is an output, not an input. No tool runs a shell
+**One input tool for a web API.** It is Alteryx's Download tool for the common case: ask a service
+for records and get a table. Sending data that changes another system is a separate tool, because
+a step that changes another system is an output, not an input. No tool runs a shell
 command.
 
 **Standard library only.** `urllib` and `json` cover a GET over https with headers, so no HTTP
@@ -1102,6 +1102,75 @@ searched.
 **Zero records is refused unless `allow_empty`.** An empty answer usually means a wrong address or
 filter. When it is right, `column_types` must list every column, so the empty table has the same
 columns as a full one.
+
+**A POST that asks a question is still reading.** Many reporting services answer a saved query only
+by POST (`/api/card/<n>/query/json`). Sending JSON to ask is not changing the other system, so it
+stays in this input tool. A POST is never followed through a redirect, because urllib would send it
+again as a GET without its body and quietly ask a different question.
+
+**A CSV answer is read by read_csv's own code.** The parser moved to `tools/_csv_text.py`, so a
+figure read from a web answer and from a file follow one set of rules. Only read_csv's defaults are
+used (comma, UTF-8, a header line); a service that answers otherwise is rare enough to wait for.
+
+**A plan table, not a placeholder syntax.** `requests_from` names a port, and each setting names
+the column it takes (`url_path_column`, `params: [{name, column}]`, `body_column`,
+`land_name_column`). A `{column}` placeholder inside a body would clash with JSON's own braces.
+Every column must be text, so a date's spelling is decided in a visible step, not here.
+
+**Landing and replay are for month-ends that must never ask twice.** `land_to` writes each answer
+as it came, then `landing.json`, then `manifest.json` last, and only after every answer has become
+rows, so a failed run leaves no manifest and cannot be replayed by mistake. The manifest is keyed by
+file name so `read_json` with `key_column` reads it as a table; the replay settings live in their
+own small file for the same reason. A replay is refused when the method, format, records_at or the
+requests (names, bodies) differ, because the answers would then be to another question. Query
+values are never recorded, because they can hold a key, so a replay cannot check them; the request
+names usually carry the window and are checked instead.
+
+**A preview lands too.** A step cannot tell a preview from a real run, and a preview runs every
+reader. Landing in the step's own folder is harmless; the refusal of a folder that already holds a
+manifest is what protects a month-end's answers, and `overwrite: true` is the way to try a flow out.
+
+## post_api and put_api
+
+**Named by their verb, like get_api** (owner's ruling). Two tools, not one with a `method` setting:
+a POST adds and a PUT replaces, and they differ in what is safe to send twice. The shared work is in
+`tools/_send_api.py`; each tool file only names its method and its help. They are output tools, so
+a preview holds them back, and a real run's confirmation lists each as a 'web' write with its
+address.
+
+**A failed request stops the run by default** (owner's ruling). Requests already accepted cannot be
+taken back, so the refusal starts with how many were accepted and how many rows were not sent, and
+only then names the row, the status and the answer. `on_error: record` carries on and puts every
+failure on `responses`, with a note; an `assert_rows` on `responses` is how a flow checks it.
+
+**Everything checkable is checked before the first request.** Columns, types, placeholders, every
+body, the row count against `max_requests`, and the environment variables. A refusal half-way
+through a send is not a refusal; it is a partial send with a helpful message.
+
+**A POST is sent again only after 429 or 503.** Those two say the server did not take the request.
+After a 500, 502 or 504 the server may have acted, and a second POST could add a second record. A
+PUT leaves the same result however often it arrives, so it is sent again after those too. No answer
+at all (a timeout, a lost connection) is never sent again by either: it may have arrived.
+
+**No redirect is followed.** urllib turns a redirected POST into a GET without its body and reports
+success, and carries every header, the token included, to wherever it points. A redirect is a
+failed request naming where it pointed.
+
+**Values go as their exact text.** polars writes each value's JSON text a column at a time: a
+Decimal from its digits, never through a float, so 100.10 arrives as 100.10. A type JSON has no
+plain form for (list, struct, binary, duration) is refused rather than guessed at; nested bodies can
+come later as their own setting.
+
+**A placeholder fills the path or the query, never the host.** The host is what credentials are sent
+to, so the file must name it. Each value is encoded with nothing left safe, so 'A/B' stays one path
+segment. A null or blank value is refused: `invoices/` with nothing after it is another address.
+
+**`responses` names an address from `url_from` by the variable**, as `${INVOICES_API_URL}/invoices`.
+A run against a test service and a live one then read alike, and the worked examples, which call a
+server on a port chosen at random, can state their output exactly. A refusal names the real address.
+
+**An answer is cut after its secrets are hidden.** Hiding a token after cutting the text could leave
+the token's first characters at the cut.
 
 ## read_json
 
@@ -1175,6 +1244,31 @@ time-only cell reads as that time on 1899-12-31. A test pins each case.
 **Lazy import.** fastexcel and xlsxwriter (for the examples) are imported inside the functions that use
 them, so importing the package does not load them (findings G-17 / B-21). A missing fastexcel is refused
 with the name of the package to install. A test imports the package in a fresh interpreter and checks.
+
+## land_files
+
+**One kind of landing folder.** get_api lands a web API's answers; land_files lands every other file
+a run uses. Both write the same manifest, with the same fields, through one writer in
+`tools/_api_landing.py`, so one `read_json` with `key_column: file` reads either. For a hand-made
+file the fields that describe a request (`method`, `status`, `rows`, `page`) are null rather than
+left out: a reader stacking two manifests gets the same columns from both.
+
+**One manifest per writer, never merged.** A folder can hold get_api's answers and hand-made files,
+but each step keeps its own record. land_files tells its own manifest by its entries: every one has
+no method and no status, which get_api always records. A manifest it did not write is refused even
+with `overwrite: true`, and `manifest: files.json` gives the step a file of its own. Merging was
+rejected: a manifest with two writers cannot say which step a file came from, and a rerun of either
+would have to edit the other's record. The other way round, get_api's `overwrite` replaces only a
+manifest with its `landing.json` beside it, so a get_api rerun cannot remove landed files.
+
+**Read twice, then copied, then read back.** A file being saved while it is landed would land half
+written with a checksum that looks fine. Each source is read twice before anything is copied and
+refused if the reads differ; each copy is read back and compared with what was read. The files are
+held in memory between, as get_api holds its answers: hand-made files are small, and the check needs
+the bytes that were compared.
+
+**An output step, so a preview never lands.** get_api is a reader and lands during a preview; a
+land_files step is held back like every writer.
 
 ## package_files
 

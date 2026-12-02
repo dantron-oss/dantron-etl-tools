@@ -92,6 +92,17 @@ _SHAPES = {
     "send": '<path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/>',
     "pdf_page": _PAGE + '<path d="M8 13h8M8 17h5"/><rect x="13.5" y="15.5" width="3" height="3" rx="0.5"/>',
     "package": '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9M8 5.25l8 4.5"/>',
+    # Landing files: a folder with an arrow coming down into it.
+    "folder_in": '<path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M12 10v6M9 13l3 3 3-3"/>',
+    # Sending to the web: a globe with an arrow leaving it (a new record), or turning back on it (a replacement).
+    "globe_out": (
+        '<circle cx="10" cy="14" r="7"/><path d="M3 14h14M10 7c1.8 2 2.7 4.3 2.7 7s-.9 5-2.7 7'
+        'M10 7c-1.8 2-2.7 4.3-2.7 7s.9 5 2.7 7M15 3h6v6M21 3l-5 5"/>'
+    ),
+    "globe_replace": (
+        '<circle cx="10" cy="14" r="7"/><path d="M3 14h14M10 7c1.8 2 2.7 4.3 2.7 7s-.9 5-2.7 7'
+        'M10 7c-1.8 2-2.7 4.3-2.7 7s.9 5 2.7 7M15 4.5a4 4 0 0 1 6 3.5M21 4v4h-4"/>'
+    ),
 }
 
 # The icon for each kind of tool, used for a tool with no icon of its own.
@@ -140,7 +151,10 @@ _BY_TOOL = {
     "regex_extract_groups": "pattern",
     "assert_rows": "check",
     "publish_tables": "send",
+    "land_files": "folder_in",
     "package_files": "package",
+    "post_api": "globe_out",
+    "put_api": "globe_replace",
     "write_pdf": "pdf_page",
     "write_csv": "file_down",
     "write_excel": "workbook",

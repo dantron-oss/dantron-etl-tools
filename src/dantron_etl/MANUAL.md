@@ -233,7 +233,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-39 tools, by category:
+42 tools, by category:
 
 | category | tools |
 |---|---|
@@ -243,7 +243,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
-| `output` | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
+| `output` | `land_files`, `package_files`, `post_api`, `publish_tables`, `put_api`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 "Preparation" selects among what is already there. "Transform" produces something that was not.
 
@@ -275,13 +275,30 @@ Capabilities that each replace a shape you would otherwise build badly:
   `patterns_from: <port>`: each file carries its pattern row's other columns, and the patterns that
   matched nothing come out on `unmatched`, to check with `assert_rows`. Not a script that lists the
   folder, whose answer no step can check.
-- **Records from a web API** (rates, invoices, anything a service answers in JSON) — `get_api`,
-  Alteryx's Download tool for a GET. `records_at` names the list in each answer, nested keys become
+- **Records from a web API** (rates, invoices, anything a service answers in JSON or CSV) —
+  `get_api`, Alteryx's Download tool. `records_at` names the list in each answer, nested keys become
   columns with dots (`rate.v`), and `paging` follows every page; needing more than `max_pages` stops
   the run rather than cutting it short. Credentials come only from environment variables, through
   `auth: {kind: bearer, token_from: API_TOKEN}` or `header_from`. `column_types` reads text dates
-  and figures, a `Decimal` exactly as the answer wrote it. Not a script that downloads a file for
-  `read_csv`, whose request no step records.
+  and figures, a `Decimal` exactly as the answer wrote it. `method: post` reads a saved query,
+  `format: csv` reads a CSV answer by read_csv's rules, and `requests_from: {port, name_column}`
+  makes one request per row of a plan. `land_to` keeps every answer as it came, with a manifest, and
+  `replay_from` reads them back later without calling the service. Not a script that downloads a
+  file for `read_csv`, whose request no step records.
+- **A file a run uses, kept as it came** (a rates sheet someone sent, a file from an inbox) —
+  `land_files`, fed the rows of `list_files`. Each file is copied byte for byte into `folder`, with
+  the manifest get_api's `land_to` writes, so `read_json` with `key_column: file` reads either one.
+  Every check comes before anything is copied, and a file that changes while it is landed stops the
+  run. A folder whose manifest another step wrote is refused, even with `overwrite: true`; give this
+  step its own with `manifest: files.json`. Not a script that copies the files, whose copy no step
+  records.
+- **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
+  to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
+  each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of
+  them with `send: all_rows`; a `Decimal` goes as its exact digits. Every answer is a row on
+  `responses`. A failed request stops the run, saying first how many were already accepted;
+  `on_error: record` carries on, and an `assert_rows` on `responses` checks them. A preview never
+  sends. Not a script that posts a CSV, whose requests no step records.
 - **Records in a JSON file** (an export, a manifest, a saved API answer) — `read_json`, Alteryx's
   Input Data for JSON. It reads JSON as `get_api` does: `records_at`, dotted columns, lists kept as
   text, an exact `Decimal` from `column_types`. An object of objects keyed by name
@@ -1105,6 +1122,8 @@ Each of these has caught a real pipeline.
 - **Who may open the file is the bucket's business.** No ACL is set on an upload, and
   `permissions: owner_only` is refused with an S3 path. `s3_encryption: aws:kms` (with
   `s3_kms_key_id`) or `AES256` sets how S3 encrypts each file; left out, the bucket's default applies.
+- **Landing works in S3 too.** `land_files` takes an `s3://` folder, and sources listed as `s3://`
+  addresses, as `list_files` gives them.
 - **What stays local, for now.** `package_files` (its folder and its files) and the `logo` of
   `write_pdf` are refused as S3 addresses. Other storage (`gs://`, `az://`) is refused for now.
 - **An AWS error is named.** An expired sign-in says to run `aws sso login --profile <name>`; a
@@ -1345,6 +1364,10 @@ pipelines:
   cleared by the next run; one from another computer names the file to delete.
 - **A `list_files` step with `patterns_from`** is taken to read any file, so its pipeline must run
   after every pipeline in the chain that writes a file.
+- **A landing folder is a hand-off.** get_api's `land_to` and land_files' `folder` write every file
+  in the folder. get_api's `replay_from` reads every file in it, and so does a read of a file or a
+  pattern inside it, such as `read_json` of its manifest. The pipeline that replays or reads must
+  run after the one that lands.
 - **`max_parallel`** (default 2) is how many pipelines run at the same moment. It never changes a
   figure, only memory and time. Lower it to 1 for a large pipeline.
 - **Under Prefect**, use the recipe in the docs page `docs/chains.md`: `load_chain` once for the check,

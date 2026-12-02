@@ -21,7 +21,7 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
 manages, add it with the version you want:
 
 ```bash
-uv add dantron-etl-tools==0.19.4
+uv add dantron-etl-tools==0.20.0
 ```
 
 Or into a virtual environment of its own, then activate it:
@@ -35,7 +35,7 @@ uv pip install dantron-etl-tools
 With pip instead of uv: `python -m venv .venv`, activate it the same way, then
 `pip install dantron-etl-tools`.
 
-Name a version (`==0.19.4`) to keep a project on it; leave it out for the latest. What each version
+Name a version (`==0.20.0`) to keep a project on it; leave it out for the latest. What each version
 changed is in [CHANGELOG.md](https://github.com/dantron-oss/dantron-etl-tools/blob/main/CHANGELOG.md). The code not yet released can be installed from GitHub:
 `uv pip install git+https://github.com/dantron-oss/dantron-etl-tools@develop`.
 
@@ -160,7 +160,7 @@ Run, and shows what it prints. See [Actions](https://github.com/dantron-oss/dant
 output nothing uses, a rule with no value: each is refused when the file loads, before any data is
 read. `dantron-etl check <file>` does just that check.
 
-## The 39 tools
+## The 42 tools
 
 | category | tools |
 |---|---|
@@ -170,7 +170,7 @@ read. `dantron-etl check <file>` does just that check.
 | **combine** | `join`, `union` |
 | **text** | `normalize_text`, `regex_extract_groups` |
 | **assert** | `assert_rows` |
-| **output** | `package_files`, `publish_tables`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
+| **output** | `land_files`, `package_files`, `post_api`, `publish_tables`, `put_api`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 Each has a page in [docs/tools](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tools/README.md), and `dantron-etl help <tool>` prints the same
 in the terminal. Every tool's worked examples are run by the test suite.

@@ -7,6 +7,47 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-02
+
+APIs in both directions: get_api reads by POST, reads CSV, makes many requests from a plan, and lands
+and replays its answers; post_api and put_api send rows; land_files lands hand-made files the same
+way (42 tools now).
+
+### Added
+
+- **get_api reads a saved query by POST.** `method: post` sends a JSON `body`, or `body_from` a
+  one-row port. A body that is not JSON is refused before anything is sent.
+- **get_api reads CSV answers.** `format: csv` reads each answer by read_csv's rules, `column_types`
+  included.
+- **One get_api step can make many requests.** `requests_from` makes one request per row of a plan
+  table, in order, and `request_column` says which request each row came from. `max_rows` stops a
+  request whose answers reach an export cap, so a capped export cannot look complete.
+- **API answers can be landed and replayed.** `land_to` saves every answer as it came, named by
+  `land_name` or `land_name_column`, with a `manifest.json` keyed by file name (request, source,
+  method, status, received_at, bytes, sha256, rows, page) that holds no secret. `replay_from` reads
+  the answers back, checked against their SHA-256, without calling the API, and gives exactly the
+  rows the live call gave.
+- **Land hand-made files the way get_api lands answers.** The new `land_files` tool copies files
+  byte for byte into a landing folder, with the same manifest, so one `read_json` with
+  `key_column: file` reads either. A file that changes while it is landed stops the run; a folder
+  whose manifest another step wrote is refused, and `manifest: files.json` gives the step its own.
+- **Send rows to a web API: `post_api` and `put_api`.** Each row goes as its own JSON request, or
+  all rows in one with `send: all_rows`. The address can take a column, as in
+  `invoices/{invoice_id}`. A Decimal is sent as its exact digits. Every answer is a row on
+  `responses`. A failed request stops the run, saying first how many requests were already
+  accepted; `on_error: record` carries on. Nothing is sent until everything is checked; a POST is
+  sent again only after 429 or 503, a PUT also after 500, 502 or 504; redirects are never followed;
+  a preview never sends.
+- **Chains order landings.** `land_to` and `land_files`' `folder` count as writing every file in the
+  folder, and `replay_from` or any read inside it as reading them.
+
+### Fixed
+
+- **No part of a secret in an error message.** A response body quoted in a refusal has its secrets
+  hidden before it is cut short.
+- **A landing never writes over another step's file.** get_api refuses to land a name already in the
+  folder unless its own manifest listed it and `overwrite` is set.
+
 ## [0.19.4] - 2026-12-02
 
 A PDF title per document, date headings in workbooks, and side-by-side block titles.
@@ -1076,7 +1117,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...v0.20.0
 [0.19.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2

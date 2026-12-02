@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from dantron_etl.chains import ChainError, load_chain
-from dantron_etl.chains.handoffs import _TARGET_FIELDS, READER_CATEGORY, WRITER_CATEGORY, Target, _targets
+from dantron_etl.chains.handoffs import _LANDING_FOLDERS, _TARGET_FIELDS, READER_CATEGORY, WRITER_CATEGORY, Target, _targets
 from dantron_etl.registry import REGISTRY
 
 
@@ -238,8 +238,14 @@ class TestEveryReaderAndWriterIsUnderstood:
         """A tool that reads or writes under a setting this module does not know would be missed."""
         seen = 0
         touch_nothing = []
+        landing = []
         for tool in REGISTRY.tools():
             if tool.category not in (READER_CATEGORY, WRITER_CATEGORY):
+                continue
+            if tool.name in _LANDING_FOLDERS:
+                # A landing folder is told by its own settings; each must be one the tool has.
+                assert set(_LANDING_FOLDERS[tool.name]) <= set(tool.config_template()), tool.name
+                landing.append(tool.name)
                 continue
             if not _TARGET_FIELDS & set(tool.config_template()):
                 touch_nothing.append(tool.name)
@@ -254,8 +260,11 @@ class TestEveryReaderAndWriterIsUnderstood:
         # these do; a new one must be added here on purpose, or given a setting _targets knows.
         # package_files is given its files through a port, from the writers before it in the same
         # pipeline, and its folder ends a run: no later pipeline reads a bundle. get_api reads from the
-        # web, never a file or table of the project.
-        assert touch_nothing == ["get_api", "list_to_rows", "package_files"]
+        # web, and post_api and put_api send to it, never a file or table of the project.
+        assert touch_nothing == ["list_to_rows", "package_files", "post_api", "put_api"]
+        # get_api and land_files touch only their landing folders: get_api's land_to and replay_from,
+        # land_files' folder. tests/chains/test_chain_landing.py pins what each one means.
+        assert landing == ["get_api", "land_files"]
 
 
 class TestParameters:
