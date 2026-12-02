@@ -22,7 +22,7 @@ Run it from anywhere inside a project. A project is a folder with an `etl-projec
 | `dantron-etl functions` | The functions an expression may use, with an example each. |
 | `dantron-etl catalog` | Writes the tool catalog as a page (`tool_catalog.html`) and as JSON. The viewer shows the same page. |
 | `dantron-etl migrate <files>` | Reports what in older pipeline files uses names that have changed. `--write` rewrites them. |
-| `dantron-etl repair-pivots --check <files or folders>` | Lists the workbooks whose pivot caches link to another cache's rows, as openpyxl saved them before 0.20.3. `--out <folder>` writes a repaired copy of each; `--in-place` repairs each file itself. See [the cookbook](cookbook.md#repair-pivot-caches-in-old-workbooks). |
+| `dantron-etl repair-pivots --check <files or folders>` | Lists the workbooks whose pivot caches link to another cache's rows, as openpyxl saved them before 0.20.3. `--out <folder>` writes a repaired copy of each; `--in-place` repairs each file itself. `--rebuild-on-open` also mends a cache whose own rows are gone, by setting it to rebuild from its tab when the file is opened. See [the cookbook](cookbook.md#repair-pivot-caches-in-old-workbooks). |
 | `dantron-etl --version` | Prints the version. |
 
 A command that succeeds exits with 0. A refusal or a failed step exits with 1, and a mistake in the
@@ -355,6 +355,7 @@ options:
 
 ```text
 usage: dantron-etl repair-pivots [-h] (--check | --out DIR | --in-place) [--overwrite]
+                                 [--rebuild-on-open]
                                  PATH [PATH ...]
 
 Find and repair workbooks whose pivot tables read another pivot cache's rows.
@@ -366,6 +367,14 @@ one affected is repaired, into the --out folder or in place with --in-place. Onl
 change; every other part of the file is copied as it was. A workbook whose rows cannot be
 matched to their cache for certain is named and left alone.
 
+When a cache's own rows are no longer in the file at all, --rebuild-on-open sets that cache
+to be rebuilt from its tab when the file is next opened in a spreadsheet: it keeps no rows,
+and the part that held them is removed if nothing else reads it. Until a spreadsheet opens
+and refreshes it, the pivot's cells keep their last values, and a program that reads the file
+without a spreadsheet sees those. A cache reading another workbook or a connection cannot be
+rebuilt this way, and a file where a cache's rows could be in two places is still refused.
+With --check it lists what it would do and changes nothing.
+
 A folder is searched for .xlsx and .xlsm files, in its subfolders too. A copy written to --out
 keeps its name, and its subfolder below the folder named.
 
@@ -373,18 +382,21 @@ Exits with 0 when no workbook is affected (with --check) or every one was repair
 is affected (with --check) or could not be repaired, and 2 when a file cannot be read.
 
 positional arguments:
-  PATH         workbooks, or folders to search for them
+  PATH               workbooks, or folders to search for them
 
 options:
-  -h, --help   show this help message and exit
-  --check      only list the workbooks affected; change nothing
-  --out DIR    write a repaired copy of each workbook affected into this folder
-  --in-place   replace each workbook affected with its repaired copy
-  --overwrite  with --out, replace a copy already in the folder
+  -h, --help         show this help message and exit
+  --check            only list the workbooks affected; change nothing
+  --out DIR          write a repaired copy of each workbook affected into this folder
+  --in-place         replace each workbook affected with its repaired copy
+  --overwrite        with --out, replace a copy already in the folder
+  --rebuild-on-open  set a cache whose own rows are no longer in the file to rebuild from its tab
+                     when the file is opened
 
 Example:
   dantron-etl repair-pivots --check reports
   dantron-etl repair-pivots reports --out repaired
+  dantron-etl repair-pivots --check --rebuild-on-open reports
 ```
 
 <!-- help: end -->

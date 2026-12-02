@@ -773,3 +773,24 @@ rows, is copied unchanged. A cache's own rows are the part numbered like it, whe
 as many rows as the cache says and each row has one value per field. When the numbering does not
 fit, the one part that does is used. When no part fits, or two could, the workbook is named with
 the reason and left alone: open it in Excel and refresh its pivots instead.
+
+### When a cache's own rows are gone
+
+In some files openpyxl wrote the first cache's rows into every part, so the other caches' own rows
+are not in the file at all, and the command refuses them with "no part of rows holds that". Add
+`--rebuild-on-open` to mend those too. Each such cache is set to keep no rows and to be worked out
+again from its tab the next time the file is opened in a spreadsheet, as if "save source data with
+file" had been turned off. A cache that can be relinked is still relinked. See first what it would
+do:
+
+```bash
+dantron-etl repair-pivots --check --rebuild-on-open reports
+```
+
+For each cache it names the range it will be rebuilt from, such as `'North'!A1:D13`. Then repair
+with `--out` or `--in-place` as above, keeping `--rebuild-on-open`. Until a spreadsheet opens a
+repaired file and refreshes it, a rebuilt pivot's cells keep their last values, and a program that
+reads the file without a spreadsheet, such as a script or a later step, sees those. So open each
+one in Excel and save it before anything else reads it. A cache that reads another workbook or a
+connection cannot be rebuilt this way, and a file where a cache's rows could be in two places is
+still refused: those are named and left alone.

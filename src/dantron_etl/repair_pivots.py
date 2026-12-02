@@ -12,6 +12,11 @@ in the same way. When nothing fits, or two parts could, the file is refused and 
 A repair changes only the links (and a content type, when one is missing). Every other part of the
 file is copied unchanged, in the same order, and the result is checked before it replaces anything.
 
+Asked to (`rebuild_on_open=True`), a cache whose own rows are no longer in the file at all is set to
+be rebuilt from its tab when the file is opened: it keeps no rows, and its link to rows is removed.
+That is done only when every such cache reads a tab of the same workbook, and never in a file where
+a cache's rows could be in two places.
+
 Why: docs/design/tools.md#repairing-pivot-caches-saved-by-openpyxl
 """
 
@@ -23,7 +28,7 @@ import tempfile
 import zipfile
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -36,6 +41,8 @@ _OFFICE_DOCUMENT = "http://schemas.openxmlformats.org/officeDocument/2006/relati
 _DEFINITION_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition"
 _RECORDS_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheRecords"
 _RECORDS_CONTENT = "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"
+_RELATIONSHIPS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_RELATION_ID = f"{{{_RELATIONSHIPS}}}id"
 _SUFFIXES = (".xlsx", ".xlsm")
 _ZIP64_FROM = (1 << 31) - 1
 _COPY_CHUNK = 1 << 20
@@ -51,6 +58,7 @@ class CacheLink:
 
     `own` is None when the cache keeps no rows (saveData="0", or no link to rows), or when its own
     rows could not be told apart; `linked_by` counts the caches that link to `linked`.
+    `rebuild_from` names the range a cache whose own rows are gone is set to rebuild from.
     """
 
     definition: str
@@ -58,6 +66,7 @@ class CacheLink:
     own: str | None
     linked_by: int = 1
     keeps_rows: bool = True
+    rebuild_from: str | None = None
 
     @property
     def wrong(self) -> bool:
@@ -69,11 +78,24 @@ class CacheLink:
             return f"{self.definition} keeps no rows in the file; fine as it is"
         shared = f" ({self.linked_by} caches link to it)" if self.linked_by > 1 else ""
         linked = self.linked if self.linked is not None else "nothing"
+        if self.rebuild_from is not None:
+            return (
+                f"{self.definition} links to {linked}{shared}; its own rows are no longer in the file, "
+                f"so it is set to rebuild from {self.rebuild_from} when the file is opened"
+            )
         if self.own is None:
             return f"{self.definition} links to {linked}{shared}; its own rows could not be found"
         if self.linked == self.own:
             return f"{self.definition} links to {linked}, its own{shared}"
         return f"{self.definition} links to {linked}{shared}; its own is {self.own}"
+
+    def done(self) -> str | None:
+        """What a repair does to this cache, in a few words; None when it is left as it is."""
+        if self.rebuild_from is not None:
+            return f"{self.definition}: set to rebuild from {self.rebuild_from} when the file is opened"
+        if self.wrong:
+            return f"{self.definition}: relinked to {self.own}"
+        return None
 
 
 @dataclass(frozen=True)
@@ -81,18 +103,24 @@ class Diagnosis:
     """What a workbook's pivot caches link to, and what a repair would change.
 
     `refusal` says why the file cannot be repaired without guessing; None when it can, or when it
-    needs nothing. `edits` maps each part a repair rewrites to its new bytes.
+    needs nothing. `edits` maps each part a repair rewrites to its new bytes, or to None for a part
+    the repaired copy leaves out.
     """
 
     path: Path
     caches: tuple[CacheLink, ...]
     refusal: str | None
-    edits: dict[str, bytes]
+    edits: dict[str, bytes | None]
 
     @property
     def affected(self) -> bool:
-        """Whether a cache links to rows that are not its own, or two caches share one part of rows."""
-        return self.refusal is not None or any(cache.wrong or cache.linked_by > 1 for cache in self.caches if cache.keeps_rows)
+        """Whether a cache links to rows not its own, two caches share one part of rows, or a cache's rows are gone."""
+        return self.refusal is not None or self.rebuilds or any(cache.wrong or cache.linked_by > 1 for cache in self.caches if cache.keeps_rows)
+
+    @property
+    def rebuilds(self) -> bool:
+        """Whether a repair sets a cache to rebuild from its tab when the file is opened."""
+        return any(cache.rebuild_from is not None for cache in self.caches)
 
 
 # ---------------------------------------------------------------------------
@@ -136,23 +164,30 @@ class _Definition:
     fields: int
     relation_id: str | None
     linked: str | None
+    refresh_on_load: bool = False
+    names_rows: bool = False  # the definition's own r:id attribute, naming its link to rows
+    source_type: str | None = None
+    source_connection: str | None = None
+    worksheet_source: tuple[tuple[str, str], ...] | None = None
 
 
-def diagnose(path: str | Path) -> Diagnosis:
+def diagnose(path: str | Path, *, rebuild_on_open: bool = False) -> Diagnosis:
     """Read the workbook at `path` and say what each pivot cache links to and what is its own.
 
-    Reads the file only. Raises PivotRepairError when it is not a workbook that can be read.
+    With `rebuild_on_open`, a cache whose own rows are no longer in the file is set to rebuild from
+    its tab when the file is opened, instead of the file being refused. Reads the file only. Raises
+    PivotRepairError when it is not a workbook that can be read.
     """
     path = Path(path)
     if path.suffix.lower() not in _SUFFIXES:
         raise PivotRepairError(f"{path}: not a .xlsx or .xlsm file")
-    return _read(path)
+    return _read(path, rebuild_on_open)
 
 
-def _read(path: Path) -> Diagnosis:
+def _read(path: Path, rebuild_on_open: bool = False) -> Diagnosis:
     try:
         with zipfile.ZipFile(path) as book:
-            return _diagnose(path, book)
+            return _diagnose(path, book, rebuild_on_open)
     except FileNotFoundError as error:
         raise PivotRepairError(f"{path}: no such file") from error
     except (OSError, zipfile.BadZipFile, EOFError) as error:
@@ -161,7 +196,7 @@ def _read(path: Path) -> Diagnosis:
         raise PivotRepairError(f"{path}: a part of it is not readable XML ({error})") from error
 
 
-def _diagnose(path: Path, book: zipfile.ZipFile) -> Diagnosis:
+def _diagnose(path: Path, book: zipfile.ZipFile, rebuild_on_open: bool = False) -> Diagnosis:
     names = set(book.namelist())
     definitions = [_read_definition(book, names, part) for part in _definition_parts(book, names, path)]
     holding = [definition for definition in definitions if definition.keeps_rows and definition.linked is not None]
@@ -169,11 +204,11 @@ def _diagnose(path: Path, book: zipfile.ZipFile) -> Diagnosis:
     shapes = _Shapes(book, names)
 
     own: dict[str, str] = {}
-    refusals: list[str] = []
+    refusals: list[_Refused] = []
     for definition in holding:
         found = _own_rows(definition, linked_by[definition.linked] > 1, shapes)
         if isinstance(found, _Refused):
-            refusals.append(found.reason)
+            refusals.append(found)
         else:
             own[definition.part] = found
 
@@ -181,7 +216,22 @@ def _diagnose(path: Path, book: zipfile.ZipFile) -> Diagnosis:
     for part, count in sorted(claimed.items()):
         if count > 1:
             sharing = ", ".join(definition for definition, rows in own.items() if rows == part)
-            refusals.append(f"{sharing} would all use {part}; each cache needs rows of its own")
+            refusals.append(_Refused(f"{sharing} would all use {part}; each cache needs rows of its own"))
+
+    # Only when every refusal is a cache with no rows left; any other refusal still refuses the file.
+    # Why: docs/design/tools.md#rebuilding-a-cache-whose-rows-are-gone
+    rebuild: dict[str, str] = {}
+    if rebuild_on_open and refusals and all(refusal.orphan is not None for refusal in refusals):
+        workbook = _Workbook.read(book, _workbook_part(book, names, path))
+        unsourced: list[_Refused] = []
+        for refusal in refusals:
+            assert refusal.orphan is not None
+            source = _rebuild_source(refusal.orphan, workbook)
+            if isinstance(source, _Refused):
+                unsourced.append(source)
+            else:
+                rebuild[refusal.orphan.part] = source
+        refusals = unsourced
 
     caches = tuple(
         CacheLink(
@@ -190,21 +240,27 @@ def _diagnose(path: Path, book: zipfile.ZipFile) -> Diagnosis:
             own=own.get(definition.part),
             linked_by=linked_by[definition.linked] if definition.linked is not None else 0,
             keeps_rows=definition.keeps_rows and definition.linked is not None,
+            rebuild_from=None if refusals else rebuild.get(definition.part),
         )
         for definition in definitions
     )
     if refusals:
-        return Diagnosis(path, caches, "; ".join(refusals), {})
+        return Diagnosis(path, caches, "; ".join(refusal.reason for refusal in refusals), {})
     by_part = {definition.part: definition for definition in definitions}
     try:
-        edits = _edits(book, names, [(by_part[cache.definition], cache.own) for cache in caches if cache.wrong])
+        edits = _edits(
+            book,
+            names,
+            [(by_part[cache.definition], cache.own) for cache in caches if cache.wrong],
+            [by_part[cache.definition] for cache in caches if cache.rebuild_from is not None],
+        )
     except PivotRepairError as error:
-        return Diagnosis(path, caches, str(error), {})
+        return Diagnosis(path, tuple(replace(cache, rebuild_from=None) for cache in caches), str(error), {})
     return Diagnosis(path, caches, None, edits)
 
 
-def _definition_parts(book: zipfile.ZipFile, names: set[str], path: Path) -> list[str]:
-    """Every pivot cache definition the workbook part links to, by its full name, in number order."""
+def _workbook_part(book: zipfile.ZipFile, names: set[str], path: Path) -> str:
+    """The workbook part the package's own links name, by its full name in the zip."""
     workbook = None
     if "_rels/.rels" in names:
         for relation in _relations(book.read("_rels/.rels")):
@@ -212,6 +268,12 @@ def _definition_parts(book: zipfile.ZipFile, names: set[str], path: Path) -> lis
                 workbook = _resolve("", relation.get("Target", ""))
     if workbook is None or workbook not in names:
         raise PivotRepairError(f"{path}: it holds no workbook part")
+    return workbook
+
+
+def _definition_parts(book: zipfile.ZipFile, names: set[str], path: Path) -> list[str]:
+    """Every pivot cache definition the workbook part links to, by its full name, in number order."""
+    workbook = _workbook_part(book, names, path)
     rels = _rels_of(workbook)
     if rels not in names:
         return []
@@ -239,6 +301,8 @@ def _read_definition(book: zipfile.ZipFile, names: set[str], part: str) -> _Defi
                 relation_id = relation.get("Id")
                 linked = _resolve(posixpath.dirname(part), relation.get("Target", ""))
                 break
+    source = root.find(f"{_MAIN}cacheSource")
+    worksheet = source.find(f"{_MAIN}worksheetSource") if source is not None else None
     return _Definition(
         part=part,
         rels=rels,
@@ -247,6 +311,11 @@ def _read_definition(book: zipfile.ZipFile, names: set[str], part: str) -> _Defi
         fields=held,
         relation_id=relation_id,
         linked=linked,
+        refresh_on_load=root.get("refreshOnLoad", "0") in ("1", "true"),
+        names_rows=_RELATION_ID in root.attrib,
+        source_type=source.get("type") if source is not None else None,
+        source_connection=source.get("connectionId") if source is not None else None,
+        worksheet_source=None if worksheet is None else tuple(sorted(("r:id" if key == _RELATION_ID else key, value) for key, value in worksheet.attrib.items())),
     )
 
 
@@ -289,6 +358,7 @@ class _Shapes:
 @dataclass(frozen=True)
 class _Refused:
     reason: str
+    orphan: _Definition | None = None  # the cache, when no part of rows fits it at all
 
 
 def _own_rows(definition: _Definition, shared: bool, shapes: _Shapes) -> "str | _Refused":
@@ -314,7 +384,7 @@ def _own_rows(definition: _Definition, shared: bool, shapes: _Shapes) -> "str | 
     if fitting:
         return _Refused(f"{definition.part} needs {wanted}, and {' and '.join(fitting)} each hold that; cannot tell which is its own")
     looked = "; ".join(shapes.described(part) for part in dict.fromkeys([linked, numbered, *shapes.parts]) if part is not None)
-    return _Refused(f"{definition.part} needs {wanted}, and no part of rows holds that ({looked or 'the file has none'})")
+    return _Refused(f"{definition.part} needs {wanted}, and no part of rows holds that ({looked or 'the file has none'})", definition)
 
 
 def _count_rows(book: zipfile.ZipFile, part: str) -> tuple[int, frozenset[int]]:
@@ -344,23 +414,193 @@ def _widths(widths: frozenset[int]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# What a repair changes: one link per cache, and a content type if one is missing
+# Where a cache whose rows are gone is rebuilt from
 # ---------------------------------------------------------------------------
 
 
-def _edits(book: zipfile.ZipFile, names: set[str], wrong: Sequence[tuple[_Definition, str | None]]) -> dict[str, bytes]:
-    edits: dict[str, bytes] = {}
+@dataclass(frozen=True)
+class _Workbook:
+    """The tabs and the defined names of a workbook: what a rebuilt cache may read."""
+
+    sheets: frozenset[str]
+    names: tuple[tuple[str, str], ...]
+
+    @classmethod
+    def read(cls, book: zipfile.ZipFile, part: str) -> "_Workbook":
+        root = ElementTree.fromstring(book.read(part))
+        sheets = root.find(f"{_MAIN}sheets")
+        defined = root.find(f"{_MAIN}definedNames")
+        return cls(
+            frozenset(sheet.get("name", "") for sheet in (sheets if sheets is not None else ()) if sheet.tag == f"{_MAIN}sheet"),
+            tuple((name.get("name", ""), name.text or "") for name in (defined if defined is not None else ()) if name.tag == f"{_MAIN}definedName"),
+        )
+
+
+def _rebuild_source(definition: _Definition, workbook: _Workbook) -> "str | _Refused":
+    """The range a cache is rebuilt from, as a spreadsheet writes it, or why it cannot be rebuilt from this file."""
+    gone = f"{definition.part} has no rows left in the file"
+    if definition.source_type is None:
+        return _Refused(f"{gone}, and it does not say where its rows come from")
+    if definition.source_type != "worksheet":
+        connection = f", connection {definition.source_connection}" if definition.source_connection else ""
+        return _Refused(f'{gone}, and it reads from outside the workbook (cacheSource type="{definition.source_type}"{connection}), so it cannot be rebuilt from the file')
+    source = dict(definition.worksheet_source or ())
+    sheet, ref, name = source.get("sheet"), source.get("ref"), source.get("name")
+    if "r:id" in source:
+        place = f"the name '{name}'" if name is not None else f"'{sheet}'!{ref}"
+        return _Refused(f"{gone}, and it reads {place} in another workbook (link {source['r:id']}), so it cannot be rebuilt from the file")
+    if name is not None:
+        values = [value for defined, value in workbook.names if defined == name]
+        if not values:
+            return _Refused(f"{gone}, and it reads the name '{name}', which is not defined in the workbook")
+        for value in values:
+            if re.search(r"\[\d+\]|#REF!", value):
+                return _Refused(f"{gone}, and it reads the name '{name}', which refers to {value}, not to a range of this workbook")
+        return f"the name '{name}'"
+    if sheet is None or ref is None:
+        return _Refused(f"{gone}, and it does not say which tab and range it reads")
+    if sheet not in workbook.sheets:
+        return _Refused(f"{gone}, and it reads the tab '{sheet}', which is not in the workbook")
+    return "'" + sheet.replace("'", "''") + f"'!{ref}"
+
+
+# ---------------------------------------------------------------------------
+# What a repair changes: one link per cache, and a content type if one is missing.
+# A cache rebuilt on open: its opening tag, its link to rows, and the part of rows it alone read.
+# ---------------------------------------------------------------------------
+
+
+def _edits(
+    book: zipfile.ZipFile, names: set[str], wrong: Sequence[tuple[_Definition, str | None]], rebuilt: Sequence[_Definition] = ()
+) -> dict[str, bytes | None]:
+    edits: dict[str, bytes | None] = {}
     for definition, own in wrong:
         assert own is not None and definition.relation_id is not None
         edits[definition.rels] = _relinked(book.read(definition.rels), definition, own)
+    for definition in rebuilt:
+        edits[definition.part] = _without_rows(book.read(definition.part), definition)
+        edits[definition.rels] = _unlinked(book.read(definition.rels), definition)
+    # A part of rows only a rebuilt cache read is left out. One with links of its own is kept as it is.
+    reached = _reached(book, names, edits) if rebuilt else set()
+    dropped = sorted(
+        {
+            definition.linked
+            for definition in rebuilt
+            if definition.linked is not None
+            and definition.linked in names
+            and definition.linked not in reached
+            and _rels_of(definition.linked) not in names
+        },
+        key=_number_order,
+    )
+    edits.update(dict.fromkeys(dropped))
     if edits:
         types = book.read("[Content_Types].xml") if "[Content_Types].xml" in names else None
         if types is None:
             raise PivotRepairError("the file has no [Content_Types].xml")
         added = _with_content_types(types, sorted({own for _, own in wrong if own is not None}))
+        added = _without_content_types(added, dropped)
         if added != types:
             edits["[Content_Types].xml"] = added
     return edits
+
+
+def _reached(book: zipfile.ZipFile, names: set[str], edits: dict[str, bytes | None]) -> set[str]:
+    """Every part some link in the file reaches, once `edits` are made."""
+    reached: set[str] = set()
+    for name in names:
+        if posixpath.basename(posixpath.dirname(name)) != "_rels" or not name.endswith(".rels"):
+            continue
+        rels = edits[name] if name in edits else book.read(name)
+        if rels is None:
+            continue
+        folder = posixpath.dirname(posixpath.dirname(name))
+        reached.update(_resolve(folder, relation.get("Target", "")) for relation in _relations(rels) if relation.get("TargetMode") != "External")
+    return reached
+
+
+def _without_rows(xml: bytes, definition: _Definition) -> bytes:
+    """The definition set to keep no rows and to rebuild when the file is opened. Only its opening tag changes.
+
+    saveData="0" and refreshOnLoad="1" are set, and r:id, its link to rows, is taken out. recordCount
+    stays: a spreadsheet ignores it when no rows are kept, and writes it there itself.
+    """
+    match = re.search(rb"<(?:[\w.-]+:)?pivotCacheDefinition\b[^>]*>", xml)
+    if match is None:
+        raise PivotRepairError(f"{definition.part}: its opening tag could not be found")
+    tag = match.group(0)
+    for prefix in re.findall(rb"\sxmlns:([\w.-]+)\s*=\s*[\"']" + re.escape(_RELATIONSHIPS.encode()) + rb"[\"']", tag):
+        tag = re.sub(rb"\s" + re.escape(prefix) + rb":id\s*=\s*([\"'])[^\"']*\1", b"", tag)
+    tag = _with_attribute(_with_attribute(tag, b"saveData", b"0"), b"refreshOnLoad", b"1")
+    result = xml[: match.start()] + tag + xml[match.end() :]
+    before, after = ElementTree.fromstring(xml), ElementTree.fromstring(result)
+    touched = {"saveData", "refreshOnLoad", _RELATION_ID}
+    if (after.get("saveData"), after.get("refreshOnLoad"), _RELATION_ID in after.attrib) != ("0", "1", False) or {
+        key: value for key, value in before.attrib.items() if key not in touched
+    } != {key: value for key, value in after.attrib.items() if key not in touched}:
+        raise PivotRepairError(f"{definition.part}: could not be set to rebuild when the file is opened")
+    return result
+
+
+def _with_attribute(tag: bytes, name: bytes, value: bytes) -> bytes:
+    """`tag` with attribute `name` set to `value`: changed where it is, or added at the end."""
+    pattern = rb"(\s" + name + rb"\s*=\s*)([\"'])[^\"']*\2"
+    if re.search(pattern, tag):
+        return re.sub(pattern, lambda found: found.group(1) + found.group(2) + value + found.group(2), tag, count=1)
+    end = len(tag) - (2 if tag.endswith(b"/>") else 1)
+    return tag[:end] + b" " + name + b'="' + value + b'"' + tag[end:]
+
+
+def _unlinked(rels: bytes, definition: _Definition) -> bytes | None:
+    """The definition's links without its link to rows, character for character otherwise. None when no link is left."""
+    assert definition.relation_id is not None
+    for match in re.finditer(rb"<(?:[\w.-]+:)?Relationship\b[^>]*>", rels):
+        tag = match.group(0)
+        if _attribute(tag, b"Id") != definition.relation_id.encode() or _attribute(tag, b"Type") != _RECORDS_TYPE.encode():
+            continue
+        end = _element_end(rels, tag, match.end(), b"Relationship")
+        if end is None:
+            break
+        result = rels[: match.start()] + rels[end:]
+        left = _relations(result)
+        kept = [relation.attrib for relation in _relations(rels) if relation.get("Id") != definition.relation_id]
+        if [relation.attrib for relation in left] != kept or any(relation.get("Type") == _RECORDS_TYPE for relation in left):
+            break
+        return result if left else None
+    raise PivotRepairError(f"{definition.rels}: its link to the cache's rows could not be removed")
+
+
+def _without_content_types(types: bytes, parts: Sequence[str]) -> bytes:
+    """`types` without the Override of each part of rows in `parts`, character for character otherwise."""
+    result = types
+    for part in parts:
+        for match in re.finditer(rb"<(?:[\w.-]+:)?Override\b[^>]*>", result):
+            tag = match.group(0)
+            if (_attribute(tag, b"PartName") or b"").decode().lstrip("/").lower() != part.lower():
+                continue
+            if _attribute(tag, b"ContentType") != _RECORDS_CONTENT.encode():
+                raise PivotRepairError(f"[Content_Types].xml says {part} is not a part of pivot rows")
+            end = _element_end(result, tag, match.end(), b"Override")
+            if end is None:
+                raise PivotRepairError(f"[Content_Types].xml: the content type of {part} could not be removed")
+            result = result[: match.start()] + result[end:]
+            break
+
+    def overrides(xml: bytes) -> list[tuple[str, str | None]]:
+        return [(element.get("PartName", "").lstrip("/").lower(), element.get("ContentType")) for element in ElementTree.fromstring(xml) if element.tag == f"{{{_CONTENT_TYPES}}}Override"]
+
+    gone = {part.lower() for part in parts}
+    if overrides(result) != [override for override in overrides(types) if override[0] not in gone]:
+        raise PivotRepairError("[Content_Types].xml: the content types of the parts of rows left out could not be removed")
+    return result
+
+
+def _element_end(xml: bytes, tag: bytes, after: int, name: bytes) -> int | None:
+    """Where the element whose opening `tag` ends at `after` ends: there, when it closes itself, or after its closing tag."""
+    if tag.endswith(b"/>"):
+        return after
+    closing = re.compile(rb"</(?:[\w.-]+:)?" + name + rb"\s*>").search(xml, after)
+    return closing.end() if closing else None
 
 
 def _relinked(rels: bytes, definition: _Definition, own: str) -> bytes:
@@ -440,8 +680,11 @@ def repair(diagnosis: Diagnosis, target: str | Path) -> Path:
     return target
 
 
-def _write_copy(source_path: Path, target_path: Path, edits: dict[str, bytes]) -> None:
-    """Copy every entry of the zip in order, with its name, date, attributes and compression, swapping in `edits`."""
+def _write_copy(source_path: Path, target_path: Path, edits: dict[str, bytes | None]) -> None:
+    """Copy every entry of the zip in order, with its name, date, attributes and compression, swapping in `edits`.
+
+    An entry whose edit is None is left out.
+    """
     with zipfile.ZipFile(source_path) as source, zipfile.ZipFile(target_path, "w") as target:
         target.comment = source.comment
         for item in source.infolist():
@@ -451,7 +694,9 @@ def _write_copy(source_path: Path, target_path: Path, edits: dict[str, bytes]) -
             copied.create_system = item.create_system
             copied.comment = item.comment
             if item.filename in edits:
-                target.writestr(copied, edits[item.filename])
+                edited = edits[item.filename]
+                if edited is not None:
+                    target.writestr(copied, edited)
                 continue
             with source.open(item) as data, target.open(copied, "w", force_zip64=item.file_size >= _ZIP64_FROM) as out:
                 shutil.copyfileobj(data, out, _COPY_CHUNK)
@@ -460,7 +705,8 @@ def _write_copy(source_path: Path, target_path: Path, edits: dict[str, bytes]) -
 def _check_copy(diagnosis: Diagnosis, written: Path) -> None:
     """Refuse a copy whose entries differ from the original's other than by the edits, or whose caches still disagree."""
     with zipfile.ZipFile(diagnosis.path) as source, zipfile.ZipFile(written) as copy:
-        before, after = source.infolist(), copy.infolist()
+        before = [item for item in source.infolist() if not (item.filename in diagnosis.edits and diagnosis.edits[item.filename] is None)]
+        after = copy.infolist()
         if [item.filename for item in before] != [item.filename for item in after]:
             raise PivotRepairError(f"{diagnosis.path}: the repaired copy does not hold the same parts in the same order")
         for old, new in zip(before, after, strict=True):
@@ -469,9 +715,29 @@ def _check_copy(diagnosis: Diagnosis, written: Path) -> None:
                     raise PivotRepairError(f"{diagnosis.path}: {old.filename} was not written as repaired")
             elif (old.CRC, old.file_size) != (new.CRC, new.file_size):
                 raise PivotRepairError(f"{diagnosis.path}: {old.filename} changed in the repaired copy")
+        if diagnosis.rebuilds:
+            _check_rebuilt(diagnosis, copy)
     again = _read(written)
     if again.refusal is not None or again.edits or again.affected:
         raise PivotRepairError(f"{diagnosis.path}: the repaired copy still has caches linking to rows not their own")
+
+
+def _check_rebuilt(diagnosis: Diagnosis, copy: zipfile.ZipFile) -> None:
+    """Refuse a copy where a cache set to rebuild keeps rows, is not refreshed on open, links to rows, or reads a tab not there."""
+    names = set(copy.namelist())
+    workbook = _Workbook.read(copy, _workbook_part(copy, names, diagnosis.path))
+    for cache in diagnosis.caches:
+        if cache.rebuild_from is None:
+            continue
+        definition = _read_definition(copy, names, cache.definition)
+        if definition.keeps_rows or not definition.refresh_on_load or definition.names_rows or definition.linked is not None:
+            raise PivotRepairError(f"{diagnosis.path}: {cache.definition} is not set to rebuild when the file is opened in the repaired copy")
+        if _rebuild_source(definition, workbook) != cache.rebuild_from:
+            raise PivotRepairError(f"{diagnosis.path}: {cache.definition} does not read {cache.rebuild_from} in the repaired copy")
+    left_out = {part for part, edited in diagnosis.edits.items() if edited is None}
+    still = left_out & _reached(copy, names, {})
+    if still:
+        raise PivotRepairError(f"{diagnosis.path}: the repaired copy still links to {', '.join(sorted(still))}, which it leaves out")
 
 
 # ---------------------------------------------------------------------------
