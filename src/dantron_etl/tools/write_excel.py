@@ -1220,6 +1220,7 @@ def _check_template(config: Mapping[str, Any]) -> None:
 
 def _validate_inputs(inputs: Ports, config: Mapping[str, Any]) -> None:
     """WriteExcel.validate_inputs, with any template already on this computer."""
+    _refuse_terms_naming_overflow(config, inputs)
     books = _checked_plan(config, inputs)
     not_allowed = [entry for entry in config["sheets"] if not (entry.get("allow_empty") or entry.get("omit_when_empty"))]
     if config.get(FILE_NAME_FROM) is not None and not books and not_allowed:
@@ -1422,7 +1423,6 @@ def _refuse_formulas_naming_overflow(config: Mapping[str, Any]) -> None:
             named += [(kind, (rule.get(kind) or {}).get("port")) for kind in _KINDS_NAMING_A_PORT]
             terms = rule.get("terms") or {}
             named += [("terms", (terms.get("rates") or {}).get("port"))]
-            named += [("terms", port) for port, sheet in overflowing.items() if terms.get("tab") == sheet]
             for kind, port in named:
                 if port in overflowing:
                     raise ConfigError(
@@ -1430,6 +1430,43 @@ def _refuse_formulas_naming_overflow(config: Mapping[str, Any]) -> None:
                         f"{overflowing[port]!r} has 'overflow'; its rows may run on to new tabs, so no one range holds "
                         f"them. Work the figure out in the flow, or take 'overflow' out."
                     )
+
+
+def _refuse_terms_naming_overflow(config: Mapping[str, Any], inputs: Ports) -> None:
+    """Refuse a 'terms' row naming a tab with 'overflow': its rows may run on to other tabs, so no one range holds them.
+
+    The tab a term adds up is a value in the terms port, so this is asked of its rows, before any file is written.
+    """
+    # A workbook compares tab names ignoring capitals.
+    overflowing = {entry["sheet"].lower(): entry["sheet"] for entry in config["sheets"] if entry.get(OVERFLOW) is not None}
+    if not overflowing:
+        return
+    for spec in _table_specs(config):
+        for rule in spec.get("formulas") or ():
+            terms = rule.get("terms")
+            rows = inputs[terms["port"]] if terms is not None else None
+            if rows is None or terms["tab"] not in rows.columns:
+                continue  # a missing column is refused, naming it, where the formulas are worked out
+            named = rows.filter(pl.col(terms["tab"]).cast(pl.String).str.to_lowercase().is_in(list(overflowing)))
+            if named.height:
+                sheet = overflowing[str(named[terms["tab"]][0]).lower()]
+                raise DataError(
+                    f"write_excel was given 'terms' in the formula for {_filled_by(rule)} on tab {spec['sheet']!r}, whose "
+                    f"port {terms['port']!r} names tab {sheet!r} in column {terms['tab']!r}; that tab has 'overflow', so its "
+                    f"rows may run on to new tabs and no one range holds them. Work the figure out in the flow, or take "
+                    f"'overflow' out",
+                    offending=named,
+                    total=rows.height,
+                )
+
+
+def _filled_by(rule: Mapping[str, Any]) -> str:
+    """The cells a formula rule fills, as a refusal names them: its column, its columns, or its column type."""
+    if rule.get("column") is not None:
+        return f"column {rule['column']!r}"
+    if rule.get("columns") is not None:
+        return f"columns {', '.join(map(repr, rule['columns']))}"
+    return f"columns of type {rule.get('column_type')!r}"
 
 
 def _ports_named(entry: Mapping[str, Any]) -> list[str]:

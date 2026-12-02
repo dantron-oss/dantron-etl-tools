@@ -5,7 +5,11 @@ The rules pinned here, each with its mirror:
 - For every setting streaming allows, the streamed workbook holds the same cells as the normal
   writer's: values, types, number formats, fonts, fills, borders, alignment, protection, column
   widths, hidden columns, row heights, frozen panes, filters, tables, gridlines, tab colours, tab order and saved
-  formula figures. Rows cross several slices, so a slice boundary is crossed in every case.
+  formula figures. Rows cross several slices, so a slice boundary is crossed in every case. That holds
+  for dates and timestamps under number formats that are not a date's (whole column, picked by a
+  'when', and 'General'), as for dates under their own format; and for 'drop_empty_columns' leaving
+  out a column a formula rule fills, alone or among the rule's 'columns', as for the same rules when
+  the column has values and stays.
 - A rerun writes identical bytes; different rows write different bytes. 'owner_only' holds.
 - Memory stays flat: ten times the rows barely moves the streamed peak, while the normal writer's
   peak is many times higher on the same rows.
@@ -93,6 +97,21 @@ def ledger() -> pl.DataFrame:
     )
 
 
+def droppable(empty: bool) -> pl.DataFrame:
+    """Rows whose 'extra' and 'spare' columns are empty when `empty`, so 'drop_empty_columns' leaves them out."""
+    frame = pl.DataFrame({"amount": [1234.56, 2.0, -40.0, 0.5, 7.25]})
+    filled = frame.with_columns((pl.col("amount") * 0).alias("extra"), (pl.col("amount") * 2).alias("spare"), (pl.col("amount") * 2).alias("double"))
+    if empty:
+        return filled.with_columns(pl.lit(None, pl.Float64).alias("extra"), pl.lit(None, pl.Float64).alias("spare"))
+    return filled
+
+
+_DROPPING = {
+    "drop_empty_columns": [{"column": "extra"}, {"column": "spare"}],
+    "formulas": [{"column": "extra", "value": "[amount] * 0"}, {"columns": ["spare", "double"], "value": "[amount] * 2"}],
+}
+
+
 def figures() -> pl.DataFrame:
     frame = pl.DataFrame(
         {
@@ -114,6 +133,20 @@ _CASES: list[Any] = [
         {},
         id="formats, with a when",
     ),
+    pytest.param(
+        {"p": ledger()},
+        [{"formats": [{"column": "month", "format": "0"}, {"column": "posted", "format": "#,##0.00"}]}],
+        {},
+        id="dates and timestamps under formats that are not a date's",
+    ),
+    pytest.param(
+        {"p": ledger()},
+        [{"formats": [{"type": "Date", "format": "General"}, {"column": "posted", "format": "0.00", "when": "is_total"}]}],
+        {},
+        id="a date under General, a timestamp under a number format where a when picks it",
+    ),
+    pytest.param({"p": droppable(empty=True)}, [_DROPPING], {}, id="drop_empty_columns leaving out columns formula rules fill"),
+    pytest.param({"p": droppable(empty=False)}, [_DROPPING], {}, id="the same formula rules where the columns have values and stay"),
     pytest.param(
         {"p": ledger()},
         [{"fit_widths": True, "fit_max_width": 12, "widths": [{"column": "partner", "width": 30}, {"type": "Date", "width": 11}],
@@ -256,6 +289,21 @@ class TestTheSameCellsAsTheNormalWriter:
             write({"p": ledger()}, {"path": str(tmp_path / folder / "pack.xlsx"), "streaming": True, "sheets": _entries([entry])})
         with pytest.raises(AssertionError):
             assert_same_books(tmp_path / "bold" / "pack.xlsx", tmp_path / "plain" / "pack.xlsx")
+
+    def test_a_date_keeps_the_format_it_was_given(self, tmp_path: Path) -> None:
+        """Not only alike: the format given is the one shown, streamed or not."""
+        normal, streamed = write_both(tmp_path, {"p": ledger()}, {"sheets": _entries([{"formats": [{"column": "month", "format": "0"}]}])})
+        for folder in (normal, streamed):
+            assert openpyxl.load_workbook(folder / "pack.xlsx")["Ledger"]["B2"].number_format == "0"
+
+    def test_drop_empty_columns_leaves_out_a_formula_column_and_keeps_the_rest_of_its_rule(self, tmp_path: Path) -> None:
+        for empty, headings, formulas in ((True, ["amount", "double"], ["=A2*2"]), (False, ["amount", "extra", "spare", "double"], ["=A2*0", "=A2*2", "=A2*2"])):
+            folder = tmp_path / str(empty)
+            folder.mkdir()
+            write({"p": droppable(empty)}, {"path": str(folder / "pack.xlsx"), "streaming": True, "sheets": _entries([_DROPPING])})
+            tab = openpyxl.load_workbook(folder / "pack.xlsx")["Ledger"]
+            assert [cell.value for cell in tab[1]] == headings
+            assert [cell.value for cell in tab[2]][1:] == formulas
 
     def test_formula_cells_hold_the_flows_figures(self, tmp_path: Path) -> None:
         path = tmp_path / "pack.xlsx"

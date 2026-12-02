@@ -48,6 +48,7 @@ from ._json_records import (
     not_one_record,
     parse,
     records_frame,
+    records_hint,
 )
 from ._storage import (
     STORAGE_NOTES,
@@ -178,10 +179,11 @@ class ReadJson:
                 "One object is one record, one row, such as {\"landed_at\": \"2026-01-02\", \"rows\": 3}. "
                 "The rule: an object whose values are all objects is a record per key and needs "
                 "'key_column'; any other object is one record. An empty object is refused.",
-                "With 'records_at' left out, a file that is one object with a key holding a list of "
-                "objects is refused, naming that key: the list is most likely the records, so name it "
-                "in 'records_at'. At 'records_at', such a list is a field of the one record, kept as "
-                "its JSON text.",
+                "An object holding a list that is empty or holds objects, at any depth, is refused, at "
+                "'records_at' or as the whole file, such as {\"status\": \"ok\", \"result\": {\"items\": []}}. "
+                "That list is most likely the records, so the refusal names its path for 'records_at', "
+                "such as 'result.items'. A list of plain values, such as [\"a\", \"b\"], does not stop "
+                "one record; it is kept as its JSON text.",
                 "An object of objects, such as {\"a.csv\": {\"rows\": 3}, \"b.csv\": {\"rows\": 5}}, is "
                 "read with 'key_column': each inner object becomes a row, its key in that column, in the "
                 "file's order. Without 'key_column' it is refused, saying to name one.",
@@ -357,10 +359,10 @@ def _records(document: Any, records_at: str | None, key_column: str | None, name
     if isinstance(found, dict) and key_column is not None:
         return _keyed_records(found, key_column, place)
     if isinstance(found, dict):
-        problem = not_one_record(found, whole_document=records_at is None)
+        problem = not_one_record(found, records_at=records_at)
         if problem is None:
             return [found]
-        reason, key = problem
+        reason, paths = problem
         keys = ", ".join(found)
         if reason == OBJECT_OF_OBJECTS:
             raise ConfigError(
@@ -370,9 +372,8 @@ def _records(document: Any, records_at: str | None, key_column: str | None, name
             )
         if reason == HOLDS_RECORDS:
             raise ConfigError(
-                f"{_TOOL} found an object at {place} whose key {key!r} holds a list of objects, which look like "
-                f"the records. Name where they are in records_at, such as records_at: {key}; the object has "
-                f"keys: {keys}"
+                f"{_TOOL} found an object at {place} that cannot be one record: {records_hint(paths)}. The object "
+                f"has keys: {keys}"
             )
         raise ConfigError(f"{_TOOL} found an empty object at {place}, with no fields to make a row")
     raise ConfigError(f"{_TOOL} found {kind_of(found)} at {place}, not a list of records or one record")
