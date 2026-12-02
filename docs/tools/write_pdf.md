@@ -133,6 +133,7 @@ More on some settings:
 - Every document is drawn and checked before any file is written, and the same rows always give the same file, byte for byte.
 - With 'file_name_from' the rules of write_csv and write_excel apply: each value must be a safe file name, and a matching file this run does not write stops the run unless clear_matching_files is true.
 - With 'file_name_from' and no rows at all there is no document to write, and the run stops, unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and 'written' has one row: the configured path, with status 'skipped'.
+- Without 'file_name_from', 'allow_empty: true' writes no PDF when every port has no rows. A PDF left at 'path' by last run is removed (it needs 'overwrite'), so it cannot stand in for this run's, and 'written' says 'removed'; with none there, 'skipped'.
 
 ## Example 1
 

@@ -29,6 +29,7 @@ More on some settings:
 
 ## Notes
 
+- Text read as a 'Datetime' may be a bare date, read as its midnight ('2026-01-05' gives 2026-01-05 00:00), and may put a space or a 'T' between the date and the time, so a column that mixes the forms converts in one step.
 - Put this in front of a union whose two sides disagree about a column's type. union refuses rather than choosing which side to change.
 - A value that will not convert stops the run by default, naming the column, the type and the rows.
 - With 'on_invalid: set_null', such a value becomes null, and the step reports how many out of how many as a warning; the run carries on.

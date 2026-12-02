@@ -92,7 +92,7 @@ from ._workbook_fill import (
     validate_template_cells,
     written_areas,
 )
-from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
+from ._receipts import REMOVED, SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_pivots import check_pivots, pivot_sources, pivots_field, point_pivots
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
 from ._workbook_place import MAX_COLUMNS, block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
@@ -514,7 +514,9 @@ class WriteExcel:
             "skip_file_when_empty": ConfigField(
                 type="string",
                 description="A port of this step: when it has no rows for a workbook, that workbook is not "
-                "written, and the receipt says it was skipped. Left out, every workbook is written.",
+                "written, and the receipt says it was skipped. Without file_name_from, a workbook left at 'path' "
+                "by last run is removed (it needs 'overwrite') and the receipt says 'removed'. Left out, every "
+                "workbook is written.",
                 non_empty=True,
             ),
             CLEAR_MATCHING_FILES: ConfigField(
@@ -1146,6 +1148,8 @@ class WriteExcel:
                 # Not written this run, so last run's file must not stand in for it.
                 if config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
                     Path(planned.path).unlink()
+                    files.append((planned.path, REMOVED))
+                    continue
                 files.append((planned.path, SKIPPED))
                 continue
             errors = _write_workbook(config, planned, inputs)
