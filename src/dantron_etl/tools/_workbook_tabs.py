@@ -84,16 +84,18 @@ def write_planned_tab(
     elif entry.get("kind") == "fields":
         _write_fields(worksheet, entry, tables[0], styles, fill=fill)
         tables = tables[1:]
+    # Every text on the tab takes the tab's font, unless its text style sets its own name or size.
+    font = entry.get("font")
     for row, line in enumerate(entry.get("title") or (), start=1):
-        _styled_text(worksheet, row, _title_column(line, 1), line["text"], styles[line.get("style") or "body"])
+        _styled_text(worksheet, row, _title_column(line, 1), line["text"], styles[line.get("style") or "body"], font)
     for cell in entry.get("cells") or ():
         row, column = cell_at(cell["at"], "")
-        _styled_text(worksheet, row, column, cell["text"], styles[cell.get("style") or "body"])
+        _styled_text(worksheet, row, column, cell["text"], styles[cell.get("style") or "body"], font)
     for table in tables:
         spec, frame = table.spec, table.frame
         for offset, line in enumerate(spec.get("title") or () if table.title_rows else ()):
             at = _title_column(line, table.left)
-            _styled_text(worksheet, table.start + offset, at, line["text"], styles[line.get("style") or "body"])
+            _styled_text(worksheet, table.start + offset, at, line["text"], styles[line.get("style") or "body"], font)
         if table.turned:
             _write_turned(worksheet, table)
             continue
@@ -134,9 +136,12 @@ def at_least(worksheet: Any, row: int, height: float | None) -> None:
     dimension.height = max(height, dimension.height or 0)
 
 
-def _styled_text(worksheet: Any, row: int, column: int, text: str | None, style: Mapping[str, Any]) -> None:
-    """One text in a named style, its row at least the style's 'row_height'."""
-    apply_style(write_text(worksheet, row, column, text), style)
+def _styled_text(worksheet: Any, row: int, column: int, text: str | None, style: Mapping[str, Any], font: Mapping[str, Any] | None = None) -> None:
+    """One text in a named style, in the tab's `font` where the style sets no name or size; its row at least the style's 'row_height'."""
+    cell = write_text(worksheet, row, column, text)
+    if font is not None:
+        apply_style(cell, {"font_name": font.get("name"), "size": font.get("size")})
+    apply_style(cell, style)
     at_least(worksheet, row, style.get("row_height"))
 
 

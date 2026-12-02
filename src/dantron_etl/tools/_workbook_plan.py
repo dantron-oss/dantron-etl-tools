@@ -68,9 +68,44 @@ def plan(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> list[
                 tabs.append(settle_columns(Tab(entry, sheet, rows[entry["port"]], blocks), path, labels))
                 continue
             tabs.extend(settle_columns(tab, path, labels) for tab in _tabs_of(entry, rows[entry["port"]], path, blocks))
+        tabs = _one_tab_per_shared_name(path, tabs)
         _refuse_tabs_of_one_name(path, tabs)
         planned.append(Book(path, tuple(tabs)))
     return planned
+
+
+def _one_tab_per_shared_name(path: str, tabs: Sequence[Tab]) -> list[Tab]:
+    """The tabs, with each tab name that several sheet entries share given to the one entry with rows here.
+
+    Entries share a name only with 'omit_when_empty' on each, as the config check makes sure. The tab
+    takes the first entry's place. With no rows in any of them, the first entry's tab stays, left out,
+    so a template tab of that name is still removed. Two with rows are refused, naming both ports.
+    """
+    groups: dict[str, list[Tab]] = {}
+    for tab in tabs:
+        groups.setdefault(tab.sheet.casefold(), []).append(tab)
+    kept: list[Tab] = []
+    for tab in tabs:
+        group = groups[tab.sheet.casefold()]
+        shared = len(group) > 1 and len({id(each.entry) for each in group}) == len(group) and all(
+            each.entry.get("omit_when_empty") and each.entry["sheet"].casefold() == tab.sheet.casefold() for each in group
+        )
+        if not shared:
+            kept.append(tab)
+            continue
+        if tab is not group[0]:
+            continue
+        with_rows = [each for each in group if each.frame.height]
+        if len(with_rows) > 1:
+            raise DataError(
+                f"write_excel would write tab {tab.sheet!r} of '{Path(path).name}' from both port {with_rows[0].entry['port']!r} "
+                f"and port {with_rows[1].entry['port']!r}: both have rows for that workbook, and the tab holds one of them. "
+                f"Two ports share a tab only where at most one of them has rows; give each its own tab, or join them upstream",
+                offending=None,
+                total=sum(each.frame.height for each in with_rows),
+            )
+        kept.append(with_rows[0] if with_rows else tab)
+    return kept
 
 
 def table_ports(config: Mapping[str, Any]) -> list[str]:

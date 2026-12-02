@@ -9,11 +9,11 @@ wrapping, tables) and `_workbook_examples`. What a cell can hold is in `_spreads
 Why: docs/design/tools.md#write_excel
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import polars as pl
 
@@ -139,10 +139,15 @@ from ._workbook_stream import (
     STREAMING,
     STREAMING_NOTES,
     check_streamed,
+    is_streamed,
     overflow_field,
     overflows,
+    save_streamed,
+    stream_tab,
     streamed_example,
     streaming_field,
+    tab_streamed_example,
+    tab_streaming_field,
     validate_streaming,
     write_streamed,
 )
@@ -460,6 +465,7 @@ class WriteExcel:
                             enum=("estimate", "auto"),
                         ),
                         OVERFLOW: overflow_field(),
+                        STREAMING: tab_streaming_field(),
                         "blank_headings": ConfigField(
                             type="array",
                             description="Columns whose heading cell is left empty, such as a column of rates under a "
@@ -531,6 +537,11 @@ class WriteExcel:
                         description=f"Changes to {name}.",
                         fields={
                             **style_fields(),
+                            "font_name": ConfigField(
+                                type="string",
+                                description="The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'.",
+                                non_empty=True,
+                            ),
                             "row_height": ConfigField(
                                 type="number",
                                 description="The least height, in points, of every row written in this style: title "
@@ -582,6 +593,7 @@ class WriteExcel:
                 side_by_side_example(),
                 turned_table_example(),
                 streamed_example(),
+                tab_streamed_example(),
             ),
             notes=(
                 OWNER_ONLY_NOTE,
@@ -700,8 +712,10 @@ class WriteExcel:
                 "'header' styles the heading row: bold, italic, size, font_colour, fill, border, "
                 "top_border, bottom_border, align and wrap. Anything it does not set stays as it was. "
                 "Colours are written '#RRGGBB', such as '#DDEBF7'.",
-                "'font' sets the font name and size of every written cell, headings included. A size "
-                "in 'header' beats it for the headings.",
+                "'font' sets the font name and size of every text the step writes on the tab: headings, "
+                "values, title rows, fixed cells, a band, and each block's title rows. A size in 'header' beats "
+                "it for the headings and the band. A text style that sets its own 'size' or 'font_name' keeps it, "
+                "so an h1 title stays 14 points, in the tab's font. Without 'font', the spreadsheet's own font.",
                 "'row_styles' styles whole rows where a true/false column is true, such as a total "
                 "row: {when: is_total, bold: true, top_border: thin}. Make the column in the flow, "
                 "such as with formula. Nothing is decided from a value or a column's name.",
@@ -835,7 +849,8 @@ class WriteExcel:
                 "pixels of padding, as xlsxwriter and pandas store it: 14 is stored as 14.71.",
                 "'text_styles' changes the named styles for the whole workbook, such as {note: {font_colour: "
                 "'#404040'}, h2: {size: 11}}; what it does not set stays as the default. 'label' is a bold "
-                "preset for labels in cells and fields lists.",
+                "preset for labels in cells and fields lists. A style may name a font, such as {h1: {font_name: "
+                "Georgia}}; it beats the tab's 'font' for text in that style.",
                 "'kind: fields' writes a list of labels and values, each value its own type: the port's "
                 "'label' column, and on each row exactly one of 'text', 'number' or 'date', shown in that "
                 "row's 'format' if one is given. 'label_style' styles the labels. A ref may name one of its "
@@ -915,7 +930,14 @@ class WriteExcel:
                 "'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its "
                 "port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' "
                 "is placed from the last table written. A formula or ref naming a table that is left out is "
-                "refused, naming the file.",
+                "refused, naming the file, unless its 'when' is false or empty on every row of its table in that "
+                "workbook: it fills no cell there, so it is skipped there.",
+                "Two sheet entries may name one tab when both set 'omit_when_empty: true', such as 'Lines' from "
+                "port a in some workbooks and from port b in others. Each workbook gets the tab from the entry "
+                "with rows there, with that entry's settings, in the first entry's place among the tabs. A "
+                "workbook where both have rows is refused, naming both ports; one where neither has any gets no "
+                "such tab. The entries must agree on 'first', and a shared tab takes no 'sheet_name_from', "
+                "'sheet_name_from_port' or 'template_tab'.",
                 "'heading_labels' puts other text in a heading cell, such as {column: gross, label: 'Gross (EUR)'}. "
                 "The column keeps its name for every rule, formula and ref; only the cell changes. "
                 "'heading_labels_from' names a port of labels instead, with text columns 'column' and 'label'; "
@@ -981,6 +1003,7 @@ class WriteExcel:
         path = config["path"]
         require_xlsx_path("write_excel", path)
         validate_streaming(config)
+        _refuse_formulas_naming_overflow(config)
 
         tabs: dict[str, str] = {}
         ports: set[str] = set()
@@ -1008,12 +1031,7 @@ class WriteExcel:
             else:
                 validate_tab_name(sheet)
             if sheet.casefold() in tabs:
-                raise ConfigError(
-                    f"write_excel was told to write the tab {sheet!r} twice, from ports "
-                    f"{tabs[sheet.casefold()]!r} and {port!r}; a workbook compares tab names ignoring capitals, so "
-                    f"one of the two frames would be delivered and the other lost. Give each port its own tab, or "
-                    f"join the two frames upstream."
-                )
+                _refuse_sharing_a_tab(config, sheet, tabs[sheet.casefold()], port)
             if port in ports:
                 raise ConfigError(
                     f"write_excel was told to read the port {port!r} twice; a port carries one "
@@ -1029,7 +1047,8 @@ class WriteExcel:
                     )
                 ports.add(named)
 
-        first = [entry["sheet"] for entry in config["sheets"] if entry.get("first")]
+        # Entries sharing a tab put one tab first.
+        first = list({entry["sheet"].casefold(): entry["sheet"] for entry in config["sheets"] if entry.get("first")}.values())
         if len(first) > 1:
             raise ConfigError(
                 f"write_excel was told to put {len(first)} tabs first ({', '.join(map(repr, first))}); only one can "
@@ -1066,8 +1085,9 @@ class WriteExcel:
         refuse_formulas_on_turned(_table_specs(config))
         for name, change in (config.get("text_styles") or {}).items():
             if change is not None:
-                # A text style may change only the height of its rows.
-                if change.get("row_height") is None or any(change.get(key) is not None for key in STYLE_PROPERTIES):
+                # A text style may change only the height of its rows, or only its font's name.
+                own = change.get("row_height") is not None or change.get("font_name") is not None
+                if not own or any(change.get(key) is not None for key in STYLE_PROPERTIES):
                     validate_style("(the whole workbook)", f"the text style {name!r}", change)
                 validate_row_height(f"the text style {name!r}", change.get("row_height"))
         for spec in _table_specs(config):
@@ -1321,11 +1341,10 @@ def _validate_book(
     written_tables = [(tab.sheet, table.spec, table.frame) for tab in book.tabs if not _left_out(tab) for table in _placed(tab)]
     dropped = {port: gone for tab in book.tabs for port, gone in tab.dropped.items()}
     refuse_formulas_on_left_out(book.path, written_tables, _table_ports(config), dropped, inputs)
-    if config.get(STREAMING):
-        # A slice of rows at a time, so the check does not hold every formula cell at once.
-        check_streamed(book, [tab for tab in book.tabs if not _left_out(tab)], MAX_DATA_ROWS)
-    else:
-        _formulas_of(book, inputs, figures)
+    # A streamed tab's formulas are checked a slice of rows at a time, so the check never holds them all at once.
+    check_streamed(book, [tab for tab in book.tabs if not _left_out(tab) and is_streamed(config, tab.entry)], MAX_DATA_ROWS)
+    if not config.get(STREAMING):
+        _formulas_of(book, inputs, figures, streamed=lambda tab: is_streamed(config, tab.entry))
 
 
 def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
@@ -1356,6 +1375,61 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
         if spec.get("header_band") is not None:
             validate_band(spec, written, inputs[spec["header_band"]["port"]])
     return plan(config, {port: inputs[port] for port in _ports(config)})
+
+
+def _refuse_sharing_a_tab(config: Mapping[str, Any], sheet: str, port: str, other: str) -> None:
+    """Refuse two sheet entries naming one tab, unless each workbook can take the tab from one of them.
+
+    That needs 'omit_when_empty: true' on every entry naming the tab, so an entry with no rows in a
+    workbook leaves the tab to the other. A tab named from the rows, or filled into a template, is not
+    shared. The entries must agree on 'first'.
+    Why: docs/design/tools.md#one-tab-from-different-ports-in-different-workbooks
+    """
+    sharing = [entry for entry in config["sheets"] if entry["sheet"].casefold() == sheet.casefold()]
+    if not all(entry.get("omit_when_empty") for entry in sharing):
+        raise ConfigError(
+            f"write_excel was told to write the tab {sheet!r} twice, from ports {port!r} and {other!r}; a workbook "
+            f"compares tab names ignoring capitals, so one of the two frames would be delivered and the other lost. Give "
+            f"each port its own tab, or join the two frames upstream. Two ports may share a tab only when each workbook "
+            f"has rows from one of them: set 'omit_when_empty: true' on both entries."
+        )
+    for entry in sharing:
+        for setting in (SHEET_NAME_FROM, SHEET_NAME_FROM_PORT, "template_tab"):
+            if entry.get(setting) is not None:
+                raise ConfigError(
+                    f"write_excel was given {setting!r} on tab {sheet!r}, which ports {port!r} and {other!r} share; a "
+                    f"shared tab has one fixed name and is written new. Give each port its own tab, or take {setting!r} out."
+                )
+    if len({bool(entry.get("first")) for entry in sharing}) > 1:
+        raise ConfigError(
+            f"write_excel was given 'first' on only some of the entries sharing tab {sheet!r} (ports {port!r} and "
+            f"{other!r}); the tab is first in every workbook or in none. Set it on all of them, or on none."
+        )
+
+
+#: The formula kinds that name another table by its port.
+_KINDS_NAMING_A_PORT: Final[tuple[str, ...]] = ("sum_from", "average_from", "lookup", "count", "across", "row_total", "sum_of")
+
+
+def _refuse_formulas_naming_overflow(config: Mapping[str, Any]) -> None:
+    """Refuse a formula or ref naming a table whose tab has 'overflow': its rows may run on to other tabs, so no one range holds them."""
+    overflowing = {entry["port"]: entry["sheet"] for entry in config["sheets"] if entry.get(OVERFLOW) is not None}
+    if not overflowing:
+        return
+    for spec in _table_specs(config):
+        for rule in spec.get("formulas") or ():
+            named = [("refs", ref.get("port")) for ref in rule.get("refs") or () if not ref.get("same_column")]
+            named += [(kind, (rule.get(kind) or {}).get("port")) for kind in _KINDS_NAMING_A_PORT]
+            terms = rule.get("terms") or {}
+            named += [("terms", (terms.get("rates") or {}).get("port"))]
+            named += [("terms", port) for port, sheet in overflowing.items() if terms.get("tab") == sheet]
+            for kind, port in named:
+                if port in overflowing:
+                    raise ConfigError(
+                        f"write_excel was given {kind!r} on tab {spec['sheet']!r} naming port {port!r}, whose tab "
+                        f"{overflowing[port]!r} has 'overflow'; its rows may run on to new tabs, so no one range holds "
+                        f"them. Work the figure out in the flow, or take 'overflow' out."
+                    )
 
 
 def _ports_named(entry: Mapping[str, Any]) -> list[str]:
@@ -1391,14 +1465,21 @@ def _table_ports(config: Mapping[str, Any]) -> list[str]:
     return [spec["port"] for spec in _table_specs(config) if spec.get("kind") != "notes"]
 
 
-def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame], template_cells: Mapping[str, tuple[str, float]]) -> dict[str, list[Formula]]:
+def _formulas_of(
+    book: Book,
+    frames: Mapping[str, pl.DataFrame],
+    template_cells: Mapping[str, tuple[str, float]],
+    streamed: Callable[[Tab], bool] = lambda tab: False,
+) -> dict[str, list[Formula]]:
     """Every formula cell in a workbook, by tab, each checked against the flow's figure.
 
     A table is found for 'sum_from' or 'sum_of' by its port; a port written to several tabs, one per
     value, names no one table, and is refused there. `template_cells` gives each template cell a ref
-    names, with the figure the template saved in it.
+    names, with the figure the template saved in it. A tab `streamed` picks makes its own formula
+    cells a slice at a time; its table is here only for the other tabs' formulas to read.
     """
     placements: list[tuple[Mapping[str, Any], Placement]] = []
+    own_cells: set[int] = set()
     for tab in book.tabs:
         if _left_out(tab):
             continue
@@ -1416,13 +1497,17 @@ def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame], template_cells:
             written = written_columns(table.spec, table.frame)
             # A rule filling only columns 'drop_empty_columns' left out of this workbook is skipped here.
             spec = without_dropped(table.spec, tab.dropped.get(table.spec["port"], ()))
+            if not streamed(tab):
+                own_cells.add(len(placements))
             placements.append((spec, Placement(tab.sheet, table.top, table.left, written, table.frame)))
     counts: dict[str, int] = {}
     for spec, _ in placements:
         counts[spec["port"]] = counts.get(spec["port"], 0) + 1
     tables = {spec["port"]: placement for spec, placement in placements if counts[spec["port"]] == 1}
     cells: dict[str, list[Formula]] = {}
-    for spec, placement in placements:
+    for index, (spec, placement) in enumerate(placements):
+        if index not in own_cells:
+            continue
         for rule in spec.get("formulas") or ():
             for kind in ("sum_from", "sum_of"):
                 source = (rule.get(kind) or {}).get("port")
@@ -1650,16 +1735,25 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> tup
         with _template_view(config, workbook) as view:
             figures = _checked_template(config, book, view, ()) if view is not None else {}
             dropped = _dropped_notes(config, book, view)
-        formulas = _formulas_of(book, inputs, figures)
+        formulas = _formulas_of(book, inputs, figures, streamed=lambda tab: is_streamed(config, tab.entry))
         template_names = list(workbook.sheetnames) if config["template"] is not None else []
         refuse_names_in_use(workbook, _named_tabs(book.tabs), filled)
         firsts = []
+        # Why: docs/design/tools.md#one-long-tab-streamed-beside-tabs-built-in-memory
+        streamed: dict[str, Any] = {}
         for tab in book.tabs:
             fill = is_fill(tab.entry)
             worksheet = workbook[tab.sheet] if fill else empty_tab(workbook, tab.sheet, replace=config["overwrite"])
             if _left_out(tab):
                 # Left out entirely, so a template tab of that name does not linger with old figures.
                 workbook.remove(worksheet)
+                continue
+            if is_streamed(config, tab.entry):
+                # Written a slice at a time in place of the empty tab, which kept its position.
+                sheets, found = stream_tab(workbook, worksheet, tab, MAX_DATA_ROWS, text_styles(config))
+                streamed.update(found)
+                if tab.entry.get("first"):
+                    firsts.extend(sheets)
                 continue
             if fill:
                 clear_values(worksheet, cleared_areas(worksheet, tab.entry))
@@ -1688,8 +1782,12 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> tup
         if config.get("pivots"):
             point_pivots(workbook, config, {tab.sheet: _pivot_range(tab) for tab in book.tabs if _pivot_columns(tab) is not None})
         for position, worksheet in enumerate(firsts):
-            workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
-        save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
+            # By its name: openpyxl finds a write-only sheet by name, not by the sheet itself.
+            workbook.move_sheet(worksheet.title, offset=position - workbook.index(worksheet))
+        if streamed:
+            save_streamed(workbook, book.path, streamed, config, template=config["template"], saved_values=saved_values)
+        else:
+            save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
     return errors, dropped
 
 

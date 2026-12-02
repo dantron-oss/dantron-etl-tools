@@ -53,7 +53,7 @@ def tab_look_fields() -> dict[str, ConfigField]:
     return {
         "font": ConfigField(
             type="object",
-            description="The font of every written cell on the tab, headings included.",
+            description="The font of every text written on the tab: headings, values, title rows, fixed cells and bands.",
             fields={
                 "name": ConfigField(type="string", description="The font's name, such as 'Arial'.", non_empty=True),
                 "size": ConfigField(type="number", description="The size in points: at least 1, at most 409."),
@@ -143,7 +143,7 @@ def tab_look_fields() -> dict[str, ConfigField]:
         ),
         "omit_when_empty": ConfigField(
             type="boolean",
-            description="Set true to leave the tab out of the workbook when its port has no rows. Left "
+            description="Set true to leave the tab out of the workbook when its port has no rows; set on two entries, they may share one tab name. Left "
             "out, an empty port stops the run, or writes headings only with 'allow_empty'.",
         ),
     }

@@ -314,6 +314,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
   on to `Ledger 2`, `Ledger 3` and so on. A template, blocks and formulas that read other rows are
   refused with it. Not a CSV handed over instead, and not a split into tabs made in a script.
+  When the long tab sits in a pack with a notes cover or a tab of blocks, put `streaming: true` on
+  that tab's sheet entry instead: it alone is streamed, and the other tabs keep every setting.
+- **One tab name, filled from different ports in different files** — two sheet entries naming the
+  same tab, each with `omit_when_empty: true`. Each workbook takes the tab from the entry with rows
+  there, with that entry's settings; both with rows is refused. Not two write steps.
 - **A deliverable folder, checked, never replacing one sent** — `package_files`, fed the
   `written` receipts of the steps that wrote the files (joined with `union`), so it runs after
   them. It checks every file before copying any, writes a README and a zip, and makes

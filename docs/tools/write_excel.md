@@ -68,7 +68,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].header.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].header.wrap` | boolean | optional |  | Wrap long text onto several lines. |
 | `sheets[].header.height` | number | optional |  | The heading row's height in points, such as 30 for two lines of heading. |
-| `sheets[].font` | object | optional |  | The font of every written cell on the tab, headings included. |
+| `sheets[].font` | object | optional |  | The font of every text written on the tab: headings, values, title rows, fixed cells and bands. |
 | `sheets[].font.name` | string | optional |  | The font's name, such as 'Arial'. |
 | `sheets[].font.size` | number | optional |  | The size in points: at least 1, at most 409. |
 | `sheets[].body` | object | optional |  | A style for every data cell on the tab, such as {border: thin} for a boxed grid. A row or cell style beats it. |
@@ -130,7 +130,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].cell_styles[].align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `sheets[].cell_styles[].valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `sheets[].cell_styles[].wrap` | boolean | optional |  | Wrap long text onto several lines. |
-| `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
+| `sheets[].omit_when_empty` | boolean | optional |  | Set true to leave the tab out of the workbook when its port has no rows; set on two entries, they may share one tab name. Left out, an empty port stops the run, or writes headings only with 'allow_empty'. |
 | `sheets[].drop_empty_columns` | array | optional |  | Columns to leave out of a workbook or tab where they hold nothing on any of its rows: null, or blank text. One rule per entry, each for a type or one column. |
 | `sheets[].drop_empty_columns[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
 | `sheets[].drop_empty_columns[].column` | string | optional |  | This one column. |
@@ -220,9 +220,10 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
 | `sheets[].notes_width` | number | optional |  | On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100. |
 | `sheets[].paragraph_heights` | string | optional | `estimate`, `auto` | On a notes tab: 'estimate' (left out) stores a height for each wrapped paragraph, counted by characters; 'auto' stores none, so the spreadsheet fits each row to its text. |
-| `sheets[].overflow` | object | optional |  | With 'streaming': rows past the most a tab holds go on to new tabs, such as {sheet: 'Ledger *', start: 2}. Left out, too many rows stop the run. |
+| `sheets[].overflow` | object | optional |  | On a streamed tab: rows past the most a tab holds go on to new tabs, such as {sheet: 'Ledger *', start: 2}. Left out, too many rows stop the run. |
 | `sheets[].overflow.sheet` | string | required |  | The name of each new tab, with one '*' for its number, such as 'Ledger *'. |
 | `sheets[].overflow.start` | integer | optional |  | The number the first new tab gets. Left out, 2. |
+| `sheets[].streaming` | boolean | optional |  | Set true to write this tab a slice of rows at a time, while the other tabs are built as usual. The cells are the same. Some settings are refused on this tab. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blank_headings[]` | string | optional |  | One column. |
 | `sheets[].blank_headings_styled` | boolean | optional |  | Set true to give each blank heading cell the heading row's look (bold, border, fill, alignment), so a boxed heading row has no gap. Left out, a blank heading is a bare cell. |
@@ -488,6 +489,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.h1.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.h1.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.h1.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.h1.font_name` | string | optional |  | The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'. |
 | `text_styles.h1.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.h2` | object | optional |  | Changes to h2. |
 | `text_styles.h2.bold` | boolean | optional |  | Bold text. |
@@ -501,6 +503,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.h2.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.h2.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.h2.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.h2.font_name` | string | optional |  | The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'. |
 | `text_styles.h2.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.body` | object | optional |  | Changes to body. |
 | `text_styles.body.bold` | boolean | optional |  | Bold text. |
@@ -514,6 +517,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.body.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.body.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.body.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.body.font_name` | string | optional |  | The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'. |
 | `text_styles.body.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.note` | object | optional |  | Changes to note. |
 | `text_styles.note.bold` | boolean | optional |  | Bold text. |
@@ -527,6 +531,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.note.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.note.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.note.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.note.font_name` | string | optional |  | The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'. |
 | `text_styles.note.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.warn` | object | optional |  | Changes to warn. |
 | `text_styles.warn.bold` | boolean | optional |  | Bold text. |
@@ -540,6 +545,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.warn.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.warn.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.warn.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.warn.font_name` | string | optional |  | The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'. |
 | `text_styles.warn.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `text_styles.label` | object | optional |  | Changes to label. |
 | `text_styles.label.bold` | boolean | optional |  | Bold text. |
@@ -553,6 +559,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.label.align` | string | optional | `left`, `center`, `right` | Where the text sits across the cell. |
 | `text_styles.label.valign` | string | optional | `top`, `center`, `bottom` | Where the text sits up and down the cell. |
 | `text_styles.label.wrap` | boolean | optional |  | Wrap long text onto several lines. |
+| `text_styles.label.font_name` | string | optional |  | The font's name for text in this style, such as 'Arial'. It beats the tab's 'font'. |
 | `text_styles.label.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Without file_name_from, a workbook left at 'path' by last run is removed (it needs 'overwrite') and the receipt says 'removed'. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
@@ -626,7 +633,7 @@ More on some settings:
 - A table on a port with no rows covers the headings and one empty row, the smallest table a spreadsheet accepts.
 - Two tables with the same name, ignoring case, are refused. So is a table name the template already uses on a tab this step does not replace. A replaced tab loses its old table.
 - 'header' styles the heading row: bold, italic, size, font_colour, fill, border, top_border, bottom_border, align and wrap. Anything it does not set stays as it was. Colours are written '#RRGGBB', such as '#DDEBF7'.
-- 'font' sets the font name and size of every written cell, headings included. A size in 'header' beats it for the headings.
+- 'font' sets the font name and size of every text the step writes on the tab: headings, values, title rows, fixed cells, a band, and each block's title rows. A size in 'header' beats it for the headings and the band. A text style that sets its own 'size' or 'font_name' keeps it, so an h1 title stays 14 points, in the tab's font. Without 'font', the spreadsheet's own font.
 - 'row_styles' styles whole rows where a true/false column is true, such as a total row: {when: is_total, bold: true, top_border: thin}. Make the column in the flow, such as with formula. Nothing is decided from a value or a column's name.
 - 'cell_styles' styles one column, or every column of a type, on every row or only where a true/false 'when' column is true.
 - A column named in 'when' only picks rows. It is not written to the tab.
@@ -674,7 +681,7 @@ More on some settings:
 - A notes tab takes blocks too: a block 'gap_after_previous' rows down sits under the paragraphs, and moves down when there are more of them.
 - A block 'gap_after_previous' rows down starts in the column of the table before it, or in its own 'column'. Its 'title' rows sit above it, so a label follows the table above it however long that table grows.
 - A width is the characters a column shows. The width stored carries the spreadsheet's few pixels of padding, as xlsxwriter and pandas store it: 14 is stored as 14.71.
-- 'text_styles' changes the named styles for the whole workbook, such as {note: {font_colour: '#404040'}, h2: {size: 11}}; what it does not set stays as the default. 'label' is a bold preset for labels in cells and fields lists.
+- 'text_styles' changes the named styles for the whole workbook, such as {note: {font_colour: '#404040'}, h2: {size: 11}}; what it does not set stays as the default. 'label' is a bold preset for labels in cells and fields lists. A style may name a font, such as {h1: {font_name: Georgia}}; it beats the tab's 'font' for text in that style.
 - 'kind: fields' writes a list of labels and values, each value its own type: the port's 'label' column, and on each row exactly one of 'text', 'number' or 'date', shown in that row's 'format' if one is given. 'label_style' styles the labels. A ref may name one of its values: {port: parameters, where: {label: Share rate}, column: number}.
 - 'wrap_paragraphs: false' leaves a notes tab's paragraphs each on one line.
 - A title row may set its own 'column', such as a block's label one column right of the block. A blank heading has neither text nor the heading's look. A fields list takes 'label_width' and 'value_width'.
@@ -699,7 +706,8 @@ More on some settings:
 - 'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The columns to its right move left. A rule names a type, such as {type: Float64} for every quarter column, or one column. On a table with no rows every listed column holds nothing.
 - Where a column is left out, the width, format, style, wrap and label rules about it do nothing in that file, and a formula rule filling it is skipped there. A formula or ref that reads it is refused before any file is written, naming the file, the tab and the column. A table left with no column is refused.
 - 'hidden_columns' lists written columns to hide, such as [account_key], on a sheet entry or a block. Each hidden column is still written, keeps its width, and a reader can show it again. A name the table does not write is refused, rows or none. A column 'drop_empty_columns' leaves out of a file is not there to hide. A hidden column is hidden down the whole tab, so another table writing into that column without hiding it there is refused, naming both. Refused on a turned table.
-- 'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' is placed from the last table written. A formula or ref naming a table that is left out is refused, naming the file.
+- 'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' is placed from the last table written. A formula or ref naming a table that is left out is refused, naming the file, unless its 'when' is false or empty on every row of its table in that workbook: it fills no cell there, so it is skipped there.
+- Two sheet entries may name one tab when both set 'omit_when_empty: true', such as 'Lines' from port a in some workbooks and from port b in others. Each workbook gets the tab from the entry with rows there, with that entry's settings, in the first entry's place among the tabs. A workbook where both have rows is refused, naming both ports; one where neither has any gets no such tab. The entries must agree on 'first', and a shared tab takes no 'sheet_name_from', 'sheet_name_from_port' or 'template_tab'.
 - 'heading_labels' puts other text in a heading cell, such as {column: gross, label: 'Gross (EUR)'}. The column keeps its name for every rule, formula and ref; only the cell changes. 'heading_labels_from' names a port of labels instead, with text columns 'column' and 'label'; with file_name_from it is split per workbook when it carries that column, else shared.
 - A label for a column that is not written, or two labels for one column, are refused. Two columns may show the same label, but not with 'table', which needs headings that differ. A column an 'across' formula fills is matched by its heading cell, so it cannot be relabelled.
 - 'date_headings: {format: "mmm yy"}' writes each heading that reads as an ISO date (YYYY-MM-DD), such as a cross_tab's '2026-03-31', as a real date in that number format, so it shows 'Mar 26'. 'columns: [...]' limits it to those columns, and each must read as a date. Without 'columns', a table with no such heading is refused. Only the heading cell changes: the column keeps its name for every rule, formula and ref.
@@ -715,6 +723,7 @@ More on some settings:
 - With 'streaming', a tab is one table under its title rows. 'template', 'blocks', 'cells', 'header_band', 'heading_labels', 'heading_labels_from', 'orientation: columns', 'kind: notes' and 'kind: fields' are refused, and so is every formula but 'value', and 'refs': each of those reads the whole tab, other rows or other tabs.
 - 'overflow' carries rows past the most a tab holds (1,048,575 under a heading in row 1) on to new tabs: {sheet: 'Ledger *', start: 2} names them 'Ledger 2', 'Ledger 3' and so on. Each new tab repeats the title rows and headings and has the same look; 'fit_widths' measures every row, so all of them share the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.
 - 'overflow' needs 'streaming'. It cannot be used with 'sheet_name_from', or with a table 'name', since each new tab needs a table of its own name.
+- 'streaming: true' on a sheet entry streams that tab alone. The other tabs are built in memory as usual, with every setting, in the same workbook, such as a cover of notes, a tab of blocks and one long plain tab. The streamed tab is refused what a streamed workbook refuses, and 'template_tab'; the other tabs are not. A formula on another tab may read the streamed tab's table. With a 'template', the streamed tab may replace a template tab, and 'overflow' is refused.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
@@ -1404,6 +1413,54 @@ Rows out:
 | {scratch}/ledger.xlsx | written |
 
 The rows are written a slice at a time, so a ledger of a million rows does not fill the memory. The tab looks just as it would without 'streaming'. Rows past the most a tab holds would go on to 'Ledger 2', 'Ledger 3' and so on, each with the headings again; these three rows fit on one tab.
+
+## Example 15
+
+stream one long tab of a pack, beside a cover tab built as usual
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/pack.xlsx'
+  sheets:
+  - port: cover
+    sheet: READ ME
+    kind: notes
+  - port: ledger
+    sheet: Ledger
+    streaming: true
+    formats:
+    - column: amount
+      format: '#,##0.00'
+    freeze: A2
+```
+
+Rows in:
+
+`cover`
+
+| text | style |
+|---|---|
+| Ledger 2026-01 | h1 |
+| Amounts are in EUR. | null |
+
+`ledger`
+
+| account | month | amount |
+|---|---|---|
+| 4000 | 2026-01 | 1234.56 |
+| 4000 | 2026-02 | -40.0 |
+| 1000 | 2026-01 | 1194.56 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/pack.xlsx | written |
+
+Only the Ledger tab is written a slice of rows at a time, so a ledger of a quarter of a million rows does not fill the memory. The cover is a notes tab, which a streamed tab cannot be; it is built as usual, in the same workbook. Both tabs look just as they would without 'streaming'.
 
 ---
 
