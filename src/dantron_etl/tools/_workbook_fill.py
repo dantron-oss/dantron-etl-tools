@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from ..authoring import ConfigError, ConfigField, DataError
+from ._workbook_file import load_template
 from ._workbook_place import Placed, bottom_of, cell_at
 
 TEMPLATE_TAB: Final[str] = "template_tab"
@@ -207,30 +208,31 @@ def validate_template_cells(config: Mapping[str, Any], specs: Sequence[Mapping[s
 class TemplateView:
     """The template as the checks read it: its cells and formulas, and the values a spreadsheet last saved.
 
-    `book` is the template already open, read and not yet changed, when the caller has it: the view
-    reads it rather than opening the file again, and leaves it open.
+    Each is read only when a check first asks for it, and then kept. `book` is the template already
+    open, read and not yet changed, when the caller has it: the view reads it rather than opening the
+    file again, and leaves it open. `values_from` is another view of the same template, whose saved
+    values this one reads, so a step writing several workbooks reads them once.
     """
 
-    def __init__(self, path: str, book: Any = None) -> None:
+    def __init__(self, path: str, book: Any = None, values_from: "TemplateView | None" = None) -> None:
         self.path = path
         self._book: Any = book
         self._values: Any = None
         self._owned = book is None
+        self._values_from = values_from
 
     @property
     def book(self) -> Any:
         if self._book is None:
-            import openpyxl
-
-            self._book = openpyxl.load_workbook(self.path)
+            self._book = load_template(self.path)
         return self._book
 
     @property
     def values(self) -> Any:
+        if self._values_from is not None:
+            return self._values_from.values
         if self._values is None:
-            import openpyxl
-
-            self._values = openpyxl.load_workbook(self.path, data_only=True)
+            self._values = load_template(self.path, data_only=True)
         return self._values
 
     def close(self) -> None:
@@ -240,10 +242,10 @@ class TemplateView:
 
 
 @contextmanager
-def template_view(path: str, book: Any = None) -> Iterator[TemplateView]:
+def template_view(path: str, book: Any = None, values_from: TemplateView | None = None) -> Iterator[TemplateView]:
     """The template, opened only when a check asks for it, and always closed; or `book`, the template
-    already open, which is left open."""
-    view = TemplateView(path, book)
+    already open, which is left open. `values_from` lends its saved values, and is left open too."""
+    view = TemplateView(path, book, values_from)
     try:
         yield view
     finally:
