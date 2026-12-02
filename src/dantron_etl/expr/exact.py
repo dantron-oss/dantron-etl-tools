@@ -6,15 +6,21 @@ more than 38 digits. On such a row the answer is null, and the engine is never a
 cannot fail or wrap round. The compiler turns the true/false column into a check the step runs
 before it writes anything, which stops the step and names the rows.
 
+Each builder reads its values several times. So a value that is itself a calculation, such as
+the answer of another exact operation, is worked out once and its rows handed to the builder
+(see `once.py`). Without that, each operation nested in another would multiply the work.
+
 Why: docs/design/expressions.md#exact-decimals
 """
 
+from collections.abc import Callable
 from decimal import MAX_EMAX, MAX_PREC, MIN_EMIN, Context, Decimal, Inexact, localcontext
 from typing import Any, Final, NamedTuple
 
 import polars as pl
 
 from ..column_types import EXACT_DIGITS, exact_dtype
+from .once import once
 
 #: What every refusal about an answer too large to hold tells the author to do.
 TOO_LARGE_REMEDY: Final[str] = (
@@ -79,7 +85,7 @@ def at_places(value: pl.Expr, dtype: pl.DataType, places: int) -> tuple[pl.Expr,
     return written, value.is_not_null() & written.is_null()
 
 
-def add(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.DataType, *, subtract: bool) -> Exact:
+def _add(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.DataType, *, subtract: bool) -> Exact:
     """``left + right`` or ``left - right`` with the larger of the two places, exactly.
 
     Each side is written at those places first. The answer is too large when either side does not
@@ -97,7 +103,7 @@ def add(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.
     return Exact(_unless(too_large, first) + _unless(too_large, second), places, too_large)
 
 
-def multiply(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.DataType) -> Exact:
+def _multiply(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.DataType) -> Exact:
     """``left * right`` with the two places added, exactly: 812.40 * 0.0725 is 58.899000.
 
     The caller refuses a product whose places pass 38 before this is built. The digits each side
@@ -176,7 +182,7 @@ class Quotient(NamedTuple):
     divisor_too_wide: pl.Expr
 
 
-def divide(dividend: Part, divisor: Part) -> Quotient:
+def _divide(dividend: Part, divisor: Part) -> Quotient:
     """``dividend / divisor`` with 16 places, or more if either side has more; the last rounded half away from zero.
 
     Both sides are written at those places first, as the engine needs, so each may have at most
@@ -222,7 +228,7 @@ def _away_from_a_tie(held: pl.Expr, by: pl.Expr, quotient: pl.Expr, places: int)
     )
 
 
-def round_to(subject: Part, digits: int) -> Exact:
+def _round_to(subject: Part, digits: int) -> Exact:
     """``subject`` rounded half away from zero to exactly ``digits`` places: 1.005 to 2 is 1.01, and 1.5 is 1.50.
 
     Fewer places are worked out on the digits held, as whole numbers, so nothing is rounded twice
@@ -248,21 +254,21 @@ def round_to(subject: Part, digits: int) -> Exact:
     return Exact(_with_places(signed, digits), digits, pl.lit(False))
 
 
-def floor(subject: Part) -> Exact:
+def _floor(subject: Part) -> Exact:
     """The whole number at or below, in the column's own type; too large where that needs another digit."""
     value, dtype = subject
     too_large = (value < -_largest_whole(dtype)).fill_null(False)
     return Exact(_unless(too_large, value).floor(), places_of(dtype), too_large, dtype)
 
 
-def ceil(subject: Part) -> Exact:
+def _ceil(subject: Part) -> Exact:
     """The whole number at or above, in the column's own type; too large where that needs another digit."""
     value, dtype = subject
     too_large = (value > _largest_whole(dtype)).fill_null(False)
     return Exact(_unless(too_large, value).ceil(), places_of(dtype), too_large, dtype)
 
 
-def sign(subject: Part) -> Exact:
+def _sign(subject: Part) -> Exact:
     """-1, 0 or 1 in the column's own type; too large only in a column with no room for a whole digit."""
     value, dtype = subject
     too_large = (value != 0).fill_null(False) & (_largest_whole(dtype) < 1)
@@ -307,7 +313,7 @@ def _constant_quotient(first: Decimal, second: Decimal) -> Decimal | None:
     return Decimal((1 if negative else 0, tuple(int(digit) for digit in str(size)), -places))
 
 
-def coalesce(*parts: Part) -> Exact:
+def _coalesce(*parts: Part) -> Exact:
     """The first value that is not null, with the largest places of them all.
 
     Too large where the value chosen has too many whole digits to be written at those places.
@@ -318,12 +324,12 @@ def coalesce(*parts: Part) -> Exact:
     return Exact(pl.coalesce([value for value, _ in written]), places, chosen_misfit.fill_null(False))
 
 
-def least(*parts: Part) -> Exact:
+def _least(*parts: Part) -> Exact:
     """The smallest value, nulls skipped, with the largest places of them all."""
     return _ordered(pl.min_horizontal, parts)
 
 
-def greatest(*parts: Part) -> Exact:
+def _greatest(*parts: Part) -> Exact:
     """The largest value, nulls skipped, with the largest places of them all."""
     return _ordered(pl.max_horizontal, parts)
 
@@ -335,13 +341,13 @@ def _ordered(pick: Any, parts: tuple[Part, ...]) -> Exact:
     return Exact(pick([value for value, _ in written]), places, too_large)
 
 
-def nullif(subject: Part, other: Part) -> Exact:
+def _nullif(subject: Part, other: Part) -> Exact:
     """Null where the first value equals the second, otherwise the first, in its own type."""
     (value, dtype), (against, _) = subject, other
     return Exact(pl.when(value == against).then(None).otherwise(value), places_of(dtype), pl.lit(False), dtype)
 
 
-def remainder(dividend: Part, divisor: Part) -> Exact:
+def _remainder(dividend: Part, divisor: Part) -> Exact:
     """The remainder of the first value divided by the second, with the first one's sign, as SQL's MOD.
 
     Both are written at the larger places, and the remainder is worked out on the digits they hold,
@@ -358,7 +364,7 @@ def remainder(dividend: Part, divisor: Part) -> Exact:
     return Exact(_with_places(signed, places), places, first_misfit | second_misfit)
 
 
-def compare(operation: Any, first: Part, second: Part) -> pl.Expr:
+def _compare(operation: Any, first: Part, second: Part) -> pl.Expr:
     """``first`` compared with ``second`` by value, whatever the places of each: 1.50 equals 1.5000.
 
     Both are written at the larger places. A value with too many whole digits to be written there is
@@ -416,3 +422,98 @@ def _fits(value: Decimal, places: int, total: int = EXACT_DIGITS) -> bool:
 def _unless(too_large: pl.Expr, value: pl.Expr) -> pl.Expr:
     """``value``, or null on a row whose answer is too large, so the engine never works it out."""
     return pl.when(too_large).then(None).otherwise(value)
+
+
+# -- the builders the compiler calls ------------------------------------------------------------
+#
+# Each gives what the builder of the same name with a leading underscore gives, with every value
+# worked out once.
+
+
+def add(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.DataType, *, subtract: bool) -> Exact:
+    """``left + right`` or ``left - right`` with the larger of the two places, exactly. See `_add`."""
+    return _exact_once(
+        lambda first, second: _add(*first, *second, subtract=subtract), (left, left_dtype), (right, right_dtype)
+    )
+
+
+def multiply(left: pl.Expr, left_dtype: pl.DataType, right: pl.Expr, right_dtype: pl.DataType) -> Exact:
+    """``left * right`` with the two places added, exactly: 812.40 * 0.0725 is 58.899000. See `_multiply`."""
+    return _exact_once(lambda first, second: _multiply(*first, *second), (left, left_dtype), (right, right_dtype))
+
+
+def divide(dividend: Part, divisor: Part) -> Quotient:
+    """``dividend / divisor`` with 16 places, or more if either side has more. See `_divide`."""
+    made: list[Quotient] = []
+
+    def build(top: Part, bottom: Part) -> dict[str, pl.Expr]:
+        made.append(_divide(top, bottom))
+        answer, top_misfit, bottom_misfit = made[-1]
+        return {"value": answer.expr, "too_large": answer.too_large, "top": top_misfit, "bottom": bottom_misfit}
+
+    worked = once(build, (dividend, divisor))
+    answer = made[-1].answer._replace(expr=worked["value"], too_large=worked["too_large"])
+    return Quotient(answer, worked["top"], worked["bottom"])
+
+
+def round_to(subject: Part, digits: int) -> Exact:
+    """``subject`` rounded half away from zero to exactly ``digits`` places. See `_round_to`."""
+    return _exact_once(lambda value: _round_to(value, digits), subject)
+
+
+def floor(subject: Part) -> Exact:
+    """The whole number at or below, in the column's own type. See `_floor`."""
+    return _exact_once(_floor, subject)
+
+
+def ceil(subject: Part) -> Exact:
+    """The whole number at or above, in the column's own type. See `_ceil`."""
+    return _exact_once(_ceil, subject)
+
+
+def sign(subject: Part) -> Exact:
+    """-1, 0 or 1 in the column's own type. See `_sign`."""
+    return _exact_once(_sign, subject)
+
+
+def coalesce(*parts: Part) -> Exact:
+    """The first value that is not null, with the largest places of them all. See `_coalesce`."""
+    return _exact_once(_coalesce, *parts)
+
+
+def least(*parts: Part) -> Exact:
+    """The smallest value, nulls skipped, with the largest places of them all."""
+    return _exact_once(_least, *parts)
+
+
+def greatest(*parts: Part) -> Exact:
+    """The largest value, nulls skipped, with the largest places of them all."""
+    return _exact_once(_greatest, *parts)
+
+
+def nullif(subject: Part, other: Part) -> Exact:
+    """Null where the first value equals the second, otherwise the first, in its own type."""
+    return _exact_once(_nullif, subject, other)
+
+
+def remainder(dividend: Part, divisor: Part) -> Exact:
+    """The remainder of the first value divided by the second, with the first one's sign. See `_remainder`."""
+    return _exact_once(_remainder, dividend, divisor)
+
+
+def compare(operation: Any, first: Part, second: Part) -> pl.Expr:
+    """``first`` compared with ``second`` by value, whatever the places of each. See `_compare`."""
+    return once(lambda left, right: {"value": _compare(operation, left, right)}, (first, second))["value"]
+
+
+def _exact_once(kernel: Callable[..., Exact], *parts: Part) -> Exact:
+    """The answer ``kernel`` gives for ``parts``, with each part worked out once."""
+    made: list[Exact] = []
+
+    def build(*stand_ins: Part) -> dict[str, pl.Expr]:
+        made.append(kernel(*stand_ins))
+        return {"value": made[-1].expr, "too_large": made[-1].too_large}
+
+    worked = once(build, parts)
+    return made[-1]._replace(expr=worked["value"], too_large=worked["too_large"])
+

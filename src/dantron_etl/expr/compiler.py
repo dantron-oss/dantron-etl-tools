@@ -32,6 +32,7 @@ from .families import (
     holding_phrase,
 )
 from .functions import ALLOWED_FUNCTIONS, FUNCTIONS, Function
+from .once import once
 from .parse import front_door, node_refusal
 from .scan import COLUMN_FN, LITERAL_FN, Scanned
 from .spelling import KEYWORD_LITERALS, MISSING, OPERATOR_SYMBOLS, Spelling, render_value
@@ -57,6 +58,12 @@ _COMPARISONS: Final[dict[type[ast.AST], Callable[[Any, Any], Any]]] = {
 # group count must be small. Measured on the value as written, sign included.
 _WHOLE_NUMBER_MIN: Final[int] = -(2**63)
 _WHOLE_NUMBER_MAX: Final[int] = 2**63 - 1
+
+#: The most parts a compiled expression may have, counted in the engine's own tree. Each operation
+#: costs the engine at most about 120 parts per part of the text, so the longest expression the
+#: parse limits allow needs about 60,000. An expression past this has grown faster than its text,
+#: and the engine could take minutes and gigabytes over it, so it is refused before a row is read.
+MAX_COMPILED_PARTS: Final[int] = 100_000
 
 
 class Division(NamedTuple):
@@ -143,7 +150,7 @@ def compile_exact(text: str, columns: Mapping[str, pl.DataType], places: int) ->
             f"float would give a float without a word. Convert one side first with the cast_columns tool",
         )
     assert typed.dtype is not None
-    return exact.at_places(typed.expr, typed.dtype, places)
+    return exact.at_places(compiler.within_size(typed.expr), typed.dtype, places)
 
 
 def exact_constant(text: str) -> Decimal | None:
@@ -185,7 +192,26 @@ class _Compiler:
 
     def compile(self, node: ast.expr) -> Any:
         """What one node builds to, with its type discarded once it has been checked."""
-        return self._typed(node).expr
+        return self.within_size(self._typed(node).expr)
+
+    def within_size(self, expression: pl.Expr) -> pl.Expr:
+        """``expression`` as it is, or a refusal when it has more parts than the engine should be handed.
+
+        Counted by walking it, and the walk stops at the limit, so even a vast one is counted quickly.
+        Why: docs/design/expressions.md#each-value-worked-out-once
+        """
+        counted, waiting = 0, [expression]
+        while waiting:
+            counted += 1
+            if counted > MAX_COMPILED_PARTS:
+                raise error(
+                    self._text,
+                    f"the expression works out to more than {MAX_COMPILED_PARTS:,} parts for the engine, too many to "
+                    f"work out safely. Split it across formula steps: work out part of it into a column of its "
+                    f"own in one step, and read that column in the next",
+                )
+            waiting.extend(waiting.pop().meta.pop())
+        return expression
 
     def _typed(self, node: ast.expr) -> Typed:
         """The expression for one node and the family it belongs to, dispatching on its type."""
@@ -578,7 +604,7 @@ class _Compiler:
             common = function.result_dtype == "common"
             typed["dtype"] = combined_dtype([operand.dtype for operand in operands]) if common else operands[0].dtype
         given = [self._built(param, argument) for param, argument in zip(params, arguments)]
-        built = function.to_polars(*given, **typed)
+        built = self._built_once(function, params, given, typed)
         if function.no_answer is not None:
             self._record_row_check(function, node, given, typed.get("dtype"))
 
@@ -590,6 +616,18 @@ class _Compiler:
             dtype = function.result_dtype
         holds = f"gives {family.value}" if family not in WILDCARD_FAMILIES else "holds an unknown type"
         return Typed(built, family, node, holds, dtype)
+
+    def _built_once(self, function: Function, params: Sequence[Param], given: list[Any], typed: dict[str, Any]) -> pl.Expr:
+        """The function's column, with no large value copied into it twice (see `once`)."""
+        positions = [index for index, param in enumerate(params) if isinstance(param, Value)]
+
+        def build(*values: tuple[pl.Expr, Any]) -> dict[str, pl.Expr]:
+            arguments = list(given)
+            for position, (value, _) in zip(positions, values):
+                arguments[position] = value
+            return {"value": function.to_polars(*arguments, **typed)}
+
+        return once(build, [(given[position], None) for position in positions], schema=self._schema)["value"]
 
     def _meet(self, function: Function, arguments: list[Any]) -> list[Any]:
         """Check how a function's value arguments meet each other, as its `meets` says; see Function."""

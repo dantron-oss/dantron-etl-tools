@@ -371,6 +371,14 @@ pictures, a background picture, switched-off error warnings, a saved sort, the m
 formula spill, and the printer driver's own settings. On a tab to fill each of these but the last is
 refused by name, since a fill promises to keep the tab; the printer settings are not something a
 reader sees, and the page setup itself is kept. A replaced or kept tab is not checked, as before.
+A saved sort is lost only when it is written on the tab itself; one saved inside the tab's filter
+dropdowns is read and written again with the filter, so it is kept and not refused.
+
+Reading a large template is most of the time a fill takes. The checks before a run writes anything
+read it once; writing it reads it once more, and the checks made again just before writing use that
+copy rather than a third. The tab's cells are searched as text for a spilling formula or a picture
+in a cell, and only the rest of the tab is read as XML: reading every cell as XML was the slowest
+part of the checks.
 
 A written cell keeps the template's style, because that is the point of a fixed template. The one
 exception is a date written into a General cell: left alone it would show a count of days.

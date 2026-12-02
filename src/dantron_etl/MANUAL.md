@@ -765,7 +765,9 @@ Each of these has caught a real pipeline.
   exactly the rule's value, apostrophes and all, and `date'${rules.start_month}'` puts the date
   inside the tag. Never escape a rule value yourself there: state the value as it really is, and
   the loader spells it. A number, and a list of numbers, stay numbers rather than being quoted into
-  text.
+  text. A number from a rules file or the project settings file is written as you wrote it, so
+  `rate: 1.10` beside an exact decimal column counts 2 places, as `1.10` typed into the expression
+  does. A rule written `2` stays a whole number.
 - **In every other field the reference gets the rule's value and nothing added.** A pattern, a
   path, a sheet name, a column name, a schema and a table are not expressions, so
   `pattern: "(?P<period>${rules.period})"` gets the pattern itself and
