@@ -61,11 +61,11 @@ def overflow_field() -> ConfigField:
     return ConfigField(
         type="object",
         description="With 'streaming': rows past the most a tab holds go on to new tabs, such as "
-        "{sheet: 'Advances *', start: 2}. Left out, too many rows stop the run.",
+        "{sheet: 'Ledger *', start: 2}. Left out, too many rows stop the run.",
         fields={
             "sheet": ConfigField(
                 type="string",
-                description="The name of each new tab, with one '*' for its number, such as 'Advances *'.",
+                description="The name of each new tab, with one '*' for its number, such as 'Ledger *'.",
                 required=True,
                 non_empty=True,
             ),
@@ -86,7 +86,7 @@ STREAMING_NOTES: Final[tuple[str, ...]] = (
     "'kind: notes' and 'kind: fields' are refused, and so is every formula but 'value', and 'refs': each of "
     "those reads the whole tab, other rows or other tabs.",
     "'overflow' carries rows past the most a tab holds (1,048,575 under a heading in row 1) on to new tabs: "
-    "{sheet: 'Advances *', start: 2} names them 'Advances 2', 'Advances 3' and so on. Each new tab repeats the "
+    "{sheet: 'Ledger *', start: 2} names them 'Ledger 2', 'Ledger 3' and so on. Each new tab repeats the "
     "title rows and headings and has the same look; 'fit_widths' measures every row, so all of them share "
     "the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.",
     "'overflow' needs 'streaming'. It cannot be used with 'sheet_name_from', or with a table 'name', since each "
@@ -116,7 +116,7 @@ def validate_streaming(config: Mapping[str, Any]) -> None:
         if pattern.count("*") != 1:
             raise ConfigError(
                 f"write_excel was given 'overflow' sheet {pattern!r} on tab {sheet!r}; it must hold one '*', which "
-                f"each new tab's number takes the place of, such as 'Advances *'."
+                f"each new tab's number takes the place of, such as 'Ledger *'."
             )
         start = _start(overflow)
         if start < 0:

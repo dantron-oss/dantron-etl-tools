@@ -214,8 +214,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
 | `sheets[].notes_width` | number | optional |  | On a notes tab: how wide its column of paragraphs is, in characters. Left out, 100. |
-| `sheets[].overflow` | object | optional |  | With 'streaming': rows past the most a tab holds go on to new tabs, such as {sheet: 'Advances *', start: 2}. Left out, too many rows stop the run. |
-| `sheets[].overflow.sheet` | string | required |  | The name of each new tab, with one '*' for its number, such as 'Advances *'. |
+| `sheets[].overflow` | object | optional |  | With 'streaming': rows past the most a tab holds go on to new tabs, such as {sheet: 'Ledger *', start: 2}. Left out, too many rows stop the run. |
+| `sheets[].overflow.sheet` | string | required |  | The name of each new tab, with one '*' for its number, such as 'Ledger *'. |
 | `sheets[].overflow.start` | integer | optional |  | The number the first new tab gets. Left out, 2. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blank_headings[]` | string | optional |  | One column. |
@@ -679,7 +679,7 @@ More on some settings:
 - 'header_band' may take a 'style' of its own for the band row, in place of the headings' look. With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so the band row reads as one bar.
 - 'streaming: true' writes each tab a slice of rows at a time, so memory stays flat. Use it for a tab of hundreds of thousands of rows. The workbook holds the same cells as without it: the same values, number formats, fonts, fills, borders, widths, frozen panes, filters, tables and saved formula figures.
 - With 'streaming', a tab is one table under its title rows. 'template', 'blocks', 'cells', 'header_band', 'heading_labels', 'heading_labels_from', 'orientation: columns', 'kind: notes' and 'kind: fields' are refused, and so is every formula but 'value', and 'refs': each of those reads the whole tab, other rows or other tabs.
-- 'overflow' carries rows past the most a tab holds (1,048,575 under a heading in row 1) on to new tabs: {sheet: 'Advances *', start: 2} names them 'Advances 2', 'Advances 3' and so on. Each new tab repeats the title rows and headings and has the same look; 'fit_widths' measures every row, so all of them share the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.
+- 'overflow' carries rows past the most a tab holds (1,048,575 under a heading in row 1) on to new tabs: {sheet: 'Ledger *', start: 2} names them 'Ledger 2', 'Ledger 3' and so on. Each new tab repeats the title rows and headings and has the same look; 'fit_widths' measures every row, so all of them share the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.
 - 'overflow' needs 'streaming'. It cannot be used with 'sheet_name_from', or with a table 'name', since each new tab needs a table of its own name.
 
 ## Example 1
