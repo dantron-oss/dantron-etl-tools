@@ -8,6 +8,8 @@ refreshed. This module finds those files and, on request, points each cache back
 It never guesses. A cache's own rows are the part numbered like it, when that part holds as many
 rows as the cache says and each row has one value per field. Failing that, the one part that fits
 in the same way. When nothing fits, or two parts could, the file is refused and left as it was.
+A part of rows with a byte-for-byte copy elsewhere in the file says nothing about which cache it
+belongs to: only the lowest-numbered copy may be matched, and only to the cache numbered like it.
 
 A repair changes only the links (and a content type, when one is missing). Every other part of the
 file is copied unchanged, in the same order, and the result is checked before it replaces anything.
@@ -20,6 +22,7 @@ a cache's rows could be in two places.
 Why: docs/design/tools.md#repairing-pivot-caches-saved-by-openpyxl
 """
 
+import hashlib
 import os
 import posixpath
 import re
@@ -104,13 +107,15 @@ class Diagnosis:
 
     `refusal` says why the file cannot be repaired without guessing; None when it can, or when it
     needs nothing. `edits` maps each part a repair rewrites to its new bytes, or to None for a part
-    the repaired copy leaves out.
+    the repaired copy leaves out. `needs_rebuild_on_open` is True for a file refused only because
+    its parts of rows are copies of one another, which `rebuild_on_open=True` would mend.
     """
 
     path: Path
     caches: tuple[CacheLink, ...]
     refusal: str | None
     edits: dict[str, bytes | None]
+    needs_rebuild_on_open: bool = False
 
     @property
     def affected(self) -> bool:
@@ -201,7 +206,7 @@ def _diagnose(path: Path, book: zipfile.ZipFile, rebuild_on_open: bool = False) 
     definitions = [_read_definition(book, names, part) for part in _definition_parts(book, names, path)]
     holding = [definition for definition in definitions if definition.keeps_rows and definition.linked is not None]
     linked_by = Counter(definition.linked for definition in holding)
-    shapes = _Shapes(book, names)
+    shapes = _Shapes(book, names, (definition.linked for definition in holding))
 
     own: dict[str, str] = {}
     refusals: list[_Refused] = []
@@ -221,7 +226,9 @@ def _diagnose(path: Path, book: zipfile.ZipFile, rebuild_on_open: bool = False) 
     # Only when every refusal is a cache with no rows left; any other refusal still refuses the file.
     # Why: docs/design/tools.md#rebuilding-a-cache-whose-rows-are-gone
     rebuild: dict[str, str] = {}
-    if rebuild_on_open and refusals and all(refusal.orphan is not None for refusal in refusals):
+    mendable = False
+    only_orphans = bool(refusals) and all(refusal.orphan is not None for refusal in refusals)
+    if only_orphans and (rebuild_on_open or any(refusal.copied for refusal in refusals)):
         workbook = _Workbook.read(book, _workbook_part(book, names, path))
         unsourced: list[_Refused] = []
         for refusal in refusals:
@@ -231,7 +238,14 @@ def _diagnose(path: Path, book: zipfile.ZipFile, rebuild_on_open: bool = False) 
                 unsourced.append(source)
             else:
                 rebuild[refusal.orphan.part] = source
-        refusals = unsourced
+        if rebuild_on_open:
+            refusals = unsourced
+        elif not unsourced:
+            # Without the flag a file of copies is refused, saying the flag would mend it.
+            mendable = True
+            caches_named = " and ".join(rebuild)
+            refusals = [*refusals, _Refused(f"--rebuild-on-open can rebuild {caches_named} from {'its tab' if len(rebuild) == 1 else 'their tabs'}")]
+            rebuild = {}
 
     caches = tuple(
         CacheLink(
@@ -245,7 +259,7 @@ def _diagnose(path: Path, book: zipfile.ZipFile, rebuild_on_open: bool = False) 
         for definition in definitions
     )
     if refusals:
-        return Diagnosis(path, caches, "; ".join(refusal.reason for refusal in refusals), {})
+        return Diagnosis(path, caches, "; ".join(refusal.reason for refusal in refusals), {}, mendable)
     by_part = {definition.part: definition for definition in definitions}
     try:
         edits = _edits(
@@ -322,11 +336,27 @@ def _read_definition(book: zipfile.ZipFile, names: set[str], part: str) -> _Defi
 class _Shapes:
     """How many rows each part of rows holds, and how many values each row has. Read once, on demand."""
 
-    def __init__(self, book: zipfile.ZipFile, names: set[str]) -> None:
+    def __init__(self, book: zipfile.ZipFile, names: set[str], linked: Iterable[str | None] = ()) -> None:
         self.book = book
         self.names = names
         self.read: dict[str, tuple[int, frozenset[int]]] = {}
         self.parts = sorted((name for name in names if _is_records_part(name)), key=_number_order)
+        self.copies = _copies(book, {*self.parts, *(part for part in linked if part in names)})
+
+    def matches(self, part: str | None, definition: _Definition) -> bool:
+        """Whether `part` fits the cache and can be told to be its own.
+
+        A part with a byte-for-byte copy elsewhere in the file says nothing about which cache it
+        belongs to. Only the lowest-numbered of the copies may be matched, and only to the cache
+        numbered like it.
+        """
+        if part is not None and part in self.copies and not (part == self.copies[part] == _numbered_rows(definition.part)):
+            return False
+        return self.fits(part, definition)
+
+    def copies_of(self, part: str) -> list[str]:
+        """Every part with the same bytes as `part`, itself included, in number order."""
+        return sorted((other for other, first in self.copies.items() if first == self.copies[part]), key=_copy_order)
 
     def of(self, part: str) -> tuple[int, frozenset[int]] | None:
         if part not in self.names:
@@ -359,6 +389,7 @@ class _Shapes:
 class _Refused:
     reason: str
     orphan: _Definition | None = None  # the cache, when no part of rows fits it at all
+    copied: bool = False  # parts fit it, but each is a copy of another part, so none is known to be its own
 
 
 def _own_rows(definition: _Definition, shared: bool, shapes: _Shapes) -> "str | _Refused":
@@ -369,22 +400,60 @@ def _own_rows(definition: _Definition, shared: bool, shapes: _Shapes) -> "str | 
     if definition.record_count is None:
         return _Refused(f"{definition.part} does not say how many rows it holds, so its rows cannot be checked")
     wanted = f"{definition.record_count} rows of {definition.fields} values"
-    if not shared and shapes.fits(linked, definition):
+    if not shared and shapes.matches(linked, definition):
         assert linked is not None
-        if numbered is not None and numbered != linked and shapes.fits(numbered, definition):
+        if numbered is not None and numbered != linked and shapes.matches(numbered, definition):
             return _Refused(
                 f"{definition.part} links to {linked}, but {numbered} also holds {wanted}; cannot tell which is its own"
             )
         return linked
-    if numbered is not None and shapes.fits(numbered, definition):
+    if numbered is not None and shapes.matches(numbered, definition):
         return numbered
-    fitting = [part for part in shapes.parts if shapes.fits(part, definition)]
+    fitting = [part for part in shapes.parts if shapes.matches(part, definition)]
     if len(fitting) == 1:
         return fitting[0]
     if fitting:
         return _Refused(f"{definition.part} needs {wanted}, and {' and '.join(fitting)} each hold that; cannot tell which is its own")
-    looked = "; ".join(shapes.described(part) for part in dict.fromkeys([linked, numbered, *shapes.parts]) if part is not None)
+    # Why: docs/design/tools.md#parts-of-rows-that-are-copies-of-one-another
+    candidates = [part for part in dict.fromkeys([linked, numbered, *shapes.parts]) if part is not None]
+    copied = [part for part in candidates if part in shapes.copies and shapes.fits(part, definition)]
+    if copied:
+        groups = list(dict.fromkeys(" and ".join(shapes.copies_of(part)) for part in copied))
+        return _Refused(
+            f"{definition.part} needs {wanted}, and the parts that hold that are byte-for-byte copies of one another "
+            f"({'; '.join(groups)}), so none of them can be told to be its own",
+            definition,
+            copied=True,
+        )
+    looked = "; ".join(shapes.described(part) for part in candidates)
     return _Refused(f"{definition.part} needs {wanted}, and no part of rows holds that ({looked or 'the file has none'})", definition)
+
+
+def _copies(book: zipfile.ZipFile, parts: Iterable[str]) -> dict[str, str]:
+    """Each of `parts` that has a byte-for-byte copy among them, with the lowest-numbered of its copies.
+
+    The zip's checksum and size pick out the parts that could be copies; only those are read, a
+    piece at a time.
+    """
+    entries = {item.filename: item for item in book.infolist()}
+    alike: dict[tuple[int, int], list[str]] = {}
+    for part in sorted(parts, key=_copy_order):
+        alike.setdefault((entries[part].CRC, entries[part].file_size), []).append(part)
+    copies: dict[str, str] = {}
+    for same in alike.values():
+        if len(same) < 2:
+            continue
+        by_content: dict[bytes, list[str]] = {}
+        for part in same:
+            digest = hashlib.sha256()
+            with book.open(part) as stream:
+                for piece in iter(lambda: stream.read(_COPY_CHUNK), b""):
+                    digest.update(piece)
+            by_content.setdefault(digest.digest(), []).append(part)
+        for group in by_content.values():
+            if len(group) > 1:
+                copies.update(dict.fromkeys(group, group[0]))
+    return copies
 
 
 def _count_rows(book: zipfile.ZipFile, part: str) -> tuple[int, frozenset[int]]:
@@ -775,3 +844,8 @@ def _numbered_rows(definition: str) -> str | None:
 def _number_order(name: str) -> tuple[str, int, str]:
     found = re.search(r"(\d+)\.xml$", name)
     return (posixpath.dirname(name), int(found.group(1)) if found else -1, name)
+
+
+def _copy_order(name: str) -> tuple[bool, tuple[str, int, str]]:
+    """Parts named like parts of rows first, in number order: the first of a set of copies is the lowest-numbered."""
+    return (not _is_records_part(name), _number_order(name))

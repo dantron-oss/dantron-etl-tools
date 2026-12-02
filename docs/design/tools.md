@@ -473,6 +473,25 @@ The repaired copy is written beside its target, checked (the same entries in the
 one but the edited ones with the same checksum and size, and every cache now on rows of its own),
 and only then renamed into place.
 
+### Parts of rows that are copies of one another
+
+0.20.4 matched a cache to a part of rows by its shape: as many rows as the cache says, one value
+per field. In the files where openpyxl wrote the first cache's rows into every part, each part is a
+byte-for-byte copy of the first. A later cache with the same number of rows and fields as the first
+fitted its copy, was relinked to it, and its pivot showed the first cache's figures. Nothing in a
+copy says which cache it belongs to, so its shape cannot be trusted.
+
+So when two or more parts of rows hold the same bytes, only the lowest-numbered of them may be
+matched, and only to the cache numbered like it, if it fits. Any other cache that only a copy fits
+has no rows that can be told to be its own. Without `--rebuild-on-open` the file is refused, naming
+the copies, and listed as "cannot be repaired without --rebuild-on-open" when every such cache reads
+a tab of the workbook. With the flag, those caches are rebuilt from their tabs.
+
+Two caches can truly hold the same rows: the same range, the same fields. They are refused or
+rebuilt the same way. That is safe: rebuilding from the tab gives the same rows. The parts that
+might be copies are picked out by the zip's checksum and size, and only those are read and compared
+in full. A file whose parts of rows all differ is repaired exactly as 0.20.4 repaired it.
+
 ### Rebuilding a cache whose rows are gone
 
 Some files are past relinking. openpyxl's save wrote the first cache's rows into every part of rows,

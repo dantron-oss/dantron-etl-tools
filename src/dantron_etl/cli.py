@@ -233,6 +233,10 @@ def _parser() -> argparse.ArgumentParser:
         "without a spreadsheet sees those. A cache reading another workbook or a connection cannot be\n"
         "rebuilt this way, and a file where a cache's rows could be in two places is still refused.\n"
         "With --check it lists what it would do and changes nothing.\n\n"
+        "Parts of rows that are byte-for-byte copies of one another cannot show which cache each\n"
+        "belongs to. Only the lowest-numbered copy is matched, and only to the cache of its number;\n"
+        "any other cache whose rows are such a copy is reported as 'cannot be repaired without\n"
+        "--rebuild-on-open'.\n\n"
         "A folder is searched for .xlsx and .xlsm files, in its subfolders too. A copy written to --out\n"
         "keeps its name, and its subfolder below the folder named.\n\n"
         "Exits with 0 when no workbook is affected (with --check) or every one was repaired, 1 when one\n"
@@ -827,7 +831,7 @@ def _repair_pivots(arguments: argparse.Namespace) -> int:
         print(f"No .xlsx or .xlsm file found in {', '.join(arguments.paths)}")
         return 0
 
-    unreadable = cannot = 0
+    unreadable = cannot = needs_flag = 0
     affected: list[tuple[Diagnosis, Path]] = []
     for path, name in found:
         try:
@@ -841,21 +845,26 @@ def _repair_pivots(arguments: argparse.Namespace) -> int:
         if diagnosis.refusal is None:
             print(f"{path}: pivot caches link to rows not their own")
             affected.append((diagnosis, name))
+        elif diagnosis.needs_rebuild_on_open:
+            print(f"{path}: pivot caches link to rows not their own, and it cannot be repaired without --rebuild-on-open: {diagnosis.refusal}")
+            needs_flag += 1
         else:
             print(f"{path}: pivot caches link to rows not their own, and it cannot be repaired: {diagnosis.refusal}")
             cannot += 1
         for cache in diagnosis.caches:
             print(f"  {cache.describe()}")
 
-    fine = len(found) - unreadable - cannot - len(affected)
+    fine = len(found) - unreadable - cannot - needs_flag - len(affected)
     counts = [f"{fine} fine", f"{cannot} cannot be repaired", f"{unreadable} not readable"]
+    if needs_flag:
+        counts.append(f"{needs_flag} cannot be repaired without --rebuild-on-open")
     rebuilding = sum(1 for diagnosis, _ in affected if diagnosis.rebuilds)
     if arguments.check:
         by_rebuilding = f" ({rebuilding} of them by rebuilding caches on open)" if arguments.rebuild_on_open else ""
         print(f"Looked at {len(found)} workbook(s): {len(affected)} to repair{by_rebuilding}, " + ", ".join(counts))
         if rebuilding:
             print(_REBUILT_NOTE)
-        return 2 if unreadable else 1 if affected or cannot else 0
+        return 2 if unreadable else 1 if affected or cannot or needs_flag else 0
 
     repaired = rebuilt = 0
     for diagnosis, target in _repair_targets(affected, arguments):
@@ -879,11 +888,13 @@ def _repair_pivots(arguments: argparse.Namespace) -> int:
                 if done is not None:
                     print(f"  {done}")
     counts[1] = f"{cannot} not repaired"
+    if needs_flag:
+        counts[3] = f"{needs_flag} not repaired without --rebuild-on-open"
     by_rebuilding = f" ({rebuilt} of them by rebuilding caches on open)" if arguments.rebuild_on_open else ""
     print(f"Looked at {len(found)} workbook(s): {repaired} repaired{by_rebuilding}, " + ", ".join(counts))
     if rebuilt:
         print(_REBUILT_NOTE)
-    return 2 if unreadable else 1 if cannot else 0
+    return 2 if unreadable else 1 if cannot or needs_flag else 0
 
 
 _REBUILT_NOTE = (

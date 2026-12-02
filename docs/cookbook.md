@@ -794,3 +794,9 @@ reads the file without a spreadsheet, such as a script or a later step, sees tho
 one in Excel and save it before anything else reads it. A cache that reads another workbook or a
 connection cannot be rebuilt this way, and a file where a cache's rows could be in two places is
 still refused: those are named and left alone.
+
+A part of rows that is a byte-for-byte copy of another cannot show which cache it belongs to, so
+it is matched only to the cache of its own number. A file where another cache's only rows are such
+a copy is listed as "cannot be repaired without --rebuild-on-open". Before 0.20.5 such a cache could
+be relinked to the copy and show another cache's figures, so run `--check` again over files
+repaired with 0.20.4: any it lists that way need `--rebuild-on-open`.

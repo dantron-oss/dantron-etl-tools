@@ -375,6 +375,11 @@ without a spreadsheet sees those. A cache reading another workbook or a connecti
 rebuilt this way, and a file where a cache's rows could be in two places is still refused.
 With --check it lists what it would do and changes nothing.
 
+Parts of rows that are byte-for-byte copies of one another cannot show which cache each
+belongs to. Only the lowest-numbered copy is matched, and only to the cache of its number;
+any other cache whose rows are such a copy is reported as 'cannot be repaired without
+--rebuild-on-open'.
+
 A folder is searched for .xlsx and .xlsm files, in its subfolders too. A copy written to --out
 keeps its name, and its subfolder below the folder named.
 

@@ -11,6 +11,13 @@ The rules pinned here, each with its mirror:
   says, each with one value per field it holds. A field the spreadsheet derives (databaseField="0",
   a date grouping) holds no value. Its mirror: a part with the right number of rows but the wrong
   number of values does not fit.
+- Parts of rows with the same bytes say nothing about which cache they belong to: only the
+  lowest-numbered of them may be matched, and only to the cache of its number. Any other cache
+  only a copy fits is refused, "cannot be repaired without --rebuild-on-open", and rebuilt with the
+  flag. That covers a later cache whose shape matches the first's, and two caches that truly hold
+  the same rows. Its mirror: parts of one checksum and size but other bytes are not copies, a copy
+  under another name is still one, and a file whose parts all differ is repaired byte for byte as
+  0.20.4 repaired it.
 - When the numbering does not fit, the one part that does is used. Its mirror: when two parts fit,
   or none does, the file is refused, named, and left byte for byte as it was. A cache that links,
   alone, to rows that fit while the part numbered like it fits too is refused as well.
@@ -49,6 +56,7 @@ A: four caches, all four parts the same; shape B: two caches, no part fits the s
   still linked to. Read back in openpyxl, every rebuilt file loads, each rebuilt cache with no rows.
 """
 
+import copy
 import io
 import os
 import re
@@ -1012,7 +1020,8 @@ def ambiguous(tmp_path: Path, kind: str) -> tuple[Path, str]:
     broken = saved_by_openpyxl(tmp_path, caches, "ambiguous.xlsx")
     if kind == "two parts that both fit":
         path = renamed_rows(broken, {1: 7, 2: 8, 3: 9}, link_all_to=7)
-        rezip(path, {_RECORDS.format(9): parts_of(path)[_RECORDS.format(7)]})
+        third = parts_of(path)[_DEFINITION.format(3)].replace(b'recordCount="4"', b'recordCount="99"')
+        rezip(path, {_DEFINITION.format(3): third})
         return path, "each hold that; cannot tell which is its own"
     # The second part of rows removed, and the third cache asking for more rows than its part holds.
     third = parts_of(broken)[_DEFINITION.format(3)].replace(b'recordCount="4"', b'recordCount="99"')
@@ -1076,3 +1085,139 @@ class TestCheckOfARebuiltCopy:
             repair_pivots.repair(diagnosis, path)
         assert path.read_bytes() == before
         assert [item.name for item in tmp_path.iterdir() if item.name.startswith(".")] == []
+
+
+# ---------------------------------------------------------------------------
+# Parts of rows that are byte-for-byte copies of one another
+# ---------------------------------------------------------------------------
+
+# The second cache reads another tab but has as many rows and fields as the first, so a copy of the
+# first cache's rows fits it. 0.20.4 relinked it there, and its pivot showed the first cache's figures.
+COINCIDING = [Cache("North", 12), Cache("South", 12), Cache("South", 7), Cache("North", 3)]
+
+
+def copied_rows(tmp_path: Path, caches: list[Cache], *, all_to_first: bool = False, name: str = "copies.xlsx") -> Path:
+    """A correct workbook whose every part of rows is replaced by a copy of the first, each cache linked to its own number or to the first."""
+    good = build(tmp_path / f"good_{name}", caches)
+    parts = parts_of(good)
+    changes: dict[str, bytes | None] = {_RECORDS.format(k): parts[_RECORDS.format(1)] for k in range(2, len(caches) + 1)}
+    if all_to_first:
+        changes.update({rels(k): parts[rels(1)] for k in range(2, len(caches) + 1)})
+    return rezip(good, changes, tmp_path / name)
+
+
+class TestCopiesOfRows:
+    @pytest.mark.parametrize("all_to_first", [False, True], ids=["each linked to its number", "all linked to the first"])
+    def test_a_copy_that_fits_another_cache_is_refused_without_the_flag(
+        self, all_to_first: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        path = copied_rows(tmp_path, COINCIDING, all_to_first=all_to_first)
+        before = path.read_bytes()
+        diagnosis = diagnose(path)
+        assert diagnosis.needs_rebuild_on_open and not diagnosis.edits
+        assert [cache.own for cache in diagnosis.caches] == [_RECORDS.format(1), None, None, None]
+        copies = " and ".join(_RECORDS.format(k) for k in range(1, 5))
+        assert f"{_DEFINITION.format(2)} needs 12 rows of 4 values, and the parts that hold that are byte-for-byte copies of one another ({copies})" in diagnosis.refusal
+        rebuildable = " and ".join(_DEFINITION.format(k) for k in (2, 3, 4))
+        assert diagnosis.refusal.endswith(f"--rebuild-on-open can rebuild {rebuildable} from their tabs")
+        assert call(["repair-pivots", "--check", str(path)]) == 1
+        printed = capsys.readouterr().out
+        assert "it cannot be repaired without --rebuild-on-open:" in printed
+        assert "Looked at 1 workbook(s): 0 to repair, 0 fine, 0 cannot be repaired, 0 not readable, 1 cannot be repaired without --rebuild-on-open" in printed
+        assert call(["repair-pivots", str(path), "--in-place"]) == 1
+        assert "1 not repaired without --rebuild-on-open" in capsys.readouterr().out
+        assert path.read_bytes() == before
+
+    @pytest.mark.parametrize("all_to_first", [False, True], ids=["each linked to its number", "all linked to the first"])
+    def test_with_the_flag_the_first_keeps_its_rows_and_the_others_are_rebuilt(
+        self, all_to_first: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        path = copied_rows(tmp_path, COINCIDING, all_to_first=all_to_first)
+        original = parts_of(path)
+        assert call(["repair-pivots", str(path), "--in-place", "--rebuild-on-open"]) == 0
+        printed = capsys.readouterr().out
+        assert "relinked" not in printed
+        assert f"{_DEFINITION.format(2)}: set to rebuild from 'South'!A1:D13 when the file is opened" in printed
+        assert linked_rows(path) == {_DEFINITION.format(1): _RECORDS.format(1)}
+        assert_rebuilt(path, original, {2, 3, 4})
+        assert_reads_back(path, COINCIDING, {2, 3, 4})
+        assert call(["repair-pivots", "--check", str(path)]) == 0
+
+    def test_two_caches_that_truly_hold_the_same_rows_are_refused_then_rebuilt(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        # Same tab, same range, same fields, the same bytes of rows, each linked to its own part.
+        caches = [Cache("North", 6), Cache("North", 6)]
+        path = copied_rows(tmp_path, caches)
+        before = path.read_bytes()
+        assert call(["repair-pivots", "--check", str(path)]) == 1
+        assert "cannot be repaired without --rebuild-on-open" in capsys.readouterr().out
+        assert path.read_bytes() == before
+        original = parts_of(path)
+        assert call(["repair-pivots", str(path), "--in-place", "--rebuild-on-open"]) == 0
+        assert f"{_DEFINITION.format(2)}: set to rebuild from 'North'!A1:D7 when the file is opened" in capsys.readouterr().out
+        assert linked_rows(path) == {_DEFINITION.format(1): _RECORDS.format(1)}
+        assert _RECORDS.format(2) not in parts_of(path), "the copy only the rebuilt cache read is left out"
+        assert_rebuilt(path, original, {2})
+        assert_reads_back(path, caches, {2})
+
+    def test_only_the_lowest_numbered_copy_is_matched_and_only_to_the_cache_of_its_number(self, tmp_path: Path) -> None:
+        # The copies are the second and third parts; the first part is the first cache's own.
+        caches = [Cache("North", 5), Cache("South", 12), Cache("South", 12)]
+        good = build(tmp_path / "good.xlsx", caches)
+        path = rezip(good, {_RECORDS.format(3): parts_of(good)[_RECORDS.format(2)]}, tmp_path / "copies.xlsx")
+        diagnosis = diagnose(path)
+        assert [cache.own for cache in diagnosis.caches] == [_RECORDS.format(1), _RECORDS.format(2), None]
+        assert diagnosis.needs_rebuild_on_open
+        assert f"({_RECORDS.format(2)} and {_RECORDS.format(3)})" in diagnosis.refusal
+        # The mirror: the third cache's copy is not matched to the second cache either, when the second links to it.
+        crossed = rezip(path, {rels(2): parts_of(path)[rels(3)]}, tmp_path / "crossed.xlsx")
+        assert diagnose(crossed).caches[1].own == _RECORDS.format(2)
+
+    def test_a_copy_whose_cache_reads_outside_the_file_is_refused_without_naming_the_flag(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        path = with_source(copied_rows(tmp_path, [Cache("North", 6), Cache("North", 6)]), 2, b'<cacheSource type="external" connectionId="1"/>')
+        diagnosis = diagnose(path)
+        assert diagnosis.refusal is not None and not diagnosis.needs_rebuild_on_open
+        assert "--rebuild-on-open can" not in diagnosis.refusal
+        assert call(["repair-pivots", "--check", str(path)]) == 1
+        assert "0 fine, 1 cannot be repaired, 0 not readable\n" in capsys.readouterr().out
+
+    def test_a_copy_under_another_name_is_still_a_copy(self, tmp_path: Path) -> None:
+        # The second cache links to a part named unlike a part of rows, holding the first cache's rows.
+        path = copied_rows(tmp_path, COINCIDING[:2])
+        parts = parts_of(path)
+        other = "xl/pivotCache/otherRows.xml"
+        types = parts["[Content_Types].xml"].replace(_RECORDS.format(2).encode(), other.encode())
+        rezip(path, {_RECORDS.format(2): None, other: parts[_RECORDS.format(2)], rels(2): parts[rels(2)].replace(b"pivotCacheRecords2.xml", b"otherRows.xml"), "[Content_Types].xml": types})
+        diagnosis = diagnose(path)
+        assert diagnosis.needs_rebuild_on_open, diagnosis.refusal
+        assert f"({_RECORDS.format(1)} and {other})" in (diagnosis.refusal or "")
+        assert diagnosis.caches[0].own == _RECORDS.format(1), "the part numbered like the first cache stays its own"
+
+    def test_parts_of_one_checksum_and_size_are_copies_only_when_their_bytes_are(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Every entry made to look alike by checksum and size: the bytes still tell the distinct ones apart.
+        path = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 12)])
+        real = zipfile.ZipFile.infolist
+
+        def alike(self: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+            entries = [copy.copy(item) for item in real(self)]
+            for item in entries:
+                item.CRC, item.file_size = 0, 0
+            return entries
+
+        monkeypatch.setattr(zipfile.ZipFile, "infolist", alike)
+        diagnosis = diagnose(path)
+        assert diagnosis.refusal is None and [cache.own for cache in diagnosis.caches] == [_RECORDS.format(1), _RECORDS.format(2)]
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_distinct_rows_are_relinked_exactly_as_before(self, shape: str, tmp_path: Path) -> None:
+        # Each wrong link's Target renumbered, and nothing else in the file changed, byte for byte.
+        caches = SHAPES[shape]
+        path = saved_by_openpyxl(tmp_path, caches)
+        original = parts_of(path)
+        with zipfile.ZipFile(path) as book:
+            assert repair_pivots._Shapes(book, set(original)).copies == {}
+        assert call(["repair-pivots", str(path), "--in-place"]) == 0
+        expected = dict(original)
+        for k, cache in enumerate(caches, 1):
+            if cache.save_data and k > 1:
+                expected[rels(k)] = original[rels(k)].replace(b"pivotCacheRecords1.xml", f"pivotCacheRecords{k}.xml".encode())
+        assert parts_of(path) == expected
