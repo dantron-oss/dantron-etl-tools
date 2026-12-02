@@ -1028,19 +1028,15 @@ def _sums_from(
             total=0,
         )
     rows = table.written[picked].with_row_index("__row")
-    unusable = rows.filter(
-        pl.any_horizontal(
-            [pl.col(key).is_null() for key in keys]
-            + [pl.col(key).str.contains(_CRITERIA_MARKS) for key in keys if table.written.schema[key] == pl.String]
-        )
-    )
+    unusable = rows.filter(pl.any_horizontal([pl.col(key).is_null() for key in keys]))
     if unusable.height:
         raise DataError(
-            f"write_excel cannot match {', '.join(keys)} for 'sum_from' on tab {table.sheet!r}: an empty key, or one with "
-            f"* ? ~ or a leading < > =, which a spreadsheet reads as a pattern or a comparison",
+            f"write_excel cannot match {', '.join(keys)} for 'sum_from' on tab {table.sheet!r}: an empty key, which a "
+            f"spreadsheet does not match as the flow does",
             offending=unusable.drop("__row"),
             total=len(picked),
         )
+    exactly = {key: _exact_criterion(rows[key]) for key in keys if table.written.schema[key] == pl.String}
 
     def folded(frame: pl.DataFrame) -> pl.DataFrame:
         return frame.with_columns(pl.col(key).str.to_lowercase() for key in keys if frame.schema[key] == pl.String)
@@ -1068,10 +1064,28 @@ def _sums_from(
 
     texts = []
     for index in picked:
-        criteria = ",".join(f"{span(there)},{table.letter(here)}{table.row(index)}" for here, there in zip(keys, other_keys, strict=True))
+        criteria = ",".join(
+            f"{span(there)},{exactly.get(here, '{}').format(f'{table.letter(here)}{table.row(index)}')}"
+            for here, there in zip(keys, other_keys, strict=True)
+        )
         function = "AVERAGEIFS" if kind == "average_from" else "SUMIFS"
         texts.append(f"{function}({span(source['column'])},{criteria})")
     return texts, results
+
+
+def _exact_criterion(keys: pl.Series) -> str:
+    """How a text key's cell is written as a SUMIFS criterion so it matches only itself, with {} for the cell.
+
+    A spreadsheet reads * and ? as wildcards, ~ as their escape, and a leading < > = as a comparison.
+    When a key holds a wildcard or ~, each is escaped with ~; when one starts with < > =, "=" goes in
+    front. A key column holding neither is written as the cell alone, as before.
+    """
+    template = "{}"
+    if keys.str.contains(r"[*?~]").any():
+        template = f'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({template},"~","~~"),"*","~*"),"?","~?")'
+    if keys.str.contains(r"^[<>=]").any():
+        template = f'"="&{template}'
+    return template
 
 
 def _lookup(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[str], pl.Series]:

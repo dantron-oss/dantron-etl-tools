@@ -609,8 +609,9 @@ class WriteExcel:
                 "'clear', a merged range, a template table or a pivot. A 'table' over a template filter is refused too.",
                 "The workbook is read and written again, which loses some things a tab can hold: text boxes and shapes, "
                 "form controls, sparklines and other newer features kept in an extension, pictures in the header or "
-                "footer, a background picture, switched-off error warnings, and formulas that spill. A tab to fill "
-                "holding one is refused, naming it. The printer's own settings are not kept; the page setup is.",
+                "footer, a background picture, switched-off error warnings, a sort saved on the tab (saved_sort), and "
+                "formulas that spill. A tab to fill holding one is refused, naming it. A sort saved inside the tab's "
+                "filter dropdowns is kept. The printer's own settings are not kept; the page setup is.",
                 "'accept_template_losses' lists, by name, the kinds of content a filled tab may lose, such as "
                 "[threaded_comments]. Each refusal gives the name to list. A kind listed is dropped instead of refused, "
                 "and the run's note says what was dropped from which tab. A kind not listed is still refused. A formula "
@@ -777,9 +778,9 @@ class WriteExcel:
                 "refused, since a spreadsheet's LEFT refuses it. So is text a spreadsheet reads or counts "
                 "differently: _x0041_ it reads as one character, and under len, left or right a "
                 "character past U+FFFF, such as an emoji, it counts as two.",
-                "'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? "
-                "~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key "
-                "with no match gives 0.",
+                "'sum_from' matches text ignoring capitals, as a spreadsheet does. A key with * ? or ~, "
+                "or one starting with < > =, still matches only itself: the formula escapes it, as "
+                "\"=\"&SUBSTITUTE(...). An empty key is refused. A key with no match gives 0.",
                 "Formulas come only from the pipeline file. Text in the rows starting with '=' stays "
                 "text.",
                 "A rule fills one 'column', several 'columns', or every column of a 'column_type', such as "
@@ -1240,28 +1241,25 @@ def _execute(inputs: Ports, config: Mapping[str, Any]) -> Ports:
                 continue
             files.append((planned.path, SKIPPED))
             continue
-        errors = _write_workbook(config, planned, inputs)
+        errors, dropped = _write_workbook(config, planned, inputs)
         if errors:
             notes[_errors_note(config["template_formula_errors"], errors)] = None
-        notes.update(dict.fromkeys(_dropped_notes(config, planned)))
+        notes.update(dict.fromkeys(dropped))
         files.append((planned.path, WRITTEN))
     return Ports({WRITTEN_PORT: receipt(files)}, notes=list(notes))
 
 
-def _dropped_notes(config: Mapping[str, Any], book: Book) -> list[str]:
-    """One note for each filled tab of a written workbook that lost what 'accept_template_losses' allows: what it lost."""
+def _dropped_notes(config: Mapping[str, Any], book: Book, view: TemplateView | None) -> list[str]:
+    """One note for each filled tab of a workbook that loses what 'accept_template_losses' allows: what it loses."""
     accepted = config.get(ACCEPT_TEMPLATE_LOSSES)
     filled = [tab.sheet for tab in book.tabs if is_fill(tab.entry) and not _left_out(tab)]
-    if not accepted or not filled:
+    if not accepted or not filled or view is None:
         return []
     notes = []
-    with template_view(config["template"]) as view:
-        for sheet in filled:
-            dropped = dropped_losses(view, sheet, accepted)
-            if dropped:
-                notes.append(
-                    f"write_excel dropped from template tab {sheet!r}, as {ACCEPT_TEMPLATE_LOSSES!r} allows: {'; '.join(dropped)}"
-                )
+    for sheet in filled:
+        dropped = dropped_losses(view, sheet, accepted)
+        if dropped:
+            notes.append(f"write_excel dropped from template tab {sheet!r}, as {ACCEPT_TEMPLATE_LOSSES!r} allows: {'; '.join(dropped)}")
     return notes
 
 
@@ -1618,21 +1616,25 @@ def _how_to_fit_a_cell(name: str, too_long: pl.Series) -> str:
     return f"Round it with round([{name}], {places}) in a formula step before this one, {as_text}"
 
 
-def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> dict[str, int]:
+def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> tuple[dict[str, int], list[str]]:
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path.
 
-    Returns, by template tab, how many formula errors 'template_formula_errors' kept or blanked."""
+    Returns, by template tab, how many formula errors 'template_formula_errors' kept or blanked, and a
+    note for each filled tab that loses what 'accept_template_losses' allows."""
     if config.get(STREAMING):
         tabs = [tab for tab in book.tabs if not _left_out(tab)]
         write_streamed(config, book, [tab for tab in tabs if tab.entry.get("first")] + [tab for tab in tabs if not tab.entry.get("first")], MAX_DATA_ROWS)
-        return {}
-    with _template_view(config) as view:
-        figures = _checked_template(config, book, view, ()) if view is not None else {}
-    formulas = _formulas_of(book, inputs, figures)
+        return {}, []
     saved_values: dict[str, dict[str, Any]] = {}
     errors: dict[str, int] = {}
     filled = _filled(book.tabs)
     with opened_once(book.path, config["template"], rich_text=bool(filled)) as workbook:
+        # Checked on the template just opened, before a cell of it changes, so it is read from the file once.
+        # Why: docs/design/tools.md#filling-a-template-tab
+        with _template_view(config, workbook) as view:
+            figures = _checked_template(config, book, view, ()) if view is not None else {}
+            dropped = _dropped_notes(config, book, view)
+        formulas = _formulas_of(book, inputs, figures)
         template_names = list(workbook.sheetnames) if config["template"] is not None else []
         refuse_names_in_use(workbook, _named_tabs(book.tabs), filled)
         firsts = []
@@ -1672,7 +1674,7 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> dic
         for position, worksheet in enumerate(firsts):
             workbook.move_sheet(worksheet, offset=position - workbook.index(worksheet))
         save_stable(workbook, book.path, template=config["template"], saved_values=saved_values, access=config)
-    return errors
+    return errors, dropped
 
 
 def _errors_note(handling: str, errors: Mapping[str, int]) -> str:
@@ -1689,12 +1691,14 @@ def _filled(tabs: Sequence[Tab]) -> frozenset[str]:
     return frozenset(tab.sheet for tab in tabs if is_fill(tab.entry))
 
 
-def _template_view(config: Mapping[str, Any]) -> AbstractContextManager[TemplateView | None]:
-    """The template, read for the checks, when a tab fills it in place or a ref names one of its cells; else None."""
+def _template_view(config: Mapping[str, Any], book: Any = None) -> AbstractContextManager[TemplateView | None]:
+    """The template, read for the checks, when a tab fills it in place or a ref names one of its cells; else None.
+
+    `book` is the template already open and not yet changed, read instead of opening the file again."""
     template = config["template"]
     if template is None or not (_filled_entries(config) or template_cell_refs(_table_specs(config))):
         return nullcontext(None)
-    return template_view(template)
+    return template_view(template, book)
 
 
 def _filled_entries(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:
