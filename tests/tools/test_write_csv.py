@@ -589,7 +589,7 @@ class TestWriteCsvInTheCatalog:
         template = WriteCsv().config_template()
 
         assert set(template) == {
-            "path", "delimiter", "overwrite", "allow_empty", "file_name_from", "clear_matching_files", "permissions",
+            "path", "delimiter", "overwrite", "allow_empty", "file_name_from", "clear_matching_files", "except_matching", "permissions",
             "aws_profile", "s3_encryption", "s3_kms_key_id",
         }
         assert template["allow_empty"].default is False

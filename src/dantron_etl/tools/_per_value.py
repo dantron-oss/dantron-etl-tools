@@ -17,12 +17,26 @@ from typing import Any, Final
 
 import polars as pl
 
-from ..authoring import ConfigError, DataError, require_columns
+from ..authoring import ConfigError, ConfigField, DataError, require_columns
 from ._files import LOCK_FILE_START
 from ._storage import delete_objects, is_remote, objects_in_folder
 
 FILE_NAME_FROM: Final[str] = "file_name_from"
 CLEAR_MATCHING_FILES: Final[str] = "clear_matching_files"
+EXCEPT_MATCHING: Final[str] = "except_matching"
+
+#: The note each writer's help gives 'except_matching'.
+EXCEPT_MATCHING_NOTE: Final[str] = (
+    "except_matching lists file names in the folder that fit 'path' but belong to someone else, such as "
+    "['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never "
+    "removed by clear_matching_files. A value that would give such a name is refused before anything is "
+    "written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals."
+)
+#: The field help each writer gives 'except_matching'.
+EXCEPT_MATCHING_HELP: Final[str] = (
+    "Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such "
+    "as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx']."
+)
 
 #: Characters no file name may hold on the computers a file is sent to: folder separators, the ones
 #: Windows refuses, and control characters.
@@ -56,6 +70,106 @@ def check_path(tool: str, path: str, column: str | None) -> None:
             f"with '{FILE_NAME_FROM}', {tool}'s path must hold one '*' in the file name, standing for each "
             f"value of column {column!r}, such as 'out/regions/*.xlsx'; got '{path}'"
         )
+
+
+def except_matching_field() -> ConfigField:
+    """The 'except_matching' setting, the same on every writer that writes one file per value."""
+    return ConfigField(
+        type="array",
+        description="With 'file_name_from': file names that fit 'path' but are not this step's, such as "
+        "['report_*_backup.xlsx']. They are never counted as left over and never removed. Left out, every "
+        "file that fits 'path' is this step's.",
+        items=ConfigField(type="string", description="A file name, with at most one '*'.", non_empty=True),
+    )
+
+
+def check_except_matching(tool: str, path: str, config: Mapping[str, Any]) -> None:
+    """Refuse 'except_matching' entries that cannot work, from the settings alone.
+
+    Each entry is a file name with no folder and at most one '*'. It must fit some name the path's
+    pattern fits, or it would leave out nothing, and it must not fit every one, or the step could
+    write nothing. Without 'file_name_from' the path holds no '*', so there is nothing to leave out.
+    """
+    entries = config.get(EXCEPT_MATCHING)
+    if entries is None:
+        return
+    if config.get(FILE_NAME_FROM) is None:
+        raise ConfigError(
+            f"config field '{EXCEPT_MATCHING}' is only used with '{FILE_NAME_FROM}': it names files that fit the "
+            f"'*' in 'path' but are not this step's, and {tool}'s path '{path}' holds no '*'"
+        )
+    pattern = _pattern_of(path)
+    before, after = (name_key(part) for part in pattern.split("*", 1))
+    for entry in entries:
+        if not entry.strip():
+            raise ConfigError(f"config field '{EXCEPT_MATCHING}' holds a blank entry; give a file name such as 'report_*_backup.xlsx'")
+        if "/" in entry or "\\" in entry:
+            raise ConfigError(
+                f"config field '{EXCEPT_MATCHING}' holds '{entry}', which names a folder. Give a file name only: "
+                f"the files it leaves out are in the folder of 'path'"
+            )
+        if entry.count("*") > 1 or any(mark in entry for mark in "?["):
+            raise ConfigError(
+                f"config field '{EXCEPT_MATCHING}' holds '{entry}'; an entry may hold at most one '*' and no other "
+                f"wildcard, such as 'report_*_backup.xlsx'"
+            )
+        if "*" not in entry:
+            if not _name_fits(pattern, entry):
+                raise ConfigError(
+                    f"config field '{EXCEPT_MATCHING}' holds '{entry}', which does not fit '{pattern}', the files "
+                    f"{tool} writes, so it would leave out nothing. Give a name that fits '{pattern}'"
+                )
+            continue
+        first, last = (name_key(part) for part in entry.split("*", 1))
+        overlaps = (before.startswith(first) or first.startswith(before)) and (after.endswith(last) or last.endswith(after))
+        if not overlaps:
+            raise ConfigError(
+                f"config field '{EXCEPT_MATCHING}' holds '{entry}', which no name fitting '{pattern}', the files "
+                f"{tool} writes, can fit, so it would leave out nothing. Give a pattern that fits some of them, "
+                f"such as '{pattern.replace('*', '*_backup', 1)}'"
+            )
+        if before.startswith(first) and after.endswith(last):
+            raise ConfigError(
+                f"config field '{EXCEPT_MATCHING}' holds '{entry}', which every name fitting '{pattern}' fits, so "
+                f"{tool} could write no file at all. Give a narrower pattern, or change 'path'"
+            )
+
+
+def excepted(entries: Sequence[str] | None, name: str) -> str | None:
+    """The first 'except_matching' entry a file name fits, ignoring capitals, or None."""
+    for entry in entries or ():
+        if "*" in entry:
+            if _name_fits(entry, name):
+                return entry
+        elif name_key(entry) == name_key(name):
+            return entry
+    return None
+
+
+def _pattern_of(path: str) -> str:
+    """The file name part of ``path``, the part that holds the '*'."""
+    return posixpath.basename(path) if is_remote(path) else Path(path).name
+
+
+def _refuse_names_said_not_to_be_ours(tool: str, path: str, written: Sequence[str], config: Mapping[str, Any]) -> None:
+    """Refuse a value whose file name fits an 'except_matching' entry: the step said such a file is not its own."""
+    entries = config.get(EXCEPT_MATCHING)
+    if not entries:
+        return
+    before, after = _pattern_of(path).split("*", 1)
+    clashing = [(name, entry) for name in written if (entry := excepted(entries, name)) is not None]
+    if not clashing:
+        return
+    name, entry = clashing[0]
+    value = name[len(before) : len(name) - len(after)]
+    column = config.get(FILE_NAME_FROM) or FILE_NAME_FROM
+    raise DataError(
+        f"{tool} refuses value {value!r} of column {column!r}: it names the file '{name}', which fits '{entry}' in "
+        f"'{EXCEPT_MATCHING}', so this step would write a file it said is not its own. Nothing was written. Change "
+        f"the value in a step before this one, or the entry in '{EXCEPT_MATCHING}'",
+        offending=pl.DataFrame({column: [name[len(before) : len(name) - len(after)] for name, _ in clashing]}),
+        total=len(written),
+    )
 
 
 def target(path: str, value: str) -> Path:
@@ -157,9 +271,14 @@ def check_folder(
     after other files were already written, and a spreadsheet's lock file, left while someone has a
     workbook open. In storage such as S3, ``config`` holds the sign-in, and the same rules hold for the
     objects directly in the address's folder.
+
+    A file fitting an entry of 'except_matching' in ``config`` is not this step's: it is never counted,
+    and a value that would write one is refused first.
     """
+    config = config or {}
+    _refuse_names_said_not_to_be_ours(tool, path, [found.name for found in written], config)
     if is_remote(path):
-        _check_stored_folder(tool, path, [found.name for found in written], overwrite, clear, config or {})
+        _check_stored_folder(tool, path, [found.name for found in written], overwrite, clear, config)
         return
     folder = Path(path).parent
     if not folder.is_dir():
@@ -167,7 +286,7 @@ def check_folder(
             f"{tool} cannot write to '{path}': the folder '{folder}' does not exist. Create the folder first, "
             f"or change config field 'path'"
         )
-    present = matching(path)
+    present = matching(path, config.get(EXCEPT_MATCHING))
     odd = sorted(found.name for found in present if found.is_symlink() or not found.is_file())
     if odd:
         raise ConfigError(
@@ -203,7 +322,8 @@ def _check_stored_folder(tool: str, path: str, written: Sequence[str], overwrite
     """check_folder for an address in storage: the same refusals, in the same words, for the objects in its folder."""
     folder, pattern = posixpath.split(path)
     stored = [posixpath.basename(found.key) for found in objects_in_folder(tool, path, config)]
-    present = [name for name in stored if _name_fits(pattern, name)]
+    entries = config.get(EXCEPT_MATCHING)
+    present = [name for name in stored if _name_fits(pattern, name) and excepted(entries, name) is None]
     wanted = {name_key(LOCK_FILE_START + name) for name in [*present, *written]}
     wanted |= {name_key(LOCK_FILE_START + name[2:]) for name in [*present, *written]}
     locked = sorted(name for name in stored if name.startswith(LOCK_FILE_START) and name_key(name) in wanted)
@@ -248,39 +368,54 @@ def _lock_files(folder: Path, names: Sequence[str]) -> list[str]:
     )
 
 
-def fits(path: str, file: str) -> bool:
-    """Whether ``file`` is in the path's folder and its name fits the path's pattern, ignoring capitals."""
+def fits(path: str, file: str, entries: Sequence[str] | None = None) -> bool:
+    """Whether ``file`` is in the path's folder and its name fits the path's pattern, ignoring capitals.
+
+    A name fitting one of ``entries``, the step's 'except_matching', does not count: it is not the step's.
+    """
     if is_remote(path) or is_remote(file):
         same_folder = posixpath.dirname(path) == posixpath.dirname(file)
-        return same_folder and _name_fits(posixpath.basename(path), posixpath.basename(file))
+        shown = posixpath.basename(file)
+        return same_folder and _name_fits(posixpath.basename(path), shown) and excepted(entries, shown) is None
     before, after = (name_key(part) for part in Path(path).name.split("*", 1))
     name = name_key(Path(file).name)
     return (
-        Path(file).parent.resolve() == Path(path).parent.resolve()
+        excepted(entries, Path(file).name) is None
+        and Path(file).parent.resolve() == Path(path).parent.resolve()
         and name.startswith(before)
         and name.endswith(after)
         and len(name) > len(before) + len(after)
     )
 
 
-def matching(path: str) -> list[Path]:
-    """Everything in the path's folder whose name fits its pattern: files, and any folder or link to refuse."""
+def matching(path: str, entries: Sequence[str] | None = None) -> list[Path]:
+    """Everything in the path's folder whose name fits its pattern: files, and any folder or link to refuse.
+
+    A name fitting one of ``entries``, the step's 'except_matching', is left out: it is not the step's.
+    """
     folder = Path(path).parent
     if not folder.is_dir():
         return []
-    return sorted(found for found in folder.iterdir() if fits(path, str(found)))
+    return sorted(found for found in folder.iterdir() if fits(path, str(found), entries))
 
 
 def clear(path: str, config: Mapping[str, Any] | None = None, tool: str = "the step") -> None:
     """Remove every file matching the path's pattern. Called only after every check has passed.
 
     In storage such as S3, ``config`` holds the sign-in, and every matching object in the folder is removed.
+    A file fitting an entry of 'except_matching' is left where it is.
     """
+    entries = (config or {}).get(EXCEPT_MATCHING)
     if is_remote(path):
         pattern = posixpath.basename(path)
         stored = objects_in_folder(tool, path, config or {})
-        delete_objects(tool, path, [found.key for found in stored if _name_fits(pattern, posixpath.basename(found.key))], config or {})
+        ours = [
+            found.key
+            for found in stored
+            if _name_fits(pattern, posixpath.basename(found.key)) and excepted(entries, posixpath.basename(found.key)) is None
+        ]
+        delete_objects(tool, path, ours, config or {})
         return
-    for found in matching(path):
+    for found in matching(path, entries):
         if found.is_file() and not found.is_symlink():
             found.unlink()

@@ -12,7 +12,7 @@ The rules pinned here, each with its mirror:
   whose name is the overflowing tab's, holding another tab, is not refused; no terms row at all is
   not refused.
 - Every other kind that names a table by its port is refused at load when that table's tab has
-  'overflow': sum_from, average_from, lookup, count, sum_of, across, a ref, row_total with 'port',
+  'overflow': sum_from, average_from, count_from, lookup, count, sum_of, across, a ref, row_total with 'port',
   the rates of 'terms', and a rule in a block. Each loads once 'overflow' is taken out.
 - A formula on the overflowing tab itself, of a kind streaming allows ('value'), is not refused.
 """
@@ -110,6 +110,7 @@ _NAMING_THE_TABLE: list[Any] = [
     pytest.param({"column": "amount", "average_from": {"port": "p", "column": "amount", "match": ["partner"]}}, "'average_from'", id="average_from"),
     pytest.param({"column": "amount", "lookup": {"port": "p", "match": "partner", "column": "amount"}}, "'lookup'", id="lookup"),
     pytest.param({"column": "amount", "count": {"port": "p"}}, "'count'", id="count"),
+    pytest.param({"column": "amount", "count_from": {"port": "p", "match": ["partner"]}}, "'count_from'", id="count_from"),
     pytest.param({"column": "amount", "sum_of": {"port": "p", "column": "amount"}}, "'sum_of'", id="sum_of"),
     pytest.param({"column_type": "Float64", "across": {"port": "p", "heading_match": "partner", "sum": "amount"}}, "'across'", id="across"),
     pytest.param(

@@ -7,6 +7,46 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-02
+
+Exact refs and a count in write_excel formulas, writers that share a folder, and dates and times read
+the same way everywhere. Two changes can stop a flow that ran before; see Changed.
+
+### Added
+
+- **write_excel `count_from` counts the rows of another table that match a row's keys.** It writes
+  `=COUNTIFS(...)`, matching and escaping keys as `sum_from` does, with `match` or
+  `match_this`/`match_other`. A row nothing matches gives 0, and so does every row when the other
+  table has no rows.
+- **A one-file-per-value writer can leave other files alone.** write_csv, write_excel and write_pdf
+  take `except_matching`, a list of file names in the folder that fit the path but are not the step's,
+  such as `['report_*_backup.xlsx']`. They are never counted as left over and never removed by
+  `clear_matching_files`. A value that would give such a name is refused. A pipeline whose other step
+  writes such files now loads.
+
+### Changed
+
+- **Breaking: cast_columns reads text dates and times as read_csv does, and no longer drops a time
+  zone.** Text with `Z` or `+02:00`, a comma fraction, a second of 60 or a single-digit part now stops
+  the run. Before, the zone or the fraction was lost, or the second rolled over, without a word. A
+  Time now reads `10:00:00`, and refuses `10`, which used to read as 10 nanoseconds.
+- **Breaking: a write_excel `sum_from` or `average_from` whose key columns cannot match is refused
+  however many rows the table has.** Before, a table with no rows let it through. Now a missing key
+  column, or keys of different types, is refused on every run, as `count_from`'s are.
+- **A write_excel ref keeps the type of the column it points at.** A Decimal amount times a ref to a
+  Decimal rate is now worked out exactly, where before it was refused as an exact value meeting a
+  float. A ref to a template cell is still a float. An exact result is checked against an exact figure
+  exactly, and saved as held.
+
+### Fixed
+
+- **A declared Datetime reads the forms people write.** With no `format`, `column_types` in read_csv,
+  read_json and get_api refused `2026-11-30`, `2026-11-30 14:05` and even `2026-11-30T14:05:09`;
+  only a value with a fraction of a second was read. They now read all of those, and
+  `2026-11-30T14:05:09.5`. A Time reads `14:05`, `14:05:09` or `14:05:09.5`. A given `format` reads
+  as before.
+- **write_excel `average_from` refusals name `average_from`**, not `sum_from`.
+
 ## [0.20.5] - 2026-12-02
 
 repair-pivots rebuilds caches whose rows are gone, and never relinks a cache to a copy of another's
@@ -1229,7 +1269,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.5...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.5...v0.21.0
 [0.20.5]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.4...v0.20.5
 [0.20.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...v0.20.4
 [0.20.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.2...v0.20.3
