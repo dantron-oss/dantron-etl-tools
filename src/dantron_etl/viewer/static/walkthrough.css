@@ -21,6 +21,14 @@ html, body { height:100%; margin:0; }
 .banner.failed { margin:16px 24px 0; padding:10px 14px; border-radius:10px; background:var(--bad-soft);
   color:var(--bad); font-weight:600; font-size:14px; flex:0 0 auto; }
 
+/* What the run's show_message steps showed: a short block under the figures, scrolled when long. */
+.messages { flex:0 0 auto; max-height:12rem; overflow:auto; margin:16px 24px 0; padding:10px 14px;
+  border:1px solid var(--line); border-radius:10px; background:var(--surface); font-size:13px; }
+.messages h2 { margin:0 0 6px; font-size:13px; font-weight:600; color:var(--muted); }
+.messages .message + .message { margin-top:8px; }
+.messages p { margin:0; font-weight:600; }
+.messages pre { margin:2px 0 0; white-space:pre-wrap; }
+
 /* The run buttons sit in the top bar. What a run is doing is said beside them. */
 .topbar .runbar { margin:0; justify-content:flex-end; gap:8px; }
 .topbar .runbar .progress:empty { display:none; }

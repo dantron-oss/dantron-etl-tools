@@ -1814,3 +1814,29 @@ transaction leave only the second.
 
 **The receipt is one row,** the time and a row count per table. One pass-through port per table would be
 ports nobody wires; a count per table is what someone comparing tonight with last night reads.
+
+## show_message
+
+**The lines are a frame, not a side channel.** The step returns what it shows on a port, `shown`,
+with one text column, `line`. So the lines are kept with the run like any other frame, drawn in the
+step's panel, and read back from the trace for the command to print. Nothing reaches the terminal that
+is not in the saved run. The "... and N more" line and "(no lines)" are rows of `shown` too, so the port
+holds exactly what was printed.
+
+**It is an output tool that writes nothing.** It ends a flow, as a writer does, so a pipeline can end
+in it without being a dead end. But a preview runs it, and a real run does not list it among what it
+writes. The run code knows it by name (`SHOWS_ONLY` in `viewer/messages.py`).
+
+**Printed only when the run finishes.** A run that stops prints what it printed before, and no more.
+Half a run's messages would read like the figures of a whole one. In a chain, each pipeline that
+finished prints its messages at the end, in the chain's order, even when another pipeline failed:
+each of those runs is whole.
+
+**The step id is in the heading, not in the line.** A tool is not told its step's id, so the "more"
+line says "this step's input has every one", and the heading above it names the step.
+
+**A null is refused; empty text is a blank line.** A missing value would print as nothing, and the
+reader would not know a line was missing. Control characters other than tab are taken out of every
+line, so a value cannot move the cursor or recolour the terminal it is printed in.
+
+**Its input port is `rows`,** like every other tool that reads one table.

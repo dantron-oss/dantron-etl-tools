@@ -242,7 +242,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-42 tools, by category:
+43 tools, by category:
 
 | category | tools |
 |---|---|
@@ -252,7 +252,7 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
-| `output` | `land_files`, `package_files`, `post_api`, `publish_tables`, `put_api`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
+| `output` | `land_files`, `package_files`, `post_api`, `publish_tables`, `put_api`, `show_message`, `write_csv`, `write_excel`, `write_pdf`, `write_table` |
 
 "Preparation" selects among what is already there. "Transform" produces something that was not.
 
@@ -397,6 +397,12 @@ Capabilities that each replace a shape you would otherwise build badly:
   running balance) — `multi_row_formula`, Alteryx's Multi-Row Formula. `[Row-1:amount]` is the
   amount one row up, within each group of `group_by`. Not a self-join on a row number, which pairs
   the wrong rows the moment a group has a gap.
+- **A few key lines when the run ends** (`3 invoices due; total 1,234.56`, one line per finding)
+  — `show_message`, Alteryx's Message tool. Build each line as text first with `formula`
+  (`concat`, `format_number`), then point `column` at it. The command prints the lines last, under
+  the step's id and `title`; a preview runs it, because it writes nothing. Past `max_lines` (50) a
+  last line says how many more there are. A null line is refused. It never stops a run: that is
+  `assert_rows`. Not a script that reads the output file and prints from it.
 
 ---
 

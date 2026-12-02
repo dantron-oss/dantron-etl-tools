@@ -115,7 +115,8 @@ def _parser() -> argparse.ArgumentParser:
         "name before it goes ahead.\n\n"
         "A chain is checked and its order printed by default; nothing runs. With --write, it lists what\n"
         "every pipeline in it will write, asks you to type the chain's name, and runs them for real,\n"
-        "side by side where the order allows. --set, --from and --until are for chains only.",
+        "side by side where the order allows. --set, --from and --until are for chains only.\n\n"
+        "When a run finishes, the lines its show_message steps show are printed last.",
         f"{COMMAND} run weekly_report --write --set week=2026-W48",
     )
     run.add_argument("pipeline", help="the pipeline's or chain's name, or the path to a pipeline's .yaml file")
@@ -630,6 +631,13 @@ def _chain_report(run: ChainRun) -> int:
     if run.message:
         print(run.message, file=stream)
     print(f"The chain's run is saved in {run.saved}. To look at it: {COMMAND} view")
+    from .viewer.messages import messages_text
+
+    # Only a pipeline that finished has messages. Each shows them, in the chain's order, even when another failed.
+    for member in run.members:
+        if member.messages:
+            print(f"From {member.pipeline}:")
+            print(messages_text(member.messages, indent="  "))
     return 0 if run.outcome == "finished" else 1
 
 
@@ -674,7 +682,7 @@ def _print_event(event: StepEvent) -> None:
 
 
 def _report(record: RunRecord) -> int:
-    """Print how a run ended and where it is saved. Returns the exit code."""
+    """Print how a run ended and where it is saved, then what its show_message steps showed. Returns the exit code."""
     if record.held_back:
         print(f"Held back, nothing written: {', '.join(record.held_back)}")
     if record.outcome == "failed":
@@ -684,6 +692,10 @@ def _report(record: RunRecord) -> int:
     else:
         print(f"Finished: {record.steps_ran} of {record.steps_total} steps ran.")
     print(f"The run is saved in {record.directory}. To look at it: {COMMAND} view")
+    if record.messages:  # only a run that finished has them
+        from .viewer.messages import messages_text
+
+        print(messages_text(record.messages))
     return 0 if record.outcome == "finished" else 1
 
 
