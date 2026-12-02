@@ -8,28 +8,16 @@ Why: docs/design/tools.md#read_csv
 """
 
 import csv
-import datetime as dt
 import io
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
 
 import polars as pl
 
-from ..column_types import (
-    DATE_DEFAULT_FORMAT,
-    DATETIME_DEFAULT_FORMAT,
-    DECLARED_DTYPE,
-    DECLARED_TYPES,
-    EXACT_DIGITS,
-    EXACT_TYPE,
-    TEMPORAL_TYPES,
-    TIME_DEFAULT_FORMAT,
-    check_places,
-    exact_from_text,
-)
+from ..column_types import DECLARED_TYPES
 from ..authoring import (
     REGISTRY,
     SCRATCH_TOKEN,
@@ -43,6 +31,7 @@ from ..authoring import (
     check_output_column,
     scratch_path,
 )
+from ._declared_types import declared_series, validate_column_types
 from ._files import (
     check_source_fields,
     file_read,
@@ -52,9 +41,6 @@ from ._files import (
     validate_delimiter,
 )
 
-_INT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?\d+")
-_FLOAT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
-_FRACTION: Final[re.Pattern[str]] = re.compile(r"\.\d+$")
 # A number written with a zero in front of another digit, which reading it as a number would drop.
 _LEADING_ZERO: Final[str] = r"^[-+]?0\d"
 _LEADING_ZERO_PATTERN: Final[re.Pattern[str]] = re.compile(_LEADING_ZERO)
@@ -246,7 +232,7 @@ class ReadCsv:
         validate_delimiter(config["delimiter"])
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
-        _validate_column_types(config["column_types"] or [])
+        validate_column_types("read_csv", config["column_types"] or [])
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
@@ -326,31 +312,13 @@ def _read_file(data: bytes, path: str, config: Mapping[str, Any]) -> pl.DataFram
 
     line_numbers = [line_number for line_number, _ in data_records]
     series = [
-        _declared_series(name, grid[name], declared_by_column[name])
+        declared_series("read_csv", name, grid[name], declared_by_column[name])
         if name in declared_by_column
         else _infer_series(name, grid[name], line_numbers)
         for name in columns
     ]
 
     return pl.DataFrame(series)
-
-
-def _validate_column_types(column_types: Sequence[Mapping[str, Any]]) -> None:
-    """Refuse two rulings for one column, or a format on a type no format says anything about."""
-    seen: set[str] = set()
-    for index, entry in enumerate(column_types):
-        column = entry["column"]
-        declared_type = entry["type"]
-        check_places(declared_type, entry.get("places"), f"column_types[{index}].places")
-        fmt = entry.get("format")
-        if column in seen:
-            raise ConfigError(f"read_csv declares column_types for column {column!r} more than once")
-        seen.add(column)
-        if fmt is not None and declared_type not in TEMPORAL_TYPES:
-            raise ConfigError(
-                f"read_csv refuses a format on column {column!r}: format only constrains "
-                f"{', '.join(sorted(TEMPORAL_TYPES))}, not {declared_type!r}"
-            )
 
 
 def _validate_header(fields: Sequence[str]) -> None:
@@ -479,101 +447,6 @@ def _refuse_a_lossy_number(series: pl.Series, line_numbers: list[int]) -> None:
         offending=offending,
         total=series.len(),
     )
-
-
-def _declared_series(name: str, values: list[str | None], entry: Mapping[str, Any]) -> pl.Series:
-    """``values`` converted to the type ``entry`` declares, or a refusal naming what would not convert."""
-    declared_type = entry["type"]
-    if declared_type == EXACT_TYPE:
-        return _exact_series(name, values, entry["places"])
-    convert = _converter(declared_type, entry.get("format"))
-
-    converted: list[Any] = []
-    failures: list[str] = []
-    for raw in values:
-        if raw is None:
-            converted.append(None)
-            continue
-        try:
-            converted.append(convert(raw))
-        except ValueError:
-            failures.append(raw)
-
-    if failures:
-        raise DataError(
-            f"read_csv could not convert column {name!r} to declared type {declared_type!r}",
-            offending=pl.DataFrame({name: failures}),
-            total=len(values),
-        )
-
-    return pl.Series(name, converted, dtype=DECLARED_DTYPE[declared_type])
-
-
-def _exact_series(name: str, values: list[str | None], places: int) -> pl.Series:
-    """``values`` read as exact decimals with ``places``, or a refusal naming the ones that do not fit."""
-    text = pl.Series(name, values, dtype=pl.String)
-    converted = exact_from_text(text, places)
-    if converted.misfits.any():
-        raise DataError(
-            f"read_csv could not convert column {name!r} to declared type 'Decimal' with {places} places: a "
-            f"value converts when written as plain digits, with an optional point and minus sign, such as "
-            f"-12.50, with at most {places} places and at most {EXACT_DIGITS - places} digits before the "
-            f"point. Correct the file, or declare the column String to keep the text as written",
-            offending=pl.DataFrame({name: text.filter(converted.misfits)}),
-            total=len(values),
-        )
-    return converted.values
-
-
-def _converter(declared_type: str, fmt: str | None) -> Callable[[str], Any]:
-    if declared_type == "String":
-        return lambda text: text
-    if declared_type == "Int64":
-        return _parse_int
-    if declared_type == "Float64":
-        return _parse_float
-    if declared_type == "Boolean":
-        return _parse_boolean
-    if declared_type == "Date":
-        resolved = fmt or DATE_DEFAULT_FORMAT
-        return lambda text: dt.datetime.strptime(text, resolved).date()
-    if declared_type == "Datetime":
-        resolved = fmt or DATETIME_DEFAULT_FORMAT
-        return lambda text: dt.datetime.strptime(_truncate_fraction(text, resolved), resolved)
-    if declared_type == "Time":
-        resolved = fmt or TIME_DEFAULT_FORMAT
-        return lambda text: dt.datetime.strptime(_truncate_fraction(text, resolved), resolved).time()
-    raise AssertionError(f"unreachable declared type {declared_type!r}")  # pragma: no cover
-
-
-def _truncate_fraction(text: str, fmt: str) -> str:
-    """`text` with fractional seconds cut to six digits, which is all a Python datetime holds."""
-    if "%f" not in fmt:
-        return text
-    match = _FRACTION.search(text)
-    if match is None:
-        return text
-    return text[: match.start()] + match.group(0)[:7]
-
-
-def _parse_int(text: str) -> int:
-    if not _INT_LITERAL.fullmatch(text):
-        raise ValueError(f"{text!r} is not a whole number")
-    return int(text)
-
-
-def _parse_float(text: str) -> float:
-    if not _FLOAT_LITERAL.fullmatch(text):
-        raise ValueError(f"{text!r} is not a number")
-    return float(text)
-
-
-def _parse_boolean(text: str) -> bool:
-    if text == "true":
-        return True
-    if text == "false":
-        return False
-    raise ValueError(f"{text!r} is not a boolean literal")
 
 
 @contextmanager

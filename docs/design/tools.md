@@ -1052,6 +1052,49 @@ edited each week. The rules the client agreed:
 The chain check treats a pattern as every file it could match: a pipeline reading `stage/bank_*.csv`
 must run after one writing `stage/bank_w1.csv`.
 
+## get_api
+
+**One input tool for a JSON web API, GET only.** It is Alteryx's Download tool for the common case:
+ask a service for records and get a table. Sending data (PUT, POST) is a separate tool when it is
+needed, because a step that changes another system is an output, not an input. No tool runs a shell
+command.
+
+**Standard library only.** `urllib` and `json` cover a GET over https with headers, so no HTTP
+package is forced on every consumer. The shared pieces (address checks, credentials, the request,
+retries, refusal wording) are in `tools/_http.py`, for the tools that will send data later.
+
+**https, or http to this computer only.** A token sent over plain http can be read on the way. Local
+http is allowed because nothing leaves the machine, and the tests and worked examples need it. An
+address with a user name or password in it is refused: that is a credential written in the file.
+
+**Credentials come from environment variables, under one `auth` setting with a `kind`.** `none`,
+`bearer`, `basic` and `oauth2_client_credentials` all fit the same shape, so a new kind adds
+settings without renaming any. A setting holding ':' is refused as "only environment variables are
+supported yet", which keeps `keychain:...` or a cloud secret store free to mean something later.
+Every refusal is cleaned of every secret value the step read, so a server that echoes a header back
+still cannot put a token in a message.
+
+**A redirect, or a next-page link, to another host is refused.** urllib carries every header across a
+redirect, the token included. Following one only to the same scheme, host and port keeps a credential
+with the address the file names.
+
+**Paging never cuts short.** `max_pages` bounds the requests; reaching it stops the run, because a
+table missing its last pages looks complete. Counting styles (`page_param`, `offset_param`) stop at
+the first empty page, not at a short one, because many services cap a page below the limit asked for.
+
+**Decimals are read exactly.** JSON numbers are parsed as Python `Decimal`, so a column declared
+`Decimal` is built from the digits as written, through the same conversion read_csv uses; a value
+with more places than declared is refused, as in read_csv. Undeclared, numbers are Float64, as
+read_csv infers them.
+
+**A list stays as its JSON text.** No writer can put a list in a cell or a line, and no tool turns a
+list into rows, so a list column would be a dead end. Text keeps every value and can still be
+searched.
+
+**Zero records is refused unless `allow_empty`.** An empty answer usually means a wrong address or
+filter. When it is right, `column_types` must list every column, so the empty table has the same
+columns as a full one.
+
 ## read_excel
 
 **A sheet is named, never an index.** "The first tab" is a guess dressed as a default: a delivered pack
