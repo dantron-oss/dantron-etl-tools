@@ -17,7 +17,7 @@ import polars as pl
 from ..column_types import EXACT_DIGITS, exact_dtype
 from ..renames import FUNCTION_RENAMES
 from . import exact
-from .arguments import POSITIONS, Param, Value
+from .arguments import POSITIONS, Param, Value, ordinal
 from .errors import Refusal, error
 from .families import (
     WILDCARD_FAMILIES,
@@ -490,7 +490,17 @@ class _Compiler:
             raise error(self._text, f"{name!r} is not a function this language has{was}: the functions are {available}")
 
         arguments = node.args
-        if function.variadic:
+        if function.repeats:
+            head = len(function.params) - function.repeats
+            if len(arguments) < len(function.params) or (len(arguments) - head) % function.repeats:
+                group = "pairs of arguments" if function.repeats == 2 else f"groups of {function.repeats} arguments"
+                counts = ", ".join(str(head + function.repeats * times) for times in (1, 2, 3))
+                raise error(
+                    self._text,
+                    f"{name}() takes {head} argument{'s' if head != 1 else ''} and then one or more {group}, so "
+                    f"{counts} ... in all, but was given {len(arguments)}",
+                )
+        elif function.variadic:
             if len(arguments) < 2:
                 raise error(
                     self._text,
@@ -530,10 +540,18 @@ class _Compiler:
                     self._require(argument, param.family, f"{name}() {param.requirement}")
         else:
             params = list(function.params[: len(node.args)])
+            if function.repeats:
+                head = len(function.params) - function.repeats
+                group = function.params[head:]
+                params = [*function.params[:head], *(group * ((len(node.args) - head) // function.repeats))]
             arguments = [
                 self._argument(name, param, argument, position)
                 for position, (param, argument) in enumerate(zip(params, node.args, strict=True))
             ]
+
+        if function.check_written is not None:
+            literals = [self._spelling.literal(argument) for argument in node.args]
+            function.check_written(*(None if literal is MISSING else literal for literal in literals))
 
         operands = [argument for argument in arguments if isinstance(argument, Typed)]
         if function.result == "common":
@@ -614,7 +632,7 @@ class _Compiler:
                     f"first with the cast_columns tool and its in_zone setting, so the day is the one you choose",
                 )
             return typed
-        return param.read(name, self._spelling.literal(node), POSITIONS[position])
+        return param.read(name, self._spelling.literal(node), ordinal(position))
 
     def _built(self, param: Param, argument: Any) -> Any:
         """What a function's builder is given for one argument; text is cast to a plain String.
@@ -801,7 +819,8 @@ class _Compiler:
             self._refuse_written_out_of_range(function.name, node.args[rule.shows], rule.shows, rule.written)
         written = tuple(self._spelling.render(argument) for argument in node.args)
         when = rule.when(*given, dtype=dtype) if function.typed else rule.when(*given)
-        self.row_checks.append(RowCheck(when, given[rule.shows], rule.problem, rule.remedy, written))
+        shown = given[rule.shows] if rule.shown is None else rule.shown(*given)
+        self.row_checks.append(RowCheck(when, shown, rule.problem, rule.remedy, written))
 
     def _refuse_written_out_of_range(self, name: str, node: ast.expr, position: int, bounds: tuple[int, int]) -> None:
         """Refuse a number written in the file that no row could have an answer for."""

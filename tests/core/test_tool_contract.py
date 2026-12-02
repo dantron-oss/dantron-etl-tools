@@ -3443,9 +3443,16 @@ def _read_csv_config(name: str, directory: Path) -> Mapping[str, Any]:
     return {"paths_matching": str(directory / "*.csv"), "file_column": name}
 
 
+def _read_json_config(name: str, directory: Path) -> Mapping[str, Any]:
+    """Plant an object of objects in ``directory`` and read it, naming the key column ``name``."""
+    (directory / "manifest.json").write_bytes(b'{"jan.csv": {"rows": 1}, "feb.csv": {"rows": 2}}')
+    return {"path": str(directory / "manifest.json"), "key_column": name}
+
+
 _SOURCE_OUTPUT_NAMING_TOOLS: Final[Mapping[str, tuple[str, Callable[[str, Path], Mapping[str, Any]]]]] = {
     "read_excel": ("sheet_column", _read_excel_config),
     "read_csv": ("file_column", _read_csv_config),
+    "read_json": ("key_column", _read_json_config),
 }
 
 

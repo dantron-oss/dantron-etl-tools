@@ -37,6 +37,7 @@ from ._storage import (
     require_object,
     storage_settings,
 )
+from ._excel_errors import ERROR_CELLS, Found, error_cells_field, handle_error_cells, refuse_on_xls
 from ._files import (
     check_source_fields,
     file_read,
@@ -50,6 +51,7 @@ _EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/rows.xlsx"
 _MONTHS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/months.xlsx"
 _TEXT_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/mixed.xlsx"
 _TITLED_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/titled.xlsx"
+_ERRORS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/lookups.xlsx"
 
 AS_TEXT: Final[str] = "as_text"
 HEADER_ROW_CONTAINING: Final[str] = "header_row_containing"
@@ -146,6 +148,7 @@ class ReadExcel:
                 description="Set true to read every cell as text, then convert columns with cast_columns.",
                 default=False,
             ),
+            ERROR_CELLS: error_cells_field(),
             **storage_settings(writes=False),
         }
 
@@ -162,6 +165,7 @@ class ReadExcel:
                 _reads_matching_sheets_example(),
                 _reads_as_text_example(),
                 _finds_the_header_example(),
+                _reads_error_text_example(),
             ),
             notes=(
                 "A sheet is always named or matched, never picked by position, so a cover sheet added "
@@ -178,7 +182,14 @@ class ReadExcel:
                 "That catches text further down a column of figures, and words read as missing, such "
                 "as n/a, #N/A or null, anywhere in a column. Set as_text to read them.",
                 "A cell holding an error value, such as #N/A or #DIV/0! left by a formula, reads as "
-                "null and is not refused. Only the same words typed as text are.",
+                "null and is not refused, and the step's note says how many, in which columns. Only the same words "
+                "typed as text are refused.",
+                "'error_cells: text' reads each error cell as its error text, such as '#N/A', in a text column or with "
+                "as_text; in a column read as figures, dates or true/false it is refused, naming the cell. "
+                "'error_cells: refuse' stops the run, naming the sheet, the first error cell and how many there are. "
+                "Only the rows read count: an error in a title block above the header does not.",
+                "Error cells are found in an .xlsx workbook only. With an .xls workbook, 'error_cells: text' or "
+                "'refuse' is refused, and an error cell reads as null with no note.",
                 "A cell of only spaces reads as null.",
                 "The header row is refused, not repaired, if a heading is blank or repeated. The "
                 "number 2026 and the text '2026' count as repeated.",
@@ -238,6 +249,7 @@ class ReadExcel:
                 "sheet's name.",
                 AS_TEXT: "Use it when a column mixes figures and text, then say what each column is with "
                 "cast_columns.",
+                ERROR_CELLS: "For example text, to see '#N/A' where a lookup in the workbook found nothing.",
                 **storage_field_help(writes=False),
             },
         )
@@ -257,6 +269,7 @@ class ReadExcel:
         if config["skip_rows"] < 0:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
         _check_header_row_containing(config)
+        refuse_on_xls(config)
 
         sheet = config.get("sheet")
         pattern = config.get("sheets_matching")
@@ -303,39 +316,47 @@ class ReadExcel:
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         pattern = config.get("paths_matching")
+        found = Found()
         if pattern is None and is_remote(config["path"]):
             with local_copy("read_excel", "path", config["path"], config) as copy:
-                return Ports({"rows": _read_workbook(copy, config, shown=config["path"])})
+                rows = _read_workbook(copy, config, found, shown=config["path"])
+            return Ports({"rows": rows}, notes=_notes(found))
         if pattern is None:
-            return Ports({"rows": _read_workbook(config["path"], config)})
+            return Ports({"rows": _read_workbook(config["path"], config, found)}, notes=_notes(found))
         frames: list[tuple[str, pl.DataFrame]] = []
         files: list[FileRead] = []
-        for name, data, frame in _workbooks(pattern, config):
+        for name, data, frame in _workbooks(pattern, config, found):
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             frames.append((name, frame))
             files.append(file_read(name, data, frame.height))
-        return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files)
+        return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files, notes=_notes(found))
 
 
-def _workbooks(pattern: str, config: Mapping[str, Any]) -> Iterator[tuple[str, bytes, pl.DataFrame]]:
+def _notes(found: Found) -> list[str]:
+    """The step's notes: how many error cells were read as empty, if any were."""
+    note = found.note()
+    return [] if note is None else [note]
+
+
+def _workbooks(pattern: str, config: Mapping[str, Any], found: Found) -> Iterator[tuple[str, bytes, pl.DataFrame]]:
     """Each workbook the pattern matches, in name order: the name it is shown by, its bytes, and its rows."""
     if not is_remote(pattern):
         for name, path in matching_files("read_excel", "paths_matching", pattern):
-            yield name, path.read_bytes(), _read_workbook(str(path), config)
+            yield name, path.read_bytes(), _read_workbook(str(path), config, found)
         return
-    for name, found in matching_objects("read_excel", "paths_matching", pattern, config):
-        where = object_address(pattern, found.key)
+    for name, stored in matching_objects("read_excel", "paths_matching", pattern, config):
+        where = object_address(pattern, stored.key)
         with local_copy("read_excel", "paths_matching", where, config) as copy:
             with open(copy, "rb") as handle:
                 data = handle.read()
-            yield name, data, _read_workbook(copy, config, shown=where)
+            yield name, data, _read_workbook(copy, config, found, shown=where)
 
 
-def _read_workbook(path: str, config: Mapping[str, Any], shown: str | None = None) -> pl.DataFrame:
+def _read_workbook(path: str, config: Mapping[str, Any], found: Found, shown: str | None = None) -> pl.DataFrame:
     """One workbook read as the settings say: its one sheet, or its matching sheets stacked.
 
     ``path`` is the file read; ``shown`` is how a refusal names it, when that differs, as for a copy
-    fetched from storage.
+    fetched from storage. Error cells read as empty are counted in ``found``.
     """
     shown = shown or path
     sheet = config.get("sheet")
@@ -352,7 +373,7 @@ def _read_workbook(path: str, config: Mapping[str, Any], shown: str | None = Non
 
     sheet_names = reader.sheet_names
     if sheet is None:
-        return _read_matching(reader, path, config, shown)
+        return _read_matching(reader, path, config, shown, found)
     if sheet not in sheet_names:
         raise ConfigError(
             f"read_excel found no sheet named {sheet!r} in '{shown}'; the sheets present are: "
@@ -360,7 +381,7 @@ def _read_workbook(path: str, config: Mapping[str, Any], shown: str | None = Non
         )
     if config[HEADER_ROW_CONTAINING] is not None:
         skip_rows = _header_row(reader, shown, sheet, config[HEADER_ROW_CONTAINING])
-    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT], shown=shown)
+    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT], shown=shown, errors=(config.get(ERROR_CELLS, "empty"), found))
 
 
 def _import_fastexcel() -> Any:
@@ -413,7 +434,7 @@ def _xlsxwriter() -> Any:
     return xlsxwriter
 
 
-def _read_matching(reader: Any, path: str, config: Mapping[str, Any], shown: str) -> pl.DataFrame:
+def _read_matching(reader: Any, path: str, config: Mapping[str, Any], shown: str, found: Found) -> pl.DataFrame:
     """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order."""
     pattern = config["sheets_matching"]
     column = config["sheet_column"]
@@ -431,7 +452,9 @@ def _read_matching(reader: Any, path: str, config: Mapping[str, Any], shown: str
         skip_rows = config["skip_rows"]
         if config[HEADER_ROW_CONTAINING] is not None:
             skip_rows = _header_row(reader, shown, name, config[HEADER_ROW_CONTAINING])
-        frame = _read_sheet(reader, path, name, config["has_header"], skip_rows, config[AS_TEXT], shown=shown)
+        frame = _read_sheet(
+            reader, path, name, config["has_header"], skip_rows, config[AS_TEXT], shown=shown, errors=(config.get(ERROR_CELLS, "empty"), found)
+        )
         check_output_column(frame, column, "sheet_column", replace=None)
         frames.append((name, frame))
 
@@ -529,8 +552,11 @@ def _read_sheet(
     skip_rows: int,
     as_text: bool = False,
     shown: str | None = None,
+    errors: tuple[str, Found] | None = None,
 ) -> pl.DataFrame:
-    """One sheet, read exactly as naming it in ``sheet`` reads it. ``shown`` names the file in a refusal."""
+    """One sheet, read exactly as naming it in ``sheet`` reads it. ``shown`` names the file in a refusal.
+
+    ``errors`` is what 'error_cells' says, and where error cells read as empty are counted."""
     shown = shown or path
     try:
         raw_header = reader.load_sheet_by_name(sheet, header_row=None, skip_rows=skip_rows, n_rows=1).to_polars()
@@ -564,13 +590,18 @@ def _read_sheet(
 
     try:
         if as_text:
-            return _read_sheet_as_text(path, sheet, has_header, read_options)
-        frame = read(read_options)
-        text = read({**read_options, "dtypes": "string"})
+            frame = _read_sheet_as_text(path, sheet, has_header, read_options)
+        else:
+            frame = read(read_options)
+            text = read({**read_options, "dtypes": "string"})
     except Exception as error:
         raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{shown}': {error}") from error
 
-    _refuse_text_the_typed_read_lost(frame, text, sheet, has_header)
+    if not as_text:
+        _refuse_text_the_typed_read_lost(frame, text, sheet, has_header)
+    if errors is not None:
+        # Before blank rows are dropped, so the rows still line up with the sheet's.
+        frame = handle_error_cells(frame, path, sheet, has_header, read_options, errors[0], shown, errors[1])
     if frame.width == 0:
         return frame
     # A row blank in every column is layout, dropped after the check above so a lost value is still seen.
@@ -614,7 +645,7 @@ def _read_sheet_as_text(path: str, sheet: str, has_header: bool, read_options: M
     The engine reads a whole column as one type and forces every cell into it. So the sheet is read
     four times: as text, as figures, as truth values and as dates. Each cell then takes its text
     from the reading that suits what it holds (see ``_cell_as_text``). Empty rows are kept in all
-    four readings so their rows line up. A row blank in every column is dropped at the end, as the
+    four readings so their rows line up. The caller drops a row blank in every column, as the
     default read drops it.
     """
 
@@ -646,10 +677,7 @@ def _read_sheet_as_text(path: str, sheet: str, has_header: bool, read_options: M
         for name in text.columns
     ]
 
-    frame = pl.DataFrame(columns, schema={name: pl.String for name in text.columns})
-    if frame.width == 0:
-        return frame
-    return frame.filter(~pl.all_horizontal(pl.all().is_null()))
+    return pl.DataFrame(columns, schema={name: pl.String for name in text.columns})
 
 
 def _cell_as_text() -> pl.Expr:
@@ -895,6 +923,33 @@ def _finds_the_header_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=outputs,
         setup=_titled_workbook,
+        check_row_order=True,
+    )
+
+
+@contextmanager
+def _lookups_workbook() -> Iterator[None]:
+    """A workbook whose region column holds a lookup's #N/A, saved as a spreadsheet saves it, for the error_cells example."""
+    target = scratch_path(_ERRORS_EXAMPLE_PATH)
+    with _xlsxwriter().Workbook(str(target)) as workbook:
+        worksheet = workbook.add_worksheet("Partners")
+        worksheet.write_row(0, 0, ["partner", "region"])
+        worksheet.write_row(1, 0, ["Partner A", "North"])
+        worksheet.write_string(2, 0, "Partner B")
+        worksheet.write_formula(2, 1, "=NA()", None, "#N/A")
+    yield
+
+
+def _reads_error_text_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="see where a lookup in the workbook found nothing, rather than an empty cell",
+        configuration={"path": _ERRORS_EXAMPLE_PATH, "sheet": "Partners", ERROR_CELLS: "text"},
+        explanation="Partner B's region cell holds the error #N/A, left by a lookup. With 'error_cells: text' it "
+        "reads as the text '#N/A', so a filter can find it. Left out, it would read as empty, and the step's note "
+        "would count it.",
+        inputs=Ports({}),
+        outputs=Ports({"rows": pl.DataFrame({"partner": ["Partner A", "Partner B"], "region": ["North", "#N/A"]})}),
+        setup=_lookups_workbook,
         check_row_order=True,
     )
 

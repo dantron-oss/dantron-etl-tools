@@ -25,7 +25,9 @@ The rules pinned here, each with its mirror:
 - Two runs give the same bytes.
 - 'template_cell' refs: the formula reads the template cell and is checked against its saved
   figure, refused when the flow's figure differs. Refused: no saved figure, an error, text, a cell
-  holding a formula (unless 'template_values_only' freezes it on a kept tab), a tab replaced or left
+  holding a formula (unless 'template_values_only' freezes it on a kept tab; on a filled tab with
+  'template_values_only' the refusal says a formula there stays a formula, and without it does not),
+  a tab replaced or left
   out (at load, and per workbook when the rows name the tab), a cell a fill writes or clears, a
   malformed address, and one given with 'port' or 'where'.
 - 'template_formula_errors': keep writes the saved error as an error value, blank leaves the cell
@@ -397,6 +399,18 @@ class TestTemplateCellRefs:
         out = write_shares(tmp_path, refs_config(made, "'Ledger'!L3", "[amount] / [prior] * 2", template_values_only=True), SHARES.with_columns(share=pl.Series([0.2, 0.5])))
         book = openpyxl.load_workbook(out)
         assert (book["Ledger"]["L3"].value, book["Shares"]["B2"].value) == (1000, "=A2/'Ledger'!$L$3*2")
+
+    def test_a_formula_cell_on_a_filled_tab_is_refused_saying_values_only_leaves_it_a_formula(self, tmp_path: Path) -> None:
+        made = partner_template(tmp_path / "t.xlsx")
+        rows = pl.DataFrame({"amount": [100.0], "share": [250.0]})
+        detail = {"port": "detail", "sheet": "Detail", "template_tab": "fill", "clear": ["A2:H"]}
+        said = "a formula on a filled tab stays a formula even with 'template_values_only'"
+        for values_only in (True, False):
+            config = refs_config(made, "'Detail'!J2", template_values_only=values_only)
+            config["sheets"].append(detail)
+            with pytest.raises(ConfigError, match="holds the formula =I2\\*2") as refused:
+                run_tool(WriteExcel(), Ports({"rows": rows, "detail": ROWS}), {"path": str(tmp_path / "x.xlsx"), **config})
+            assert (said in str(refused.value)) is values_only
 
     def test_a_cell_on_a_filled_tab_outside_what_it_writes_is_read_and_inside_is_refused(self, tmp_path: Path) -> None:
         made = partner_template(tmp_path / "t.xlsx")
