@@ -16,6 +16,7 @@ from typing import Any
 from ..errors import ToolError
 from ..focus import FocusSpec, RelatedKey
 from ..loader import yaml_loader
+from ..rules import number_text_loader
 from ..spec import PortRef
 
 SETTINGS_FILE = "etl-project.yaml"
@@ -28,12 +29,16 @@ class ProjectError(ToolError):
     """A problem with a project or its settings. The message says what to change."""
 
 
-def read_yaml(path: Path) -> Any:
-    """The YAML document in ``path``, or a ProjectError naming the file and what went wrong."""
+def read_yaml(path: Path, *, number_text: bool = False) -> Any:
+    """The YAML document in ``path``, or a ProjectError naming the file and what went wrong.
+
+    With ``number_text``, a number with a decimal point keeps the text it was written as, as a rule
+    value needs: ``1.10`` stays ``1.10`` when written into an expression.
+    """
     import yaml
 
     try:
-        return yaml.load(path.read_text(encoding="utf8"), Loader=yaml_loader())
+        return yaml.load(path.read_text(encoding="utf8"), Loader=number_text_loader() if number_text else yaml_loader())
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise ProjectError(f"{path} could not be read as YAML: {error}") from error
 
@@ -121,7 +126,7 @@ def rules_from_file(root: Path, name: str, written: Any) -> dict[str, Any]:
         raise ProjectError(
             f"'rules_file' for pipeline '{name}' in {SETTINGS_FILE} names {written}, which does not exist."
         )
-    rules = rule_mapping(read_yaml(path) or {}, f"the rules file {written}")
+    rules = rule_mapping(read_yaml(path, number_text=True) or {}, f"the rules file {written}")
     explained = [isinstance(value, Mapping) and "value" in value for value in rules.values()]
     if all(explained):
         return {key: value["value"] for key, value in rules.items()}

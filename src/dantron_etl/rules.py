@@ -4,22 +4,102 @@ A pipeline file can name a value from a rules file instead of writing it out, as
 The loader replaces each reference with the rule's value before it checks the configuration. A
 reference that is a whole field takes the rule's own value and type. One inside other text is
 written into it, spelled for the kind of field it sits in.
+
+A number with a decimal point read from a rules file keeps the text it was written as. Written into
+an expression, ``1.10`` stays ``1.10``, so beside an exact decimal it counts 2 places, as the same
+number typed into the expression does.
 """
 
+import functools
 import re
 from collections.abc import Mapping
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from .config import ConfigField
 from .errors import PipelineError
 from .expr import escape_text, quote_text
 
-__all__ = ["resolve_rules"]
+__all__ = ["WrittenNumber", "number_text_loader", "resolve_rules"]
 
 
 # Any ``${...}`` reference in a string.
 _PLACEHOLDER: re.Pattern[str] = re.compile(r"\$\{([^}]*)\}")
+
+
+# ---------------------------------------------------------------------------
+# Numbers as written in a rules file
+# ---------------------------------------------------------------------------
+
+# A number with a decimal point, as YAML reads one: an optional sign, digits and underscores, an
+# optional exponent. Sexagesimal numbers such as 1:30.5, .inf and .nan are left as plain floats.
+_DECIMAL_TEXT: re.Pattern[str] = re.compile(r"[-+]?[0-9_]*\.[0-9_]*(?:[eE][-+]?[0-9]+)?")
+
+
+class WrittenNumber(float):
+    """A number from a rules file that keeps the text it was written as, such as ``1.10``.
+
+    It is a float everywhere. Written into an expression it is written as ``text``, so its places
+    are the ones the author wrote.
+
+    Why: docs/design/loading-and-running.md#rule-references
+    """
+
+    __slots__ = ("text",)
+    text: str
+
+    def __new__(cls, value: float, text: str) -> "WrittenNumber":
+        number = super().__new__(cls, value)
+        number.text = text
+        return number
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (WrittenNumber, (float(self), self.text))
+
+
+def _number_text(written: str) -> str | None:
+    """The text a number written in YAML is written into an expression as, or None to write the float.
+
+    Underscores and a leading ``+`` are dropped, a leading ``.`` gets a ``0``, and an exponent is
+    written out in full: ``1.5e-3`` is ``0.0015``. The point stays, so the number is still read as
+    a decimal, not a whole number.
+    """
+    if not _DECIMAL_TEXT.fullmatch(written):
+        return None
+    plain = format(Decimal(written), "f")
+    return plain if "." in plain else plain + "."
+
+
+@functools.cache
+def number_text_loader() -> Any:
+    """A YAML loader that reads a number with a decimal point as a :class:`WrittenNumber`.
+
+    Everything else reads as the safe loader reads it. Use it for a rules file.
+    """
+    from .loader import yaml_loader
+
+    base = yaml_loader()
+
+    def construct(loader: Any, node: Any) -> float:
+        value = loader.construct_yaml_float(node)
+        text = _number_text(node.value)
+        return value if text is None else WrittenNumber(value, text)
+
+    keeping = type("NumberTextLoader", (base,), {})
+    keeping.add_constructor("tag:yaml.org,2002:float", construct)
+    return keeping
+
+
+def _as_given(value: Any) -> Any:
+    """A rule value with each :class:`WrittenNumber` made a plain float again, at any depth."""
+    if isinstance(value, WrittenNumber):
+        return float(value)
+    if isinstance(value, list):
+        return [_as_given(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _as_given(item) for key, item in value.items()}
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -77,7 +157,7 @@ def _resolve_text(text: str, spec: ConfigField | None, rules: Mapping[str, Any],
         return text
     whole = _PLACEHOLDER.fullmatch(text)
     if whole is not None:
-        return _rule_value(whole.group(1), rules, step_id)
+        return _as_given(_rule_value(whole.group(1), rules, step_id))
     is_expression = spec is not None and spec.type == "expression"
 
     def written(match: re.Match[str]) -> str:
@@ -150,7 +230,8 @@ def _as_expression(value: Any, *, inside_literal: bool, rule: str, step_id: str)
 
     Inside the author's quotes (``'${rules.code}'``) the value is written as escaped text; a list,
     a truth value or a null is refused there. Outside quotes: text is quoted, a number written as
-    is, ``true``/``false``/``null``, a date as ``date'YYYY-MM-DD'``, a list as ``(a, b)``. An empty
+    is (a number from a rules file as its author wrote it), ``true``/``false``/``null``, a date as
+    ``date'YYYY-MM-DD'``, a list as ``(a, b)``. An empty
     list is written ``()``: ``in`` then keeps no row and ``not in`` every row that has a value. A
     nested list and a mapping are refused.
     """
@@ -185,6 +266,8 @@ def _as_expression(value: Any, *, inside_literal: bool, rule: str, step_id: str)
         return quote_text(value)
     if isinstance(value, date) and not isinstance(value, datetime):
         return f"date'{value.isoformat()}'"
+    if isinstance(value, WrittenNumber):
+        return value.text
     if isinstance(value, (int, float)):
         return str(value)
     raise PipelineError(

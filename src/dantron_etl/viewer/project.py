@@ -297,7 +297,8 @@ def _read_settings(path: Path | None) -> Mapping[str, Any]:
     """The project settings file as a mapping. A missing or empty file is no settings."""
     if path is None:
         return {}
-    document = read_yaml(path)
+    # Its pipelines' 'rules' keep each number as written, as a rules file does.
+    document = read_yaml(path, number_text=True)
     if document is None:
         return {}
     if not isinstance(document, Mapping):
@@ -454,7 +455,7 @@ def _entry_settings(root: Path, name: str, path: Path, configured: Any) -> tuple
             f"Keep one: move what {old_shown} holds under 'pipelines: {name}:' in {SETTINGS_FILE} and delete it."
         )
     if old_path.is_file():
-        old = read_yaml(old_path) or {}
+        old = read_yaml(old_path, number_text=True) or {}
         if not isinstance(old, Mapping):
             raise ProjectError(f"{old_shown} holds {type(old).__name__}. Write 'rules:' and 'focus:' in it.")
         refuse_unknown(old, _OLD_KEYS, old_shown)
