@@ -151,7 +151,8 @@ def read_temporal_text(text: pl.Series, declared_type: str) -> pl.Series:
         dtype: pl.DataType = pl.Datetime("us")
     else:
         nanoseconds = ((number["hour"] * 60 + number["minute"]) * 60 + number["second"]) * 1_000_000_000 + micro * 1_000
-        value = pl.when(in_range & pl.col("hour").is_not_null()).then(nanoseconds.cast(pl.Time))
+        # Cast after the when: an older polars casts every row first, and 24:00 is past the end of a day.
+        value = pl.when(in_range & pl.col("hour").is_not_null()).then(nanoseconds)
         dtype = pl.Time
     return parts.select(value.cast(dtype).alias(text.name)).to_series()
 
