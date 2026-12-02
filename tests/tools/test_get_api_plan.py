@@ -82,7 +82,8 @@ class TestOneRequestPerRow:
         assert frame["n"].to_list() == [1, 2]
 
     def test_body_column_gives_each_post_its_own_body(self, api_server: Any) -> None:
-        plan = PLAN.with_columns(body=pl.format('{{"from": "{}"}}', pl.col("start")))
+        # Built without pl.format, whose brace escaping differs between polars versions.
+        plan = PLAN.with_columns(body=pl.concat_str([pl.lit('{"from": "'), pl.col("start"), pl.lit('"}')]))
         api_server.answer("/q", [{"n": 1}])
         run(api_server, "/q", plan, method="post", requests_from=planned(body_column="body"))
         assert [body for _, _, _, body in api_server.requests] == [b'{"from": "2026-01-01"}', b'{"from": "2026-01-08"}']
