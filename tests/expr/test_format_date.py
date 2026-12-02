@@ -125,12 +125,14 @@ class TestEnglishWhateverTheLanguageSettings:
             except locale.Error:
                 continue
             try:
-                assert date(2026, 11, 30).strftime("%B") != "November", "the locale did not change the C library's names"
+                # Some systems accept a locale name and keep English names; such a locale proves nothing.
+                if date(2026, 11, 30).strftime("%B") == "November":
+                    continue
                 assert _values(FRAME, "format_date([d], '%B %b %A %a')") == ["November Nov Monday Mon", None]
             finally:
                 locale.setlocale(locale.LC_ALL, before)
             return
-        pytest.skip("no other locale is installed on this computer; the next test covers the settings a run is started with")
+        pytest.skip("no locale that changes month names is installed on this computer; the next test covers the settings a run is started with")
 
     def test_with_other_language_settings_given_to_a_new_run(self) -> None:
         source = str(Path(dantron_etl.__file__).parents[1])
