@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-02
+
+What the writers still lacked to lay out every invoice, statement and workbook without a script:
+filling partners' templates in place, empty columns and blocks left out per file, heading labels,
+large tabs streamed, and more. Two changes can affect an existing flow: see Changed.
+
 ### Added
 
 - **Fill a template tab in place.** `template_tab: fill` keeps a template tab's own cells, styles,
@@ -871,7 +877,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0
