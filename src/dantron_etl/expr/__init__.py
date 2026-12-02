@@ -8,7 +8,8 @@ keeps fewer rows), `compiler` (tree to expression), `functions`
 (every function, defined once), `today` (the run's date, which `today()` gives), `arguments` (checking a function's arguments), `spelling` (quoting
 the author's text back), `parse` (text to checked tree; the limits and node whitelist), `scan`
 (rewriting the author's syntax first), `families` (what a value holds), `formatting` (format_number's
-writer), `quoting` (spelling a value as text of the language), `errors` (`ExpressionError`).
+writer), `quoting` (spelling a value as text of the language), `once` (working out a value once,
+however often a builder reads it), `errors` (`ExpressionError`).
 
 Why: docs/design/expressions.md
 """
@@ -20,7 +21,7 @@ import polars as pl
 
 from decimal import Decimal
 
-from .compiler import Division, RowCheck, build
+from .compiler import MAX_COMPILED_PARTS, Division, RowCheck, build
 from .compiler import compile_exact as _compile_exact
 from .compiler import exact_constant as _exact_constant
 from .compiler import exact_places as _exact_places
@@ -37,6 +38,7 @@ from .today import calls_today, run_date, the_run_date
 __all__ = [
     "ALLOWED_FUNCTIONS",
     "ALLOWED_NODES",
+    "MAX_COMPILED_PARTS",
     "MAX_DEPTH",
     "MAX_NODES",
     "MAX_TEXT_LENGTH",
