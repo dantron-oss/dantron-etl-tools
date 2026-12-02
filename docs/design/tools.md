@@ -1348,8 +1348,11 @@ it can name accounts and roles.
 **The checks before a local write come before an upload, but not at load.** `validate_config` is
 called when a pipeline loads and must not reach the network, so the overwrite check, the folder check
 of `file_name_from` and a template's tabs are asked of S3 in `validate_inputs`, still before anything
-is written. Asking whether an object exists needs the account to list the bucket (without it S3
-answers "forbidden" for a missing key), which is named in the refusal.
+is written. S3 answers a question about a missing object with "forbidden" when the account may not
+list the whole bucket, and many accounts may list only their own folder. So a "forbidden" or "not
+found" from that question is asked again by listing the object's own key, which needs only that
+folder: the key listed means the object is there, nothing listed means it is not, and a listing that
+is also refused is refused by name.
 
 **Access is the bucket's.** No ACL is ever sent, and `permissions: owner_only` is refused with an S3
 path. Encryption is left to the bucket unless `s3_encryption` asks for `aws:kms` or `AES256`: many
