@@ -7,6 +7,25 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-02
+
+Layout gaps found while rebuilding real workbooks and PDF invoices on 0.18.1.
+
+### Added
+
+- **A blank heading can keep the heading row's look.** `blank_headings_styled: true` gives each
+  blank heading cell the same bold, border, fill and alignment as its neighbours, so a boxed heading
+  row has no gap. Left out, a blank heading is a bare cell, as before.
+- **A tab named from another port can hold blocks.** `sheet_name_from_port` names one tab, so a
+  table and blocks under it work there as on any tab. A test now pins it.
+- **write_pdf column alignment.** `align: [{column, align}]` on a table block lines a column's
+  cells and heading up left, center or right, so figures written as text sit flush right like
+  numbers. Rules also take a `type`; a column rule beats a type rule.
+- **write_pdf table position.** `position: center | right` places a table narrower than the page
+  across it. Left out, left, as before.
+- **write_pdf letterhead labels.** `label_style: {bold, align}` on the letterhead draws plain labels
+  set against their values. Left out, bold and lined up left, as before.
+
 ## [0.18.1] - 2026-12-02
 
 Two layout gaps found while rebuilding real workbooks on 0.18.0.
@@ -892,7 +911,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
