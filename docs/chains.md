@@ -99,7 +99,8 @@ table it reads and writes. The chain is refused, naming the pipeline, the file a
 
 Every disagreement is listed at once. A file is matched by its full path, after rules are filled in.
 A pattern read (`paths_matching: stage/bank_*.csv`) is matched with every file it could take in.
-A `list_files` step given its patterns in rows (`patterns_from`) cannot be known before it runs, so
+A `list_files` step given its patterns in rows (`patterns_from`), or a reader given its paths in rows
+(`paths_from`), cannot be known before it runs, so
 it is taken to read any file: its pipeline must run after every pipeline in the chain that writes a
 file.
 A landing folder counts as every file in it. get_api's `land_to` and land_files' `folder` write

@@ -6,9 +6,9 @@ variable naming its connection, its schema and its name; a connection written as
 host and database, each as written or by the variable named, whatever the port, user or password. Both are compared without regard to
 capitals, and a table written without a schema matches the same table in any schema: a hand-off
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
-For the same reason, a list_files step given its patterns in rows ('patterns_from') is taken to read
-any file at all: its patterns are not known until it runs, so it must run after every pipeline in
-the chain that writes a file. A step that reads from the web, such as get_api, or sends to it, such as
+For the same reason, a list_files step given its patterns in rows ('patterns_from'), and a reader
+given its paths in rows ('paths_from'), is taken to read any file at all: its patterns or paths are
+not known until it runs, so it must run after every pipeline in the chain that writes a file. A step that reads from the web, such as get_api, or sends to it, such as
 post_api and put_api, names no file or table of the project, so it touches nothing here, except a
 landing folder: get_api's 'land_to' and land_files' 'folder' write every file in the folder, and
 get_api's 'replay_from' reads every file in it. A read of a file or a pattern inside a landing folder,
@@ -36,7 +36,7 @@ __all__ = ["READER_CATEGORY", "WRITER_CATEGORY", "Target", "Touch", "touches"]
 
 READER_CATEGORY = "input"
 # The settings that name a file or a table. A reader or writer with none of them touches nothing.
-_TARGET_FIELDS = frozenset({"path", "paths_matching", "patterns_from", "connection"})
+_TARGET_FIELDS = frozenset({"path", "paths_matching", "patterns_from", "paths_from", "connection"})
 WRITER_CATEGORY = "output"
 # The settings that name a landing folder, by tool, and whether the step writes or reads the files in it.
 _LANDING_FOLDERS: dict[str, dict[str, str]] = {
@@ -148,6 +148,11 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
     if isinstance(port, str) and port:
         # '*' matches every path, so every file written in the chain is a hand-off to this step.
         return [Target("file", f"any file the patterns on port '{port}' match", "*", pattern=True, anywhere=True)]
+    listed = config.get("paths_from")
+    port = listed.get("port") if isinstance(listed, Mapping) else None
+    if isinstance(port, str) and port:
+        # The same for a reader whose paths come in rows: any file written in the chain may be one of them.
+        return [Target("file", f"any file the paths on port '{port}' name", "*", pattern=True, anywhere=True)]
     if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
         # Inside an archive, the archive is the file read; it is a pattern only when its own name holds one.
         written = archive_of(config["paths_matching"])

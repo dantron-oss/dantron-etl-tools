@@ -39,6 +39,17 @@ from ._files import (
     require_file_to_read,
     stacked_files,
 )
+from ._paths_from import (
+    PATHS_FROM,
+    PATHS_FROM_FIELD_HELP,
+    check_listed_files,
+    listed_paths,
+    path_bytes,
+    paths_from_field,
+    paths_from_notes,
+    paths_from_port,
+)
+from ._picked_columns import FILL_BLANK, MISSING_COLUMNS, check_fill_blank_has_a_list, missing_columns_field
 from ._json_records import (
     FIELDS_FIELD_HELP,
     FIELDS_NOTE,
@@ -85,14 +96,19 @@ class ReadJson:
     name = _TOOL
     description = "Read a JSON file into a table, one row per record."
     category = "input"
+    # Empty: with 'paths_from' the port holding the paths is named in the settings, through input_ports_for.
     input_ports = ()
     output_ports = ("rows",)
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
+        """The port 'paths_from' names, or none."""
+        return paths_from_port(config)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "path": ConfigField(
                 type="string",
-                description="The file to read. It must end in .json. Give this or 'paths_matching'.",
+                description="The file to read. It must end in .json. Give this, 'paths_matching' or 'paths_from'.",
                 required=False,
                 default=None,
                 non_empty=True,
@@ -107,9 +123,11 @@ class ReadJson:
                 non_empty=True,
                 file_path=True,
             ),
+            PATHS_FROM: paths_from_field(),
             "file_column": ConfigField(
                 type="string",
-                description="With 'paths_matching': the name of a column saying which file each row came from.",
+                description="With 'paths_matching' or 'paths_from': the name of a column saying which file each row "
+                "came from.",
                 required=False,
                 default=None,
             ),
@@ -132,6 +150,7 @@ class ReadJson:
                 non_empty=True,
             ),
             "fields": fields_setting("file"),
+            MISSING_COLUMNS: missing_columns_field("fields"),
             "key_column": ConfigField(
                 type="string",
                 description="When the records are an object of objects: the column each record's key goes in. "
@@ -220,6 +239,9 @@ class ReadJson:
                 "refused, naming the row. No rows with names present is an empty table with those columns, "
                 "under allow_empty.",
                 FIELDS_NOTE,
+                "fields is read_json's way to keep only some columns from every file; read_csv and read_excel call "
+                "it 'columns'. With missing_columns: fill_blank, a field a record lacks is null in its row instead "
+                "of refused. A field no record of any file has is still refused, as a typo.",
                 "'fields' with 'key_column' is refused: an object of objects gives each inner object's keys. "
                 "Keep the columns you need with select_columns after this step.",
                 "'key_column' with a list of records is refused, because a list has no keys. A "
@@ -240,6 +262,7 @@ class ReadJson:
                 "must give the same columns; a file that differs is refused, naming it.",
                 "file_column holds each file's name from the pattern's folder. The saved run records each "
                 "file read: its name, its rows and the SHA-256 of its bytes.",
+                *paths_from_notes("file"),
                 archive_note(".json"),
                 *STORAGE_NOTES,
             ),
@@ -247,7 +270,9 @@ class ReadJson:
                 "path": "For example 'data/orders.json' or 's3://example-bucket/in/orders.json'. It must end "
                 "in .json.",
                 "paths_matching": "For example 'inbox/orders_*.json'. It must end in .json.",
+                PATHS_FROM: PATHS_FROM_FIELD_HELP,
                 "file_column": "For example 'file'. It is added after the other columns.",
+                MISSING_COLUMNS: "For example fill_blank, when a file made by hand may lack a key the others have.",
                 "records_at": "For example 'data', or 'data.items', or 'card.csv' for the one object "
                 "under that key.",
                 "column_names_at": "For example 'data.cols', for {\"data\": {\"cols\": [\"region\", \"amount\"], "
@@ -265,9 +290,10 @@ class ReadJson:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse the wrong extension, a key column clashing with the file column, and bad column_types."""
-        check_addresses(_TOOL, config, ("path", "paths_matching"))
+        # A path on the port may be an address, so a sign-in setting is not refused as unused there.
+        check_addresses(_TOOL, config, ("path", "paths_matching"), any_address=config.get(PATHS_FROM) is not None)
         check_archive_settings(_TOOL, config, reads=("path", "paths_matching"))
-        if check_source_fields(_TOOL, config, _ACCEPTED_EXTENSIONS) is None:
+        if check_source_fields(_TOOL, config, _ACCEPTED_EXTENSIONS) == "path":
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
                 raise ConfigError(f"{_TOOL} only reads .json files; got path '{path}'")
@@ -298,9 +324,13 @@ class ReadJson:
                 "records still gives the table its columns"
             )
         check_fields(_TOOL, config, "file")
+        check_fill_blank_has_a_list(_TOOL, config, "fields")
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
+        if config.get(PATHS_FROM) is not None:
+            check_listed_files(_TOOL, listed_paths(_TOOL, inputs, config, _ACCEPTED_EXTENSIONS), config, refuse_empty=True)
+            return
         pattern = config.get("paths_matching")
         if in_archive(pattern):
             for one in matching_entries(_TOOL, "paths_matching", pattern, config):
@@ -330,28 +360,59 @@ class ReadJson:
             raise ConfigError(f"{_TOOL} found no bytes in '{config['path']}'")
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        pattern = config.get("paths_matching")
-        if pattern is None:
+        found: set[str] = set()
+        if config.get("path") is not None:
             path = config["path"]
             if in_archive(path):
                 data = entry_bytes(_TOOL, "path", path, config)
             else:
                 data = read_bytes(_TOOL, "path", path, config) if is_remote(path) else Path(path).read_bytes()
-            frame = _read_file(data, path, config)
+            frame = _read_file(data, path, config, found)
+            _refuse_fields_no_file_has(config, found, [(path, frame)])
             return Ports({"rows": frame}, files_read=[file_read(path, data, frame.height)])
         frames: list[tuple[str, pl.DataFrame]] = []
         files: list[FileRead] = []
-        for name, source in _sources(pattern, config):
+        for name, source in _sources(inputs, config):
             data = source()
-            frame = _read_file(data, name, config)
+            frame = _read_file(data, name, config, found)
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             frames.append((name, frame))
             files.append(file_read(name, data, frame.height))
+        _refuse_fields_no_file_has(config, found, frames)
         return Ports({"rows": stacked_files(_TOOL, frames, config["file_column"])}, files_read=files)
 
 
-def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
-    """Each file the pattern matches, by the name it is shown by, with a way to read its bytes."""
+def _refuse_fields_no_file_has(config: Mapping[str, Any], found: set[str], frames: Sequence[tuple[str, pl.DataFrame]]) -> None:
+    """Refuse a field that no record of any file has, under 'missing_columns: fill_blank'. It is most likely a typo.
+
+    Only when some record was read: with none, no field can be told missing.
+    """
+    fields = config["fields"]
+    if fields is None or config[MISSING_COLUMNS] != FILL_BLANK or not any(frame.height for _, frame in frames):
+        return
+    nowhere = [name for name in fields if name not in found]
+    if nowhere:
+        names = ", ".join(repr(name) for name, _ in frames[:5])
+        more = f", and {len(frames) - 5} more" if len(frames) > 5 else ""
+        raise ConfigError(
+            f"{_TOOL} found no {', '.join(map(repr, nowhere))} (fields) in any record of the {len(frames)} file(s) "
+            f"read ({names}{more}). A field no record has is most likely a typo, so it is refused even with "
+            f"'{MISSING_COLUMNS}: {FILL_BLANK}'"
+        )
+
+
+def _sources(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
+    """Each file to read, by the name it is shown by, with a way to read its bytes.
+
+    The files the pattern in 'paths_matching' matches, in name order, or the files 'paths_from' names,
+    in row order, each shown by its path as the row wrote it.
+    """
+    if config.get(PATHS_FROM) is not None:
+        return [
+            (path, lambda path=path: path_bytes(_TOOL, path, config))
+            for path in listed_paths(_TOOL, inputs, config, _ACCEPTED_EXTENSIONS)
+        ]
+    pattern = config["paths_matching"]
     if in_archive(pattern):
         return [(one.shown, one.read) for one in matching_entries(_TOOL, "paths_matching", pattern, config)]
     if is_remote(pattern):
@@ -363,8 +424,11 @@ def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callabl
     return [(name, path.read_bytes) for name, path in matching_files(_TOOL, "paths_matching", pattern)]
 
 
-def _read_file(data: bytes, name: str, config: Mapping[str, Any]) -> pl.DataFrame:
-    """One file's bytes read as the settings say. ``name`` is how the file is named in a refusal."""
+def _read_file(data: bytes, name: str, config: Mapping[str, Any], found: set[str] | None = None) -> pl.DataFrame:
+    """One file's bytes read as the settings say. ``name`` is how the file is named in a refusal.
+
+    Each field of 'fields' that some record has is added to ``found``.
+    """
     document = _document(data, name)
     names = None
     if config["column_names_at"] is not None:
@@ -376,7 +440,15 @@ def _read_file(data: bytes, name: str, config: Mapping[str, Any]) -> pl.DataFram
             raise ConfigError(f"{_TOOL} found no {records_at!r} (records_at) in '{name}'; the file has: {has}")
         records = named_rows(rows, names, f"records_at {records_at!r} in '{name}'", _refusal)
     else:
-        records = _records(document, config["records_at"], config["key_column"], name, config["fields"])
+        records = _records(
+            document,
+            config["records_at"],
+            config["key_column"],
+            name,
+            config["fields"],
+            fill_blank=config[MISSING_COLUMNS] == FILL_BLANK,
+            seen=found,
+        )
     if not records and not config["allow_empty"]:
         raise ConfigError(
             f"{_TOOL} found no records in '{name}'. If none is a correct answer, set allow_empty: true and list "
@@ -426,11 +498,19 @@ def _document(data: bytes, name: str) -> Any:
 
 
 def _records(
-    document: Any, records_at: str | None, key_column: str | None, name: str, fields: Sequence[str] | None = None
+    document: Any,
+    records_at: str | None,
+    key_column: str | None,
+    name: str,
+    fields: Sequence[str] | None = None,
+    *,
+    fill_blank: bool = False,
+    seen: set[str] | None = None,
 ) -> list[Any]:
     """The records in one file: a list of objects, or an object of objects read with ``key_column``.
 
-    With ``fields``, one object is always one record, and each record keeps only those keys.
+    With ``fields``, one object is always one record, and each record keeps only those keys; with
+    ``fill_blank``, a key a record lacks is null. Each field some record has is added to ``seen``.
     """
     if records_at is None:
         found, place = document, f"'{name}'"
@@ -451,11 +531,15 @@ def _records(
                 raise ConfigError(
                     f"{_TOOL} found {kind_of(record)} as record {index + 1} at {place}; each record must be an object"
                 )
-        return found if fields is None else picked_fields(found, fields, place, _refusal)
+        if fields is None:
+            return found
+        return picked_fields(found, fields, place, _refusal, fill_blank=fill_blank, found=seen)
     if isinstance(found, dict) and key_column is not None:
         return _keyed_records(found, key_column, place)
     if isinstance(found, dict) and fields is not None:
-        return picked_fields([found], fields, place, _refusal, one_object_at=records_at or "")
+        return picked_fields(
+            [found], fields, place, _refusal, one_object_at=records_at or "", fill_blank=fill_blank, found=seen
+        )
     if isinstance(found, dict):
         problem = not_one_record(found, records_at=records_at)
         if problem is None:
