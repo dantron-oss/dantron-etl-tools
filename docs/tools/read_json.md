@@ -4,7 +4,7 @@
 
 *input tool.* Read a JSON file into a table, one row per record.
 
-Use read_json to start a flow from a .json file. 'records_at' says where the records sit. Each record becomes a row and each key a column; a nested object's keys become columns named with dots, such as 'rate.v'. The records are a list of objects, or, with 'key_column', an object of objects, each key kept in that column. The rows go to `rows`.
+Use read_json to start a flow from a .json file. 'records_at' says where the records sit. Each record becomes a row and each key a column; a nested object's keys become columns named with dots, such as 'rate.v'. The records are a list of objects, or one object, which is one row, or, with 'key_column', an object of objects, each key kept in that column. The rows go to `rows`.
 
 ## Ports
 
@@ -33,7 +33,7 @@ More on some settings:
 - `path`: For example 'data/orders.json' or 's3://example-bucket/in/orders.json'. It must end in .json.
 - `paths_matching`: For example 'inbox/orders_*.json'. It must end in .json.
 - `file_column`: For example 'file'. It is added after the other columns.
-- `records_at`: For example 'data', or 'data.items'.
+- `records_at`: For example 'data', or 'data.items', or 'card.csv' for the one object under that key.
 - `key_column`: For example 'file', for {"a.csv": {...}, "b.csv": {...}}. It is the first column.
 - `column_types`: For example [{column: invoiced_on, type: Date}, {column: amount, type: Decimal, places: 2}].
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
@@ -44,6 +44,8 @@ More on some settings:
 - Text that is not valid JSON stops the run, naming the file, the line and the column. So does an object that names one key twice, because reading it would keep only the last.
 - 'records_at' steps into each key in turn, such as 'data.items'. A key that holds dots itself is read whole when the object has it. Left out, the whole file is the records. A path the file does not have is refused, naming the keys it has.
 - The records are a list of objects, one row each. A record that is not an object is refused, naming its place.
+- One object is one record, one row, such as {"landed_at": "2026-01-02", "rows": 3}. The rule: an object whose values are all objects is a record per key and needs 'key_column'; any other object is one record. An empty object is refused.
+- With 'records_at' left out, a file that is one object with a key holding a list of objects is refused, naming that key: the list is most likely the records, so name it in 'records_at'. At 'records_at', such a list is a field of the one record, kept as its JSON text.
 - An object of objects, such as {"a.csv": {"rows": 3}, "b.csv": {"rows": 5}}, is read with 'key_column': each inner object becomes a row, its key in that column, in the file's order. Without 'key_column' it is refused, saying to name one.
 - 'key_column' with a list of records is refused, because a list has no keys. A 'key_column' that is also a field of a record is refused, naming the record.
 - Types are worked out from every record: whole numbers, decimals (Float64), true/false or text. A column holding numbers in some records and text in others is refused; say what it is in 'column_types'. A list is kept as its JSON text, such as '["a", "b"]'.
