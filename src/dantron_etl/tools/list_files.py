@@ -7,8 +7,10 @@ on the `unmatched` port.
 """
 
 import glob
+import io
 import os
 import posixpath
+import zipfile
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -27,6 +29,14 @@ from ..authoring import (
     WorkedExample,
     require_columns,
     scratch_path,
+)
+from ._archives import (
+    archive_of,
+    check_archive_settings,
+    entries_matching,
+    in_archive,
+    matching_entries,
+    split_archive,
 )
 from ._files import matching_files
 from ._storage import (
@@ -107,7 +117,7 @@ class ListFiles:
                 "read. With 'patterns_from', each row of that port is a pattern, and its other columns "
                 "follow on each file it matches. `unmatched` lists the patterns that matched no file."
             ),
-            examples=(_listing_example(), _patterns_example()),
+            examples=(_listing_example(), _patterns_example(), _archive_example()),
             notes=(
                 "A pattern that matches nothing stops the run unless allow_empty: true, because an empty "
                 "list looks like a quiet month even when a step upstream failed.",
@@ -136,6 +146,9 @@ class ListFiles:
                 "A pattern in S3, such as 's3://bucket/out/*/2026-11.pdf', lists the objects under it the same "
                 "way: '*' stays within one folder of the key and '**' crosses folders. 'modified' is when the "
                 "object was last stored. A pattern in 'patterns_from' may be an 's3://' address too.",
+                "A pattern can look inside zip archives: 'sent/*.zip!*.xlsx' lists each .xlsx file in each archive, "
+                "without unpacking. 'path' is the archive, '!', and the path inside; 'folder' is the archive (and the "
+                "folder inside it); 'bytes' is the unpacked size; 'modified' is the date the archive stores, read as UTC.",
                 *STORAGE_NOTES,
             ),
             field_help={
@@ -155,6 +168,7 @@ class ListFiles:
             raise ConfigError(f"list_files needs exactly one of config fields 'paths_matching' and 'patterns_from', but {said} given")
         # A pattern on the port may be an address, so a sign-in setting is not refused as unused there.
         check_addresses("list_files", config, ("paths_matching",), any_address=config.get("patterns_from") is not None)
+        check_archive_settings("list_files", config, reads=("paths_matching",))
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         if config.get("patterns_from") is not None:
@@ -190,6 +204,8 @@ def _listing(inputs: Ports, config: Mapping[str, Any]) -> tuple[pl.DataFrame, pl
         found = _files(pattern, "paths_matching", config)
         if not found and not config["allow_empty"]:
             # Refuses, naming the pattern.
+            if in_archive(pattern):
+                matching_entries("list_files", "paths_matching", pattern, config, recursive=True)
             if is_remote(pattern):
                 matching_objects("list_files", "paths_matching", pattern, config, recursive=True)
             matching_files("list_files", "paths_matching", pattern, recursive=True)
@@ -229,14 +245,20 @@ def _listing(inputs: Ports, config: Mapping[str, Any]) -> tuple[pl.DataFrame, pl
     return rows, unmatched
 
 
-def _files(pattern: str, field: str, config: Mapping[str, Any]) -> list[tuple[str, str, int, datetime]]:
+def _files(pattern: str, field: str, config: Mapping[str, Any]) -> list[tuple[str, str, int, datetime | None]]:
     """The files one pattern matches, or none; '**' crosses folders.
 
     Each is the name it is shown by from the pattern's folder, its own name, its size, and when it
     last changed, in UTC to the second. A file on this computer is found as matching_files finds it,
-    an object in storage as objects_matching finds it.
+    an object in storage as objects_matching finds it, and a file inside an archive as entries_matching
+    finds it: its name is the archive's, '!', then its path inside the archive.
     """
-    _fixed_folder(pattern, field)
+    _fixed_folder(archive_of(pattern), field)
+    if in_archive(pattern):
+        return [
+            (one.shown, one.name, one.size, one.modified)
+            for one in entries_matching("list_files", field, pattern, config, recursive=True)
+        ]
     if is_remote(pattern):
         return [
             (shown, posixpath.basename(one.key), one.size, one.modified)
@@ -251,12 +273,17 @@ def _files(pattern: str, field: str, config: Mapping[str, Any]) -> list[tuple[st
     return found
 
 
-def _file_rows(pattern: str, found: list[tuple[str, str, int, datetime]], field: str) -> pl.DataFrame:
+def _file_rows(pattern: str, found: list[tuple[str, str, int, datetime | None]], field: str) -> pl.DataFrame:
     """One row per file found, in the order given: its path as written, name, folder, size and time."""
-    prefix = _fixed_folder(pattern, field)
+    prefix = _fixed_folder(archive_of(pattern), field)
     rows = []
     for shown, name, size, modified in found:
         folder = posixpath.dirname(shown)
+        inside = split_archive(shown)
+        if inside is not None:
+            # The archive holds the file as a folder would: '2026-01.zip', or '2026-01.zip!reports' below its top.
+            archive, entry = inside
+            folder = f"{archive}!{posixpath.dirname(entry)}" if "/" in entry else archive
         rows.append(
             {
                 "path": f"{prefix}/{shown}" if prefix else shown,
@@ -383,6 +410,53 @@ def _patterns_example() -> WorkedExample:
         outputs=Ports({"rows": rows, "unmatched": patterns.slice(1, 1)}),
         check_row_order=True,
         setup=_pattern_files,
+    )
+
+
+#: Two months' deliveries, each a zip archive: one with the ledger at its top, one in a folder inside it.
+_ARCHIVES: Final[tuple[tuple[str, tuple[tuple[str, bytes], ...]], ...]] = (
+    ("sent/2026-01.zip", (("ledger.csv", b"account,amount\n4000,1234.56\n"), ("notes.txt", b"sent by Partner A"))),
+    ("sent/2026-02.zip", (("reports/", b""), ("reports/ledger.csv", b"account,amount\n"))),
+)
+
+
+@contextmanager
+def _archive_files() -> Iterator[None]:
+    """Write the archive example's zip files into its scratch folder, each file inside dated at one fixed time."""
+    stamp = datetime.fromtimestamp(_EXAMPLE_TIME, tz=timezone.utc).timetuple()[:6]
+    for name, members in _ARCHIVES:
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            for member, data in members:
+                archive.writestr(zipfile.ZipInfo(member, date_time=stamp), data)
+        target = scratch_path(f"{{scratch}}/{name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(packed.getvalue())
+    yield
+
+
+def _archive_example() -> WorkedExample:
+    when = datetime.fromtimestamp(_EXAMPLE_TIME, tz=timezone.utc)
+    rows = pl.DataFrame(
+        {
+            "path": ["{scratch}/sent/2026-01.zip!ledger.csv", "{scratch}/sent/2026-02.zip!reports/ledger.csv"],
+            "name": ["ledger.csv", "ledger.csv"],
+            "folder": ["2026-01.zip", "2026-02.zip!reports"],
+            "bytes": [28, 15],
+            "modified": [when, when],
+        },
+        schema=_SCHEMA,
+    )
+    return WorkedExample(
+        scenario="list the ledger inside each month's zip archive, without unpacking it",
+        configuration={"paths_matching": "{scratch}/sent/*.zip!**/ledger.csv"},
+        explanation="The part before '!' matches the archives; the part after matches the files inside each. '**' "
+        "takes in any folder inside, none included, so the ledger at the top of one archive and the one in "
+        "'reports' are both listed. The notes file and the folder entry are not.",
+        inputs=Ports({}),
+        outputs=Ports({"rows": rows, "unmatched": pl.DataFrame(schema={"pattern": pl.String})}),
+        check_row_order=True,
+        setup=_archive_files,
     )
 
 

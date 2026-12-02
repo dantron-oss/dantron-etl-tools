@@ -25,6 +25,7 @@ from typing import Any, Final
 import polars as pl
 
 from ..authoring import ConfigError, DataError
+from ._archives import archive_of, in_archive
 from ._file_access import made_folder, opened_for_writing
 from ._files import MAKE_FOLDERS, refuse_a_file_in_the_way
 from ._per_value import refuse_unsafe_file_names
@@ -90,7 +91,12 @@ def joined(folder: str, name: str) -> str:
 
 
 def check_folder_setting(tool: str, field: str, folder: str) -> None:
-    """Refuse a folder in storage that cannot be served, read from the settings alone."""
+    """Refuse a folder in storage that cannot be served, or one inside an archive, read from the settings alone."""
+    if in_archive(folder):
+        raise ConfigError(
+            f"{tool} config field '{field}' is '{folder}', a folder inside the zip archive '{archive_of(folder)}'. A "
+            f"landing folder is on this computer or in storage, never inside an archive"
+        )
     if is_remote(folder):
         address(tool, field, joined(folder, MANIFEST))
 

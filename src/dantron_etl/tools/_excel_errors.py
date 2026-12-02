@@ -8,21 +8,21 @@ How they are found: an .xlsx workbook marks an error cell in its sheet's XML (t=
 as its value). The sheet's XML is searched for those cells. A copy of the workbook is then made with
 each one turned into a marked text, and the copy is read again exactly as the sheet was. The engine
 itself then shows which row and column of the rows read each error cell lands on, so a title block,
-a skipped row or a moved header cannot put a count in the wrong place. An .xls workbook keeps its
+a skipped row or a moved header cannot put a count in the wrong place. The copy is made in memory. An .xls workbook keeps its
 cells in another format, which this does not read.
 """
 
+import io
 import re
-import tempfile
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Final
 
 import polars as pl
 
 from ..authoring import ConfigError, ConfigField, DataError
+from ._archives import shown_name
 
 ERROR_CELLS: Final[str] = "error_cells"
 EMPTY, TEXT, REFUSE = "empty", "text", "refuse"
@@ -84,18 +84,22 @@ class Found:
         )
 
 
-def sheet_errors(path: str, sheet: str) -> dict[str, str]:
+def _opened(path: str | bytes) -> Any:
+    """A workbook as zipfile opens it: its file's path, or its bytes in memory."""
+    return io.BytesIO(path) if isinstance(path, bytes) else path
+
+
+def sheet_errors(path: str | bytes, sheet: str) -> dict[str, str]:
     """Each error cell on one sheet of an .xlsx workbook, by its address, with its error text, such as '#N/A'.
 
-    Empty for a workbook that is not a zip file, such as an .xls one."""
+    ``path`` is the workbook's file, or its bytes. Empty for a workbook that is not a zip file, such as an .xls one."""
     from xml.sax.saxutils import unescape
 
     from ._workbook_file import sheet_parts
 
-    with open(path, "rb") as handle:
-        if handle.read(len(_ZIP_START)) != _ZIP_START:
-            return {}
-    with zipfile.ZipFile(path) as source:
+    if _is_xls(path):
+        return {}
+    with zipfile.ZipFile(_opened(path)) as source:
         part = sheet_parts(source).get(sheet)
         if part is None or part not in source.namelist():
             return {}
@@ -116,7 +120,7 @@ def sheet_errors(path: str, sheet: str) -> dict[str, str]:
     return found
 
 
-def _marked_copy(path: str, sheet: str, folder: str) -> str:
+def _marked_copy(path: str | bytes, sheet: str) -> bytes:
     """A copy of the workbook with each error cell on `sheet` turned into text: the mark, then the cell's address."""
     from ._workbook_file import sheet_parts
 
@@ -133,18 +137,18 @@ def _marked_copy(path: str, sheet: str, folder: str) -> str:
             + text + b"</" + prefix + b"t></" + prefix + b"is></" + tag + b">"
         )
 
-    copy = str(Path(folder) / "marked.xlsx")
-    with zipfile.ZipFile(path) as source, zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as target:
+    copy = io.BytesIO()
+    with zipfile.ZipFile(_opened(path)) as source, zipfile.ZipFile(copy, "w", zipfile.ZIP_DEFLATED) as target:
         part = sheet_parts(source)[sheet]
         for item in source.infolist():
             data = source.read(item.filename)
             target.writestr(item, _CELL.sub(marked, data) if item.filename == part else data)
-    return copy
+    return copy.getvalue()
 
 
 def handle_error_cells(
     frame: pl.DataFrame,
-    path: str,
+    path: str | bytes,
     sheet: str,
     has_header: bool,
     read_options: Mapping[str, Any],
@@ -166,16 +170,15 @@ def handle_error_cells(
                 f"found only in an .xlsx workbook. Save it as .xlsx, or leave '{ERROR_CELLS}' out"
             )
         return frame
-    with tempfile.TemporaryDirectory() as folder:
-        marked = pl.read_excel(
-            _marked_copy(path, sheet, folder),
-            sheet_name=sheet,
-            has_header=has_header,
-            read_options={**read_options, "dtypes": "string"},
-            drop_empty_rows=False,
-            drop_empty_cols=False,
-            raise_if_empty=False,
-        )
+    marked = pl.read_excel(
+        _marked_copy(path, sheet),
+        sheet_name=sheet,
+        has_header=has_header,
+        read_options={**read_options, "dtypes": "string"},
+        drop_empty_rows=False,
+        drop_empty_cols=False,
+        raise_if_empty=False,
+    )
     if marked.shape != frame.shape:
         raise RuntimeError(
             f"read_excel could not line up the error cells of sheet {sheet!r} in '{shown}' with its rows "
@@ -205,7 +208,7 @@ def handle_error_cells(
             total=frame.height,
         )
     if handling == EMPTY:
-        counts = found.counts.setdefault((shown.replace("\\", "/").rsplit("/", 1)[-1], sheet), {})
+        counts = found.counts.setdefault((shown_name(shown), sheet), {})
         for name, mask in hit.items():
             counts[name] = counts.get(name, 0) + int(mask.sum())
         return frame
@@ -245,7 +248,9 @@ def _cell_order(address: str) -> tuple[int, int]:
     return int(row), column
 
 
-def _is_xls(path: str) -> bool:
-    """Whether a workbook is not a zip file, as an .xls one is not."""
+def _is_xls(path: str | bytes) -> bool:
+    """Whether a workbook, its file or its bytes, is not a zip file, as an .xls one is not."""
+    if isinstance(path, bytes):
+        return path[: len(_ZIP_START)] != _ZIP_START
     with open(path, "rb") as handle:
         return handle.read(len(_ZIP_START)) != _ZIP_START

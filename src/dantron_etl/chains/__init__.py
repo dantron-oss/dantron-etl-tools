@@ -10,6 +10,8 @@ after, and parameters shared by all of them. Not imported by ``import`` of the l
 - :func:`run_member` runs one pipeline of a chain, for a scheduler that runs each as its own task.
 - :func:`suggest_chain` writes a first chain file from what a set of pipelines read and write.
 - :func:`chain_runs` lists a chain's saved runs.
+- :func:`take_value` reads a value from the one-row file a pipeline wrote, for a scheduler that runs
+  each pipeline as its own task.
 
 Why: docs/design/chains.md
 """
@@ -19,6 +21,7 @@ from .plan import ChainPlan, Handoff, MemberPlan, load_chain
 from .run_lock import ChainAlreadyRunning
 from .running import ChainRun, MemberResult, chain_runs, run_chain, run_member
 from .suggest import suggest_chain
+from .values import take_value
 
 __all__ = [
     "CHAIN_KEYS",
@@ -36,4 +39,5 @@ __all__ = [
     "run_chain",
     "run_member",
     "suggest_chain",
+    "take_value",
 ]

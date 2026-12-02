@@ -7,6 +7,8 @@ Why: docs/design/tools.md#read_excel
 """
 
 import datetime as dt
+import io
+import zipfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, Final
@@ -37,6 +39,7 @@ from ._storage import (
     require_object,
     storage_settings,
 )
+from ._archives import archive_note, check_archive_settings, entry_bytes, entry_size, in_archive, matching_entries
 from ._excel_errors import ERROR_CELLS, Found, error_cells_field, handle_error_cells, refuse_on_xls
 from ._files import (
     check_source_fields,
@@ -52,6 +55,7 @@ _MONTHS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/months.xlsx"
 _TEXT_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/mixed.xlsx"
 _TITLED_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/titled.xlsx"
 _ERRORS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/lookups.xlsx"
+_ARCHIVE_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/sent/2026-03.zip"
 
 AS_TEXT: Final[str] = "as_text"
 HEADER_ROW_CONTAINING: Final[str] = "header_row_containing"
@@ -166,6 +170,7 @@ class ReadExcel:
                 _reads_as_text_example(),
                 _finds_the_header_example(),
                 _reads_error_text_example(),
+                _reads_from_an_archive_example(),
             ),
             notes=(
                 "A sheet is always named or matched, never picked by position, so a cover sheet added "
@@ -234,6 +239,7 @@ class ReadExcel:
                 "each cell from the right reading, so a large sheet takes a few times longer.",
                 "The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes "
                 "back 99999999999.990005493.",
+                archive_note(".xlsx"),
                 *STORAGE_NOTES,
             ),
             field_help={
@@ -257,6 +263,7 @@ class ReadExcel:
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a path that is not .xlsx or .xls, a negative skip, and a sheet setting that is missing, doubled or misplaced."""
         check_addresses("read_excel", config, ("path", "paths_matching"))
+        check_archive_settings("read_excel", config, reads=("path", "paths_matching"))
         if check_source_fields("read_excel", config, _FORMATS) is None:
             path = config["path"]
             if not path.lower().endswith(_FORMATS):
@@ -303,6 +310,12 @@ class ReadExcel:
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a workbook that is not there, or a pattern matching none, before the run starts."""
         pattern = config.get("paths_matching")
+        if in_archive(pattern):
+            matching_entries("read_excel", "paths_matching", pattern, config)
+            return
+        if in_archive(config.get("path")):
+            entry_size("read_excel", "path", config["path"], config)
+            return
         if is_remote(pattern):
             matching_objects("read_excel", "paths_matching", pattern, config)
             return
@@ -317,6 +330,9 @@ class ReadExcel:
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         pattern = config.get("paths_matching")
         found = Found()
+        if pattern is None and in_archive(config["path"]):
+            data = entry_bytes("read_excel", "path", config["path"], config)
+            return Ports({"rows": _read_workbook(data, config, found, shown=config["path"])}, notes=_notes(found))
         if pattern is None and is_remote(config["path"]):
             with local_copy("read_excel", "path", config["path"], config) as copy:
                 rows = _read_workbook(copy, config, found, shown=config["path"])
@@ -340,6 +356,11 @@ def _notes(found: Found) -> list[str]:
 
 def _workbooks(pattern: str, config: Mapping[str, Any], found: Found) -> Iterator[tuple[str, bytes, pl.DataFrame]]:
     """Each workbook the pattern matches, in name order: the name it is shown by, its bytes, and its rows."""
+    if in_archive(pattern):
+        for one in matching_entries("read_excel", "paths_matching", pattern, config):
+            data = one.read()
+            yield one.shown, data, _read_workbook(data, config, found, shown=one.path)
+        return
     if not is_remote(pattern):
         for name, path in matching_files("read_excel", "paths_matching", pattern):
             yield name, path.read_bytes(), _read_workbook(str(path), config, found)
@@ -352,13 +373,16 @@ def _workbooks(pattern: str, config: Mapping[str, Any], found: Found) -> Iterato
             yield name, data, _read_workbook(copy, config, found, shown=where)
 
 
-def _read_workbook(path: str, config: Mapping[str, Any], found: Found, shown: str | None = None) -> pl.DataFrame:
+def _read_workbook(path: str | bytes, config: Mapping[str, Any], found: Found, shown: str | None = None) -> pl.DataFrame:
     """One workbook read as the settings say: its one sheet, or its matching sheets stacked.
 
-    ``path`` is the file read; ``shown`` is how a refusal names it, when that differs, as for a copy
-    fetched from storage. Error cells read as empty are counted in ``found``.
+    ``path`` is the file read, or the workbook's bytes, as for one inside an archive; ``shown`` is how
+    a refusal names it, when that differs, as for a copy fetched from storage. Error cells read as
+    empty are counted in ``found``.
     """
-    shown = shown or path
+    if isinstance(path, bytes):
+        assert shown is not None, "a workbook read from its bytes is named by the path it came from"
+    shown = shown or str(path)
     sheet = config.get("sheet")
     has_header = config["has_header"]
     skip_rows = config["skip_rows"]
@@ -367,7 +391,7 @@ def _read_workbook(path: str, config: Mapping[str, Any], found: Found, shown: st
     try:
         reader = fastexcel.read_excel(path)
     except Exception as error:
-        mismatch = _what_the_file_holds(path)
+        mismatch = _what_the_file_holds(path, shown)
         reason = mismatch if mismatch is not None else str(error)
         raise ConfigError(f"read_excel could not open '{shown}' as an Excel workbook: {reason}") from error
 
@@ -396,19 +420,22 @@ def _import_fastexcel() -> Any:
     return fastexcel
 
 
-def _what_the_file_holds(path: str) -> str | None:
+def _what_the_file_holds(path: str | bytes, shown: str) -> str | None:
     """Why a file that would not open is not the workbook its name says, or None if that is not why.
 
     Many systems export a web page or a delimited file and give it an .xls name. A workbook can
     also be renamed to the other format's ending. The engine picks its reader by the ending, so
     both fail to open with a message about the file's internals.
     """
-    try:
-        with open(path, "rb") as handle:
-            start = handle.read(512)
-    except OSError:
-        return None
-    named_xls = path.lower().endswith(".xls")
+    if isinstance(path, bytes):
+        start = path[:512]
+    else:
+        try:
+            with open(path, "rb") as handle:
+                start = handle.read(512)
+        except OSError:
+            return None
+    named_xls = shown.lower().endswith(".xls")
     if start.startswith(_ZIP_START) and named_xls:
         return "the file is an .xlsx workbook with an .xls name. Rename it to end in .xlsx"
     if start.startswith(_OLE_START) and not named_xls:
@@ -434,7 +461,7 @@ def _xlsxwriter() -> Any:
     return xlsxwriter
 
 
-def _read_matching(reader: Any, path: str, config: Mapping[str, Any], shown: str, found: Found) -> pl.DataFrame:
+def _read_matching(reader: Any, path: str | bytes, config: Mapping[str, Any], shown: str, found: Found) -> pl.DataFrame:
     """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order."""
     pattern = config["sheets_matching"]
     column = config["sheet_column"]
@@ -546,7 +573,7 @@ def _header_row(reader: Any, path: str, sheet: str, wanted: Sequence[str]) -> in
 
 def _read_sheet(
     reader: Any,
-    path: str,
+    path: str | bytes,
     sheet: str,
     has_header: bool,
     skip_rows: int,
@@ -557,7 +584,7 @@ def _read_sheet(
     """One sheet, read exactly as naming it in ``sheet`` reads it. ``shown`` names the file in a refusal.
 
     ``errors`` is what 'error_cells' says, and where error cells read as empty are counted."""
-    shown = shown or path
+    shown = shown or str(path)
     try:
         raw_header = reader.load_sheet_by_name(sheet, header_row=None, skip_rows=skip_rows, n_rows=1).to_polars()
         header_text = reader.load_sheet_by_name(
@@ -639,7 +666,7 @@ def _refuse_text_the_typed_read_lost(frame: pl.DataFrame, text: pl.DataFrame, sh
     )
 
 
-def _read_sheet_as_text(path: str, sheet: str, has_header: bool, read_options: Mapping[str, Any]) -> pl.DataFrame:
+def _read_sheet_as_text(path: str | bytes, sheet: str, has_header: bool, read_options: Mapping[str, Any]) -> pl.DataFrame:
     """Every cell of one sheet as the text of what it stores.
 
     The engine reads a whole column as one type and forces every cell into it. So the sheet is read
@@ -951,6 +978,36 @@ def _reads_error_text_example() -> WorkedExample:
         outputs=Ports({"rows": pl.DataFrame({"partner": ["Partner A", "Partner B"], "region": ["North", "#N/A"]})}),
         setup=_lookups_workbook,
         check_row_order=True,
+    )
+
+
+@contextmanager
+def _archived_workbook() -> Iterator[None]:
+    """A zip archive holding one workbook in a folder inside it, for the archive example."""
+    packed = io.BytesIO()
+    with _xlsxwriter().Workbook(packed, {"in_memory": True}) as workbook:
+        worksheet = workbook.add_worksheet("Ledger")
+        worksheet.write_row(0, 0, ["account", "amount"])
+        worksheet.write_row(1, 0, [4000, 1234.56])
+        worksheet.write_row(2, 0, [1000, -1234.56])
+    target = scratch_path(_ARCHIVE_EXAMPLE_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(target, "w") as archive:
+        archive.writestr("reports/ledger.xlsx", packed.getvalue())
+    yield
+
+
+def _reads_from_an_archive_example() -> WorkedExample:
+    outputs = Ports({"rows": pl.DataFrame({"account": [4000, 1000], "amount": [1234.56, -1234.56]})})
+    return WorkedExample(
+        scenario="read a workbook inside a zip archive, as it was delivered",
+        configuration={"path": f"{_ARCHIVE_EXAMPLE_PATH}!reports/ledger.xlsx", "sheet": "Ledger"},
+        explanation="The path is the archive, '!', then the workbook's path inside it. The workbook is read from the "
+        "archive in memory; nothing is unpacked to disk.",
+        inputs=Ports({}),
+        outputs=outputs,
+        check_row_order=True,
+        setup=_archived_workbook,
     )
 
 

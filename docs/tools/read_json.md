@@ -64,6 +64,7 @@ More on some settings:
 - No records at all is refused, because it usually means the wrong file or 'records_at'. When none is a correct answer, set allow_empty: true and list every column in 'column_types', so the empty table still has its columns.
 - paths_matching reads every file a pattern matches, such as 'in/orders_*.json', in name order, each with the same settings. A pattern that matches no file is refused. Every file must give the same columns; a file that differs is refused, naming it.
 - file_column holds each file's name from the pattern's folder. The saved run records each file read: its name, its rows and the SHA-256 of its bytes.
+- A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.json'. A pattern may match archives and files: 'sent/*.zip!*.json'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.

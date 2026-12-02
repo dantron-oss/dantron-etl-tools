@@ -22,10 +22,11 @@ from ..expr import ExpressionError
 from ..spec import Pipeline
 from ..viewer.project import PipelineEntry, Project, combine_rules, find_project, own_rules, read_entry
 from ..viewer.runs import Write, writes, writes_digest
-from .chain_file import ChainError, ChainFile, read_chain_file, run_order, value_for
-from .handoffs import Target, Touch, touches
+from .chain_file import _KIND_WORDS, ChainError, ChainFile, _kind, read_chain_file, run_order
+from .handoffs import Target, Touch, _file, touches
+from .values import chain_values
 
-__all__ = ["ChainPlan", "Handoff", "MemberPlan", "load_chain", "open_project"]
+__all__ = ["ChainPlan", "Handoff", "MemberPlan", "load_chain", "open_project", "plan_chain"]
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,20 @@ class ChainPlan:
     #: Files and tables a pipeline writes that no pipeline in the chain reads, with who writes each.
     results: tuple[tuple[Target, str], ...]
     digest: str
+    #: The chain file as read, with its derived values and the values it takes from pipelines.
+    chain: ChainFile
+    #: Every derived value for this run, worked out in file order.
+    derived: Mapping[str, Any]
+    #: Every value taken from a pipeline: its example, the value given for this run, or the value taken.
+    taken: Mapping[str, Any]
+
+    def uses(self, name: str) -> frozenset[str]:
+        """Every chain value pipeline ``name`` reads, directly or through a derived value."""
+        return self.chain.reads_all(self.members[name].given)
+
+    def users(self, key: str) -> tuple[str, ...]:
+        """The pipelines that read the value ``key``, directly or through a derived value, in run order."""
+        return tuple(name for name in self.order if key in self.uses(name))
 
     def after(self, name: str) -> tuple[str, ...]:
         """The pipelines ``name`` runs after, as the chain file lists them."""
@@ -118,7 +133,33 @@ class ChainPlan:
                 f"No pipeline of chain '{self.name}' comes after {start_from} and before {until}, so there is "
                 f"nothing to run."
             )
-        return tuple(name for name in self.order if name in chosen)
+        covered = tuple(name for name in self.order if name in chosen)
+        self.check_taken(covered)
+        return covered
+
+    def check_taken(self, covered: Collection[str]) -> None:
+        """Refuse a run whose values from a pipeline cannot be taken in it, before anything runs.
+
+        A value is taken from the file its pipeline writes, once that pipeline has finished in this run.
+        So it may not be given for a run that runs that pipeline. And a run that does not run it, but
+        runs a pipeline using the value, must be given it: a file an earlier run left is never read.
+        """
+        for rule in self.chain.from_pipelines.values():
+            users = [one for one in self.order if one in covered and rule.name in self.uses(one)]
+            if rule.pipeline in covered and rule.name in self.asked:
+                raise ChainError(
+                    f"A value was given for {rule.name}, but this run runs {rule.pipeline}, and {rule.name} is "
+                    f"{rule.described()}. Leave {rule.name} out, or start the run after {rule.pipeline}. "
+                    f"Nothing was run."
+                )
+            if rule.pipeline not in covered and users and rule.name not in self.asked:
+                raise ChainError(
+                    f"This run runs {', '.join(users)}, which use{'s' if len(users) == 1 else ''} "
+                    f"${{rules.{rule.name}}}, but not {rule.pipeline}, so {rule.name} cannot be "
+                    f"{rule.described()}. A file an earlier run left behind is never read. Give the value for "
+                    f"this run, {_KIND_WORDS[_kind(rule.example) or 'text']}: --set {rule.name}=<value>. "
+                    f"Nothing was run."
+                )
 
     def _names(self, asked: str | Collection[str], option: str) -> tuple[str, ...]:
         names = (asked,) if isinstance(asked, str) else tuple(asked)
@@ -152,43 +193,64 @@ def load_chain(
     project = open_project(where)
     if name not in project.chains:
         raise ChainError(f"There is no chain {name!r} in the project at {project.root}; {name_choices(name, project.chains, 'chains')}")
-    chain = read_chain_file(project.chains[name])
-    shown = f"chain '{name}'"
-    asked = dict(parameters or {})
-    for key in asked:
-        if key not in chain.parameters:
-            known = ", ".join(chain.parameters) or "none"
-            raise ChainError(f"A value was given for {key!r}, which is not a parameter of {shown}. Its parameters: {known}.")
-    values = {
-        key: value_for(key, default, asked[key], shown) if key in asked else default
-        for key, default in chain.parameters.items()
-    }
+    return plan_chain(project, read_chain_file(project.chains[name]), parameters)
+
+
+def plan_chain(
+    project: Project, chain: ChainFile, parameters: Mapping[str, Any] | None, taken: Mapping[str, Any] | None = None
+) -> ChainPlan:
+    """A chain file already read, worked out as :func:`load_chain` does.
+
+    ``taken`` holds values already read from a pipeline's file in this run: a chain's run plans again
+    with them, and the whole check runs again over the plan as it then stands.
+    """
+    shown = f"chain '{chain.name}'"
+    values = chain_values(chain, parameters, shown, taken)
     entries = _entries(project, chain)
-    unused = [key for key in values if not any(key in entry.rules_needed for entry in entries.values())]
-    if unused:
-        raise ChainError(
-            f"No pipeline in {shown} uses the parameter{'s' if len(unused) > 1 else ''} "
-            f"{', '.join(unused)}. A pipeline uses one by writing ${{rules.{unused[0]}}}. Remove it from "
-            f"'parameters' or check its spelling."
-        )
+    _check_used(chain, entries, shown)
+    every = values.every()
     order = run_order(chain.members, shown)
-    members = {one: _member(project, chain, entries[one], values) for one in order}
-    handoffs, outside, results = _check(chain, members)
+    members = {one: _member(project, chain, entries[one], every) for one in order}
+    handoffs, outside, results = _check(chain, members, project.root)
     return ChainPlan(
         project=project,
-        name=name,
+        name=chain.name,
         title=chain.title,
         path=chain.path,
         max_parallel=chain.max_parallel,
-        values=MappingProxyType(values),
-        asked=MappingProxyType(asked),
+        values=values.parameters,
+        asked=values.asked,
         members=MappingProxyType(members),
         order=tuple(members),
         handoffs=handoffs,
         outside=outside,
         results=results,
         digest=_digest(members),
+        chain=chain,
+        derived=values.derived,
+        taken=values.taken,
     )
+
+
+def _check_used(chain: ChainFile, entries: Mapping[str, PipelineEntry], shown: str) -> None:
+    """Refuse a value no pipeline uses, so a misspelt name cannot quietly do nothing.
+
+    A value a derived value reads counts as used when a pipeline uses that derived value.
+    """
+    used = chain.reads_all({key for entry in entries.values() for key in entry.rules_needed})
+    for names, what, key in (
+        (chain.derived, "derived value", "derived"),
+        (chain.from_pipelines, "value", "from_pipelines"),
+        (chain.parameters, "parameter", "parameters"),
+    ):
+        unused = [one for one in names if one not in used]
+        if unused:
+            plural = "s" if len(unused) > 1 else ""
+            through = "" if key == "derived" else " or a derived value reads it"
+            raise ChainError(
+                f"No pipeline in {shown} uses the {what}{plural} {', '.join(unused)}. A pipeline uses one by "
+                f"writing ${{rules.{unused[0]}}}{through}. Remove it from '{key}' or check its spelling."
+            )
 
 
 def _entries(project: Project, chain: ChainFile) -> dict[str, PipelineEntry]:
@@ -240,12 +302,12 @@ def _member(project: Project, chain: ChainFile, entry: PipelineEntry, values: Ma
 
 
 def _check(
-    chain: ChainFile, members: Mapping[str, MemberPlan]
+    chain: ChainFile, members: Mapping[str, MemberPlan], root: Path
 ) -> tuple[tuple[Handoff, ...], tuple[tuple[Target, tuple[str, ...]], ...], tuple[tuple[Target, str], ...]]:
     """Every hand-off, or a refusal listing each way the order disagrees with the reads and writes."""
     shown = f"chain '{chain.name}'"
-    problems: list[str] = []
     before = {name: _before_all(members, name) for name in members}
+    problems: list[str] = _check_taken(chain, members, before, root)
 
     written: list[tuple[str, Touch]] = [(name, touch) for name, plan in members.items() for touch in plan.writes]
     for at, (name, touch) in enumerate(written):
@@ -295,6 +357,52 @@ def _check(
         if not any(touch.target.matches(target) for target in read_targets)
     )
     return tuple(handoffs), tuple((target, tuple(names)) for target, names in outside.items()), results
+
+
+def _check_taken(
+    chain: ChainFile, members: Mapping[str, MemberPlan], before: Mapping[str, frozenset[str]], root: Path
+) -> list[str]:
+    """Check each value taken from a pipeline against what that pipeline writes and who uses the value.
+
+    Refuses a file the pipeline does not write, and a pipeline using a value taken from its own result.
+    Returns, as problems with the order, each pipeline using the value that does not run after it.
+    """
+    problems: list[str] = []
+    for rule in chain.from_pipelines.values():
+        writer = members[rule.pipeline]
+        target = _file(rule.file, root)
+        if not any(touch.target.matches(target) for touch in writer.writes):
+            written = ", ".join(dict.fromkeys(touch.target.shown for touch in writer.writes)) or "nothing"
+            raise ChainError(
+                f"{rule.name} is taken from {rule.file}, but {rule.pipeline} does not write {rule.file}. It "
+                f"writes: {written}. Name one of those in 'file' for {rule.name} under 'from_pipelines'."
+            )
+        for name, plan in members.items():
+            uses = chain.reads_all(plan.given)
+            if rule.name not in uses:
+                continue
+            via = [one for one in plan.given if one in chain.derived and rule.name in chain.reads_all([one])]
+            through = f" through ${{rules.{via[0]}}}" if rule.name not in plan.given and via else ""
+            if name == rule.pipeline:
+                raise ChainError(
+                    f"{name} uses {rule.name}{through}, which is {rule.described()}: a value {name} has not "
+                    f"written yet when it starts. Take ${{rules.{rule.name}}} out of {name}, or take {rule.name} "
+                    f"from another pipeline."
+                )
+            if rule.pipeline in before[name]:
+                continue
+            if name in before[rule.pipeline]:
+                problems.append(
+                    f"{name} uses {rule.name}{through}, which is {rule.described()}, but {rule.pipeline} runs after "
+                    f"{name}. Reverse the order: {name} must run after {rule.pipeline}."
+                )
+            else:
+                problems.append(
+                    f"{name} uses {rule.name}{through}, which is {rule.described()}, but {name} does not run "
+                    f"after {rule.pipeline}, so it could start before the value is taken. Add {rule.pipeline} to "
+                    f"{name}'s 'after'."
+                )
+    return problems
 
 
 def _before_all(members: Mapping[str, MemberPlan], name: str) -> frozenset[str]:

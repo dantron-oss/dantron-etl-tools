@@ -166,7 +166,8 @@ def _refuse_files_a_pattern_claims(resolved_steps: list[Mapping[str, Any]], tool
     A writer whose path holds '*' takes every file its pattern fits as its own: it refuses one it did not
     write, or removes it with clear_matching_files. Another step's file there would be lost, or stop every
     run. Names are compared ignoring capitals, as Windows and macOS compare them. A path is no longer
-    claimed when every name it can take fits one of the owner's 'except_matching' entries.
+    claimed when every name it can take fits one of the owner's 'except_matching' entries. A file inside
+    a zip archive ('in/2026-03.zip!ledger.csv') is compared as the archive it sits in, the file on disk.
     Why: docs/design/tools.md#one-file-per-value
     """
     claims: list[tuple[str, str, tuple[str, ...]]] = []
@@ -180,8 +181,8 @@ def _refuse_files_a_pattern_claims(resolved_steps: list[Mapping[str, Any]], tool
             if "*" in value and field == "path" and tool.category == "output":
                 excepts = raw["config"].get(_EXCEPT_MATCHING) or ()
                 claims.append((raw["id"], value, tuple(entry for entry in excepts if isinstance(entry, str))))
-            elif not any(mark in value for mark in "*?["):
-                named.append((raw["id"], field, value))
+            elif not any(mark in _archive_of(value) for mark in "*?["):
+                named.append((raw["id"], field, _archive_of(value)))
     for owner, pattern, excepts in claims:
         folder = os.path.normcase(os.path.normpath(os.path.dirname(pattern)))
         before, after = (part.casefold() for part in os.path.basename(pattern).split("*", 1))
@@ -204,6 +205,12 @@ def _refuse_files_a_pattern_claims(resolved_steps: list[Mapping[str, Any]], tool
 
 #: The setting of a one-file-per-value writer naming files that fit its path but are not its own.
 _EXCEPT_MATCHING = "except_matching"
+
+
+def _archive_of(path: str) -> str:
+    """The file on disk a path names: the archive, for a file inside one, as 'in/2026-03.zip!ledger.csv'."""
+    at = path.lower().find(".zip!")
+    return path if at < 0 else path[: at + len(".zip")]
 
 
 def _left_out(entry: str, name: str) -> bool:

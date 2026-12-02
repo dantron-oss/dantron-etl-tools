@@ -28,6 +28,7 @@ from ..authoring import (
     compile_for,
     require_columns,
 )
+from ._archives import check_archive_settings
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows, write_file
 from ._files import MAKE_FOLDERS, MAKE_FOLDERS_HELP, make_folders_field, refuse_to_overwrite, require_output_folder
 from ._per_value import (
@@ -468,6 +469,7 @@ class WritePdf:
         """Refuse a path that is not a PDF, a logo that is missing with nothing to draw instead, and a
         block whose settings do not fit its kind, and owner-only permissions on Windows."""
         refuse_owner_only_on_windows("write_pdf", config)
+        check_archive_settings("write_pdf", config, writes=("path",), other=("logo",))
         if is_remote(config.get("logo")):
             raise ConfigError(
                 f"write_pdf reads 'logo' from this computer only, but it is '{config['logo']}', an address in "

@@ -141,6 +141,36 @@ once, for the whole chain, is the only way to be sure every pipeline used the sa
 **Rejected.** Silently letting the chain's value win with nothing shown. Refusing any rule a
 pipeline also sets itself: that would rule out the main thing parameters are for.
 
+<a id="values-worked-out-from-the-parameters"></a>
+
+### Values worked out from the parameters, and values taken from a pipeline
+
+**Decided.** `derived` gives a value worked out from the others by one expression of the library's
+own language, on a one-row frame. `from_pipelines` gives a value read from the one-row file a
+pipeline of the chain writes, once it has finished.
+
+**Why derived values.** A month-end chain typed its period, its first day, its last day, a label and
+the next period's start by hand. A mismatch between them is a wrong month that nothing reports.
+Worked out from one value, they cannot disagree. The expression language is reused, whitelist and
+all: no new syntax, no new evaluator. `today()` is refused, so a chain's values do not change with
+the day it is checked on. A derived value cannot be given for a run: the values it reads can.
+
+**Why values from a pipeline.** One pipeline works out a value, such as the latest date in a
+table, that a later one needs as a setting. Before anything runs the chain is checked with an
+`example` of the value. After the pipeline finishes, the value is read in the chain's own process,
+between pipelines, and everything is checked again with it: a value can change a path, and so a
+hand-off. A pipeline that uses the value must run after the one it comes from; this is the same rule
+as a hand-off of a file. A file an earlier run left behind is never read: a run that does not run
+the pipeline must be given the value.
+
+**The confirmed plan.** A real run is confirmed against the plan built with the example, because the
+value cannot be known before the pipeline runs. The check that runs again once it is taken is what
+protects the run: a refusal stops the chain before another pipeline starts.
+
+**Rejected.** A new syntax for derived values, or a small evaluator: the expression language already
+does this and is already checked. Reading the value inside a worker process: the parent decides what
+starts next, so it reads the value.
+
 <a id="the-chains-page-is-a-graph-and-nothing-more"></a>
 
 ## The chain's page draws the chain and runs it
