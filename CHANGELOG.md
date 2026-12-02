@@ -7,6 +7,17 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **A tab named from another port.** `sheet_name_from_port: {port, column}` fills the `*` in a tab's
+  name from one value in another port, such as `Billed in *` and a month label made in the flow.
+  The tab is named even in a month when its own port has no rows, so with `allow_empty` it is
+  written with headings only instead of being left out. With `file_name_from`, a names port carrying
+  that column gives each workbook its own name.
+- **Leave a notes tab's row heights to the spreadsheet.** `paragraph_heights: auto` on a notes tab
+  stores no height for its paragraph rows, so a spreadsheet fits each wrapped row to its text when
+  it opens the file. Left out, the counted estimate is stored as before.
+
 ## [0.18.0] - 2026-12-02
 
 What the writers still lacked to lay out every invoice, statement and workbook without a script:
