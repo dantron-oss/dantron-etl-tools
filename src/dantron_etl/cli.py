@@ -2,7 +2,8 @@
 
 ``view`` opens the viewer, ``run`` runs a pipeline or a chain, ``check`` loads one without running
 it, ``chain suggest`` writes a first chain file, ``new`` writes a starter project, ``init`` adds the
-viewer's launchers to a repo that already exists. The rest print the catalog.
+viewer's launchers to a repo that already exists, ``repair-pivots`` mends workbooks whose pivot
+caches link to another cache's rows. The rest print the catalog.
 
 This module imports only the standard library at the top, so ``--help`` answers quickly. Each
 command imports what it needs when it runs.
@@ -30,6 +31,7 @@ from .paths import ProjectRootNotFound
 
 if TYPE_CHECKING:  # types only: each command imports what it needs when it runs
     from .chains import ChainPlan, ChainRun
+    from .repair_pivots import Diagnosis
     from .trace import StepEvent
     from .viewer.project import PipelineEntry, Project
     from .viewer.runs import RunRecord
@@ -214,6 +216,29 @@ def _parser() -> argparse.ArgumentParser:
         "Every option after 'migrate' is passed on; see 'migrate --help'.",
         f"{COMMAND} migrate --write pipelines",
     )
+
+    repair = command(
+        "repair-pivots",
+        "Find and repair workbooks whose pivot tables read another pivot cache's rows.",
+        "openpyxl, when it saves a workbook of several pivot caches, links every cache to the first\n"
+        "cache's rows. Excel then asks to repair the file, or shows a pivot built on the wrong rows\n"
+        "until it is refreshed. --check lists the workbooks affected and changes nothing. Otherwise each\n"
+        "one affected is repaired, into the --out folder or in place with --in-place. Only the links\n"
+        "change; every other part of the file is copied as it was. A workbook whose rows cannot be\n"
+        "matched to their cache for certain is named and left alone.\n\n"
+        "A folder is searched for .xlsx and .xlsm files, in its subfolders too. A copy written to --out\n"
+        "keeps its name, and its subfolder below the folder named.\n\n"
+        "Exits with 0 when no workbook is affected (with --check) or every one was repaired, 1 when one\n"
+        "is affected (with --check) or could not be repaired, and 2 when a file cannot be read.",
+        f"{COMMAND} repair-pivots --check reports\n  {COMMAND} repair-pivots reports --out repaired",
+    )
+    repair.add_argument("paths", nargs="+", metavar="PATH", help="workbooks, or folders to search for them")
+    what = repair.add_mutually_exclusive_group(required=True)
+    what.add_argument("--check", action="store_true", help="only list the workbooks affected; change nothing")
+    what.add_argument("--out", metavar="DIR", help="write a repaired copy of each workbook affected into this folder")
+    what.add_argument("--in-place", action="store_true", help="replace each workbook affected with its repaired copy")
+    repair.add_argument("--overwrite", action="store_true", help="with --out, replace a copy already in the folder")
+    repair.set_defaults(action=_repair_pivots)
 
     new = command(
         "new",
@@ -775,6 +800,86 @@ def _migrate(rest: list[str]) -> int:
     from .migrate import main as migrate_main
 
     return migrate_main(rest)
+
+
+def _repair_pivots(arguments: argparse.Namespace) -> int:
+    """--check: 0 none affected, 1 some affected, 2 a file unreadable. Repairing: 0 all repaired, 1 one not, 2 unreadable."""
+    from .repair_pivots import PivotRepairError, diagnose, repair, workbooks
+
+    if arguments.overwrite and arguments.out is None:
+        print("--overwrite goes with --out: it replaces a copy already in that folder", file=sys.stderr)
+        return 2
+    found = workbooks(arguments.paths)
+    if not found:
+        print(f"No .xlsx or .xlsm file found in {', '.join(arguments.paths)}")
+        return 0
+
+    unreadable = cannot = 0
+    affected: list[tuple[Diagnosis, Path]] = []
+    for path, name in found:
+        try:
+            diagnosis = diagnose(path)
+        except PivotRepairError as error:
+            print(f"{error}; not read")
+            unreadable += 1
+            continue
+        if not diagnosis.affected:
+            continue
+        if diagnosis.refusal is None:
+            print(f"{path}: pivot caches link to rows not their own")
+            affected.append((diagnosis, name))
+        else:
+            print(f"{path}: pivot caches link to rows not their own, and it cannot be repaired: {diagnosis.refusal}")
+            cannot += 1
+        for cache in diagnosis.caches:
+            print(f"  {cache.describe()}")
+
+    fine = len(found) - unreadable - cannot - len(affected)
+    counts = [f"{fine} fine", f"{cannot} cannot be repaired", f"{unreadable} not readable"]
+    if arguments.check:
+        print(f"Looked at {len(found)} workbook(s): {len(affected)} to repair, " + ", ".join(counts))
+        return 2 if unreadable else 1 if affected or cannot else 0
+
+    repaired = 0
+    for diagnosis, target in _repair_targets(affected, arguments):
+        if isinstance(target, str):
+            print(f"{diagnosis.path}: not repaired, {target}")
+            cannot += 1
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            repair(diagnosis, target)
+        except (PivotRepairError, OSError) as error:
+            print(f"{diagnosis.path}: not repaired, {error}")
+            cannot += 1
+            continue
+        repaired += 1
+        print(f"{diagnosis.path}: repaired {'in place' if arguments.in_place else f'into {target}'}")
+    counts[1] = f"{cannot} not repaired"
+    print(f"Looked at {len(found)} workbook(s): {repaired} repaired, " + ", ".join(counts))
+    return 2 if unreadable else 1 if cannot else 0
+
+
+def _repair_targets(affected: Sequence[tuple[Diagnosis, Path]], arguments: argparse.Namespace) -> list[tuple[Diagnosis, Path | str]]:
+    """Where each repaired workbook goes, or why it is not written. All decided before anything is written."""
+    if arguments.in_place:
+        return [(diagnosis, diagnosis.path) for diagnosis, _ in affected]
+    out = Path(arguments.out)
+    claimed: dict[str, Path] = {}
+    targets: list[tuple[Diagnosis, Path | str]] = []
+    for diagnosis, name in affected:
+        target = out / name
+        key = os.path.normcase(target.resolve())
+        if key == os.path.normcase(diagnosis.path.resolve()):
+            targets.append((diagnosis, f"--out would replace the workbook itself at {target}; use --in-place for that"))
+        elif key in claimed:
+            targets.append((diagnosis, f"{claimed[key]} is written to {target} already"))
+        elif target.exists() and not arguments.overwrite:
+            targets.append((diagnosis, f"{target} is there already; add --overwrite to replace it"))
+        else:
+            claimed[key] = diagnosis.path
+            targets.append((diagnosis, target))
+    return targets
 
 
 def _new(arguments: argparse.Namespace) -> int:

@@ -739,3 +739,37 @@ AWS: the sign-in, the bucket and an object already at `path` are checked when th
 anything is uploaded. The workbook uploaded is the same file, byte for byte, that a local `path`
 would get. Leave `s3_encryption` out to use the bucket's own default. When the sign-in has expired,
 the step stops and says to run `aws sso login --profile reporting` again.
+
+## Repair pivot caches in old workbooks
+
+Before 0.20.3, `write_excel` saved a template with several pivot caches the way openpyxl does: every
+cache linked to the first cache's rows. A script of your own that opens a workbook in openpyxl and
+saves it does the same. Excel then asks to repair the file when it opens, or shows a pivot built on
+another cache's rows until someone presses Refresh.
+
+First see which workbooks are affected. This reads them and changes nothing:
+
+```bash
+dantron-etl repair-pivots --check reports
+```
+
+It looks through the folder and its subfolders for `.xlsx` and `.xlsm` files. For each one affected
+it prints every pivot cache, the rows it links to, and the rows that are its own. It exits with 0
+when none is affected, 1 when some are, and 2 when a file cannot be read.
+
+Then write repaired copies into a new folder, and open a few in Excel before you replace anything:
+
+```bash
+dantron-etl repair-pivots reports --out reports_repaired
+```
+
+Each copy keeps its name and its subfolder. A copy already in that folder is left alone unless you
+add `--overwrite`. Once you are happy, `--in-place` repairs the files themselves. Each one is
+written beside the original, checked, and only then put in its place, so a failure leaves the
+original as it was.
+
+Only the links change. Every other part of the file, the sheets, the pivot tables and each cache's
+rows, is copied unchanged. A cache's own rows are the part numbered like it, when that part holds
+as many rows as the cache says and each row has one value per field. When the numbering does not
+fit, the one part that does is used. When no part fits, or two could, the workbook is named with
+the reason and left alone: open it in Excel and refresh its pivots instead.

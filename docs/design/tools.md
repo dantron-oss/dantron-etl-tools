@@ -449,6 +449,30 @@ values a spreadsheet saved in it once, for every workbook they check. Writing op
 workbook, and reads the saved values once for all of them. With one workbook per value, the template
 opened to check tab names before any file is removed is the one the first workbook is written into.
 
+### Repairing pivot caches saved by openpyxl
+
+The first of those faults is in every workbook of several caches that openpyxl saved: this library
+before 0.20.3, and any script that opens a workbook in openpyxl and saves it. One consumer found it
+in 120 of 135 workbooks. `dantron-etl repair-pivots` mends them. It is a command, not a tool: it
+mends files a pipeline has already written, and it reshapes no data.
+
+The fault is in the links alone. Each cache's own rows are still in the file, numbered like the
+cache, so the repair changes only the Target of each wrong link, character for character, and adds
+a content type only if one is missing. It never goes through openpyxl, since openpyxl's own save is
+what broke the file. Every other entry of the zip is copied unchanged, in its place, with its
+compression.
+
+It never guesses which rows are a cache's own. The part numbered like the cache must hold as many
+rows as the cache's recordCount, each with one value per field the cache holds (a field with
+databaseField="0", a date grouping or a calculated field, holds none). When it does not, the one
+part that fits is used. When none fits, or two could, the file is refused and left alone. So is a
+cache that links, alone, to rows that fit while the part numbered like it fits too: either could be
+right. Refreshing in Excel mends any of those.
+
+The repaired copy is written beside its target, checked (the same entries in the same order, every
+one but the edited ones with the same checksum and size, and every cache now on rows of its own),
+and only then renamed into place.
+
 ### One long tab streamed beside tabs built in memory
 
 A real pack is rarely one plain tab. It is a cover of notes, a tab of blocks, and one tab of a quarter
