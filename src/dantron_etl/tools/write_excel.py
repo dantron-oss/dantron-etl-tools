@@ -439,6 +439,11 @@ class WriteExcel:
                             non_empty=True,
                             items=ConfigField(type="string", description="One column.", non_empty=True),
                         ),
+                        "blank_headings_styled": ConfigField(
+                            type="boolean",
+                            description="Set true to give each blank heading cell the heading row's look (bold, border, "
+                            "fill, alignment), so a boxed heading row has no gap. Left out, a blank heading is a bare cell.",
+                        ),
                         **fill_fields(),
                     }, tuple(TEXT_STYLES)),
                 ),
@@ -777,7 +782,8 @@ class WriteExcel:
                 "paired in order: this table's 'account' against the lines' 'Debit'.",
                 "'blank_headings' leaves the heading cell of the columns it lists empty, as over a column "
                 "a label already describes. A spreadsheet table needs every heading, so the two are refused "
-                "together.",
+                "together. Left out, a blank heading is a bare cell; 'blank_headings_styled: true' gives it the "
+                "heading row's look, so a boxed heading row has no gap.",
                 "A notes tab takes blocks too: a block 'gap_after_previous' rows down sits under the "
                 "paragraphs, and moves down when there are more of them.",
                 "A block 'gap_after_previous' rows down starts in the column of the table before it, or in "
@@ -1009,6 +1015,11 @@ class WriteExcel:
                 validate_row_height(f"the text style {name!r}", change.get("row_height"))
         for spec in _table_specs(config):
             blank = spec.get("blank_headings") or ()
+            if spec.get("blank_headings_styled") and not blank:
+                raise ConfigError(
+                    f"write_excel was given 'blank_headings_styled' on tab {spec['sheet']!r} without 'blank_headings'; "
+                    f"it styles the blank heading cells, and there are none. Take it out, or list the blank headings."
+                )
             if blank and spec.get("table") is not None:
                 raise ConfigError(
                     f"write_excel was given 'blank_headings' with 'table' on tab {spec['sheet']!r}; a spreadsheet table "

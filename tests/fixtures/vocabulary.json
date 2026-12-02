@@ -2591,6 +2591,15 @@
                 "required": false,
                 "type": "array"
               },
+              "blank_headings_styled": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "boolean"
+              },
               "blocks": {
                 "default": null,
                 "enum": null,
@@ -2633,6 +2642,15 @@
                       "non_empty": true,
                       "required": false,
                       "type": "array"
+                    },
+                    "blank_headings_styled": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": null,
+                      "non_empty": false,
+                      "required": false,
+                      "type": "boolean"
                     },
                     "body": {
                       "default": null,

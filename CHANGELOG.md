@@ -7,6 +7,14 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **A blank heading can keep the heading row's look.** `blank_headings_styled: true` gives each
+  blank heading cell the same bold, border, fill and alignment as its neighbours, so a boxed heading
+  row has no gap. Left out, a blank heading is a bare cell, as before.
+- **A tab named from another port can hold blocks.** `sheet_name_from_port` names one tab, so a
+  table and blocks under it work there as on any tab. A test now pins it.
+
 ## [0.18.1] - 2026-12-02
 
 Two layout gaps found while rebuilding real workbooks on 0.18.0.

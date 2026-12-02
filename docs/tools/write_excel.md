@@ -223,6 +223,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].overflow.start` | integer | optional |  | The number the first new tab gets. Left out, 2. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blank_headings[]` | string | optional |  | One column. |
+| `sheets[].blank_headings_styled` | boolean | optional |  | Set true to give each blank heading cell the heading row's look (bold, border, fill, alignment), so a boxed heading row has no gap. Left out, a blank heading is a bare cell. |
 | `sheets[].template_tab` | string | optional | `replace`, `fill` | With 'template', for a tab the template already has: 'replace' (left out) writes the tab afresh in its place; 'fill' keeps the tab, with its own cells, styles, pictures and formulas, and writes the rows into it at 'at'. |
 | `sheets[].clear` | array | optional |  | With 'template_tab: fill': ranges whose values are emptied before the rows are written, their styles kept, such as 'A2:H' (row 2 down to the tab's last used row) or 'J3:K3'. |
 | `sheets[].clear[]` | string | optional |  | One range, such as 'A2:H10', or 'A2:H' to run to the tab's last used row. |
@@ -432,6 +433,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].heading_labels[].label` | string | required |  | The text its heading cell shows. |
 | `sheets[].blocks[].heading_labels_from` | string | optional |  | A port of heading labels: its text columns 'column' and 'label' give a column's name and the text its heading cell shows. With file_name_from, a port carrying that column is split per workbook. |
 | `sheets[].blocks[].orientation` | string | optional | `rows`, `columns` | 'rows' (left out) writes each row of the port on a row under the headings. 'columns' writes it turned: the column names down the first column, each row of the port in the next column. |
+| `sheets[].blocks[].blank_headings_styled` | boolean | optional |  | Set true to give each blank heading cell the heading row's look (bold, border, fill, alignment), so a boxed heading row has no gap. Left out, a blank heading is a bare cell. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `sheets[].blocks[].header_band.style` | object | optional |  | The band row's own style. Left out, the band looks like the headings, centred. |
@@ -645,7 +647,7 @@ More on some settings:
 - A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule without one: whole numbers on a count row, percentages on a rate row.
 - A column that only steers a formula ('negate_when', 'sum_from') is not written.
 - 'sum_from' matches columns of different names with 'match_this' and 'match_other', paired in order: this table's 'account' against the lines' 'Debit'.
-- 'blank_headings' leaves the heading cell of the columns it lists empty, as over a column a label already describes. A spreadsheet table needs every heading, so the two are refused together.
+- 'blank_headings' leaves the heading cell of the columns it lists empty, as over a column a label already describes. A spreadsheet table needs every heading, so the two are refused together. Left out, a blank heading is a bare cell; 'blank_headings_styled: true' gives it the heading row's look, so a boxed heading row has no gap.
 - A notes tab takes blocks too: a block 'gap_after_previous' rows down sits under the paragraphs, and moves down when there are more of them.
 - A block 'gap_after_previous' rows down starts in the column of the table before it, or in its own 'column'. Its 'title' rows sit above it, so a label follows the table above it however long that table grows.
 - A width is the characters a column shows. The width stored carries the spreadsheet's few pixels of padding, as xlsxwriter and pandas store it: 14 is stored as 14.71.
