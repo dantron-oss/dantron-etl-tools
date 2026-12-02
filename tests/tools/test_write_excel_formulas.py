@@ -8,8 +8,8 @@ The rules pinned here, each with its mirror:
 - 'value', 'total' and 'sum_from' write a formula on the rows they pick and leave every other cell a
   value. Each cell is saved with the flow's figure, so a program reading it sees the figure.
 - A formula that gives another figure than the flow's, reads an empty cell, divides by zero,
-  totals nothing or matches a key a spreadsheet would read as a pattern is refused before anything
-  is written.
+  totals nothing or matches on an empty key is refused before anything is written. A key a
+  spreadsheet would read as a pattern is escaped: see test_write_excel_formula_additions.py.
 """
 
 import ast
@@ -242,10 +242,9 @@ class TestSumFrom:
         write({"summary": SUMMARY, "repayments": repayments}, two_tabs(tmp_path / "a.xlsx", {**SUM_FROM, "round": 2}))
         assert formulas(tmp_path / "a.xlsx", "Summary")[1][1].startswith("=ROUND(SUMIFS(")
 
-    @pytest.mark.parametrize("key", ["E*", "<5", "?1", None])
-    def test_a_key_a_spreadsheet_reads_as_a_pattern_or_an_empty_key_is_refused(self, tmp_path: Path, key: str | None) -> None:
-        summary = SUMMARY.with_columns(pl.Series("entity", ["E1", key, "E3"]))
-        assert "pattern" in refusal(DataError, {"summary": summary, "repayments": REPAYMENTS}, two_tabs(tmp_path / "a.xlsx", SUM_FROM))
+    def test_an_empty_key_is_refused(self, tmp_path: Path) -> None:
+        summary = SUMMARY.with_columns(pl.Series("entity", ["E1", None, "E3"]))
+        assert "an empty key" in refusal(DataError, {"summary": summary, "repayments": REPAYMENTS}, two_tabs(tmp_path / "a.xlsx", SUM_FROM))
 
     def test_keys_of_different_types_are_refused(self, tmp_path: Path) -> None:
         repayments = REPAYMENTS.with_columns(pl.Series("entity", [1, 2, 1, 2]))

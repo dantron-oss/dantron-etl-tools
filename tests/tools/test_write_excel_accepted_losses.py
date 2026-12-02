@@ -12,6 +12,9 @@ The rules pinned here, each with its mirror:
 - Each kind of loss refused today is refused with the name to list, and listing that name fills the
   tab. A tab holding two kinds is refused while either one is not listed, naming only that one.
 - A listed kind the tab does not hold leaves no note.
+- A saved sort written on the tab itself, <sortState> outside any filter, is not kept by a rewrite:
+  it is refused naming 'saved_sort', and listed it is dropped. Its mirror, a saved sort inside the
+  tab's filter dropdowns, is kept by the rewrite: it is not refused, and it is in the written file.
 - A formula that spills cannot be accepted: the refusal says so, and 'spilling_formulas' is not a
   name the setting takes. An unknown name is refused at load.
 - The setting with no tab filled in place is refused at load; without the setting, a fill of a tab
@@ -52,6 +55,8 @@ _PERSONS = (
     b"</personList>"
 )
 
+_SORT = b'<sortState ref="A2:C2"><sortCondition descending="1" ref="C2:C2"/></sortState>'
+
 
 def _png(path: Path) -> Path:
     def chunk(kind: bytes, data: bytes) -> bytes:
@@ -89,10 +94,20 @@ def template(path: Path, *extras: str) -> Path:
                 detail.ignore_errors({"number_stored_as_text": "A1:A50"})
             elif extra == "spill":
                 detail.write_dynamic_array_formula("H2:H3", "=I2:I3*2", None, 0.4)
+            elif extra == "filter_sort":
+                detail.autofilter("A1:C2")
     parts = {}
     with zipfile.ZipFile(made) as source:
         for name in source.namelist():
             parts[name] = source.read(name)
+    sheet_xml = "xl/worksheets/sheet1.xml"
+    if "sort" in extras:
+        # A sort saved on the tab, outside any filter, as a spreadsheet writes it after sorting a range.
+        parts[sheet_xml] = parts[sheet_xml].replace(b"</sheetData>", b"</sheetData>" + _SORT, 1)
+    if "filter_sort" in extras:
+        # The same sort saved inside the tab's filter dropdowns.
+        parts[sheet_xml] = parts[sheet_xml].replace(b'<autoFilter ref="A1:C2"/>', b'<autoFilter ref="A1:C2">' + _SORT + b"</autoFilter>", 1)
+        assert _SORT in parts[sheet_xml]
     if "threaded" in extras:
         parts["xl/threadedComments/threadedComment1.xml"] = _THREADED
         parts["xl/persons/person.xml"] = _PERSONS
@@ -169,6 +184,7 @@ class TestThreadedComments:
         ("header_picture", "header_footer_pictures"),
         ("background", "background_picture"),
         ("ignored_errors", "ignored_errors"),
+        ("sort", "saved_sort"),
     ],
 )
 def test_each_refusal_names_its_kind_and_listing_it_fills_the_tab(tmp_path: Path, extra: str, name: str) -> None:
@@ -178,6 +194,24 @@ def test_each_refusal_names_its_kind_and_listing_it_fills_the_tab(tmp_path: Path
     out, result = fill(tmp_path, made, accept_template_losses=[name])
     assert openpyxl.load_workbook(out)["Detail"]["A2"].value == "4000"
     assert len(result.notes) == 1 and "dropped from template tab 'Detail'" in result.notes[0]
+
+
+class TestSavedSort:
+    def test_a_sort_saved_on_the_tab_is_refused_and_listed_it_is_dropped(self, tmp_path: Path) -> None:
+        made = template(tmp_path / "t.xlsx", "sort")
+        with pytest.raises(ConfigError, match="a saved sort \\(list saved_sort in 'accept_template_losses' to drop it\\)"):
+            fill(tmp_path, made)
+        out, result = fill(tmp_path, made, accept_template_losses=["saved_sort"])
+        with zipfile.ZipFile(out) as written:
+            assert b"sortState" not in written.read("xl/worksheets/sheet1.xml")
+        assert result.notes == ("write_excel dropped from template tab 'Detail', as 'accept_template_losses' allows: a saved sort",)
+
+    def test_a_sort_saved_in_the_filter_dropdowns_is_kept_and_not_refused(self, tmp_path: Path) -> None:
+        out, result = fill(tmp_path, template(tmp_path / "t.xlsx", "filter_sort"))
+        with zipfile.ZipFile(out) as written:
+            sheet = written.read("xl/worksheets/sheet1.xml")
+        assert b'<autoFilter ref="A1:C2"><sortState ref="A2:C2"><sortCondition descending="1" ref="C2:C2"/></sortState></autoFilter>' in sheet
+        assert openpyxl.load_workbook(out)["Detail"]["A3"].value == "1000" and result.notes == ()
 
 
 class TestTwoKindsOnOneTab:
