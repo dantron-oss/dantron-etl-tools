@@ -231,6 +231,7 @@ def validate_layout_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> No
 
     if entry.get("table") is None:
         return
+    _validate_excluded_columns(entry, frame)
     seen: dict[str, str] = {}
     for column in frame.columns:
         earlier = seen.get(column.lower())
@@ -241,6 +242,39 @@ def validate_layout_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> No
                 f"one of them upstream, or leave 'table' out."
             )
         seen[column.lower()] = column
+
+
+def table_width(entry: Mapping[str, Any], frame: pl.DataFrame) -> int:
+    """How many of the written columns, from the left, a spreadsheet table covers: all but 'exclude_columns'."""
+    return frame.width - len((entry.get("table") or {}).get("exclude_columns") or ())
+
+
+def _validate_excluded_columns(entry: Mapping[str, Any], frame: pl.DataFrame) -> None:
+    """Refuse 'exclude_columns' naming a column not written, one twice, every column, or columns not at the right edge."""
+    excluded = list(entry["table"].get("exclude_columns") or ())
+    if not excluded:
+        return
+    sheet = entry["sheet"]
+    missing = [name for name in excluded if name not in frame.columns]
+    if missing:
+        raise ConfigError(
+            f"write_excel was given 'exclude_columns' {missing} on tab {sheet!r}, which port {entry['port']!r} does not "
+            f"write; it writes: {', '.join(frame.columns)}"
+        )
+    if len(set(excluded)) != len(excluded):
+        raise ConfigError(f"write_excel was given 'exclude_columns' {excluded} on tab {sheet!r}, which names a column twice.")
+    if len(excluded) >= frame.width:
+        raise ConfigError(
+            f"write_excel was given 'exclude_columns' {excluded} on tab {sheet!r}, which leaves the table no column. "
+            f"Leave 'table' out instead."
+        )
+    edge = frame.columns[frame.width - len(excluded) :]
+    if set(edge) != set(excluded):
+        raise ConfigError(
+            f"write_excel was given 'exclude_columns' {excluded} on tab {sheet!r}; columns written beside the table must "
+            f"be the right-most ones written, and the right-most {len(excluded)} are {edge}. Move "
+            f"{[name for name in excluded if name not in edge]} to the end of the port's columns upstream."
+        )
 
 
 def names_the_same_file(template: str, path: str) -> bool:
