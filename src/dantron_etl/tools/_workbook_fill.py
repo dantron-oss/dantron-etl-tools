@@ -205,12 +205,17 @@ def validate_template_cells(config: Mapping[str, Any], specs: Sequence[Mapping[s
 
 
 class TemplateView:
-    """The template as the checks read it: its cells and formulas, and the values a spreadsheet last saved."""
+    """The template as the checks read it: its cells and formulas, and the values a spreadsheet last saved.
 
-    def __init__(self, path: str) -> None:
+    `book` is the template already open, read and not yet changed, when the caller has it: the view
+    reads it rather than opening the file again, and leaves it open.
+    """
+
+    def __init__(self, path: str, book: Any = None) -> None:
         self.path = path
-        self._book: Any = None
+        self._book: Any = book
         self._values: Any = None
+        self._owned = book is None
 
     @property
     def book(self) -> Any:
@@ -229,15 +234,16 @@ class TemplateView:
         return self._values
 
     def close(self) -> None:
-        for book in (self._book, self._values):
+        for book in (self._book if self._owned else None, self._values):
             if book is not None:
                 book.close()
 
 
 @contextmanager
-def template_view(path: str) -> Iterator[TemplateView]:
-    """The template, opened only when a check asks for it, and always closed."""
-    view = TemplateView(path)
+def template_view(path: str, book: Any = None) -> Iterator[TemplateView]:
+    """The template, opened only when a check asks for it, and always closed; or `book`, the template
+    already open, which is left open."""
+    view = TemplateView(path, book)
     try:
         yield view
     finally:
@@ -411,6 +417,10 @@ _LOST_PARTS: Final[Mapping[str, tuple[str, str]]] = {
     "webPublishItems": ("web_publishing", "web publishing settings"),
     "customProperties": ("custom_properties", "custom properties"),
 }
+#: A tab's cells, from <sheetData> to </sheetData>, with any namespace prefix.
+_SHEET_DATA: Final[re.Pattern[bytes]] = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?sheetData\b(?:[^>]*/>|.*?</(?:[A-Za-z_][\w.-]*:)?sheetData\s*>)", re.DOTALL)
+#: A cell holding a formula that spills (cm) or a picture or data type (vm), by its attribute.
+_MARKED_CELL: Final[re.Pattern[bytes]] = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?c\s[^>]*?\b(cm|vm)\s*=")
 #: The kinds of linked part a tab may have and keep. The printer's own settings are not kept, but the page setup is.
 _KEPT_LINKS: Final[frozenset[str]] = frozenset({"drawing", "vmlDrawing", "comments", "table", "pivotTable", "hyperlink", "printerSettings"})
 _DRAWN: Final[Mapping[str, tuple[str, str]]] = {
@@ -477,21 +487,24 @@ def template_losses(view: TemplateView, sheet: str) -> list[tuple[str, str]]:
         names = set(source.namelist())
         part = sheet_parts(source)[sheet]
         rels = _linked(source, names, part)
-        for _, node in ElementTree.iterparse(source.open(part)):
-            tag = node.tag.rsplit("}", 1)[-1]
-            if tag == "c" and node.get("cm") is not None:
-                in_cells.add((SPILLING_FORMULAS, "a formula that spills into the cells beside it (a dynamic array)"))
-            elif tag == "c" and node.get("vm") is not None:
-                in_cells.add(("pictures_in_cells", "a picture in a cell or a linked data type"))
-            elif tag == "row":
-                node.clear()
-            elif tag == "worksheet":
-                for child in node:
-                    name = child.tag.rsplit("}", 1)[-1]
-                    if name not in _KEPT_PARTS:
-                        lost.append(_LOST_PARTS.get(name, ("unread_parts", f"the part {name!r}, which is not read")))
-                        # A part this one links to, such as a background's picture, goes with it.
-                        owned.update(value for item in child.iter() for key, value in item.attrib.items() if key == _RELATION_ID)
+        data = source.read(part)
+        # The cells are searched as text, and the rest of the tab, without them, read as XML: reading
+        # every cell as XML took most of the time a large tab's check took.
+        cells = _SHEET_DATA.search(data)
+        if cells is not None:
+            for found in _MARKED_CELL.finditer(data, cells.start(), cells.end()):
+                in_cells.add(
+                    (SPILLING_FORMULAS, "a formula that spills into the cells beside it (a dynamic array)")
+                    if found.group(1) == b"cm"
+                    else ("pictures_in_cells", "a picture in a cell or a linked data type")
+                )
+            data = data[: cells.start()] + data[cells.end() :]
+        for child in ElementTree.fromstring(data):
+            name = child.tag.rsplit("}", 1)[-1]
+            if name not in _KEPT_PARTS:
+                lost.append(_LOST_PARTS.get(name, ("unread_parts", f"the part {name!r}, which is not read")))
+                # A part this one links to, such as a background's picture, goes with it.
+                owned.update(value for item in child.iter() for key, value in item.attrib.items() if key == _RELATION_ID)
         lost.extend(sorted(in_cells))
         for rel, kind, target in rels:
             if rel in owned:

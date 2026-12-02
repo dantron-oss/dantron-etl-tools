@@ -7,6 +7,41 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-02
+
+Nested exact arithmetic no longer exhausts memory; number rules keep their places; wildcard keys in
+sum_from; faster template fills.
+
+### Added
+
+- **A number in a rules file keeps the places you wrote.** `rate: 1.10` is written into an expression
+  as `1.10`, so beside an exact decimal column it counts 2 places, as `1.10` typed there does. This
+  applies to rules files and the project settings files; a whole number stays a whole number. A
+  pipeline whose rules hold such numbers gets a new fingerprint once, so a cached port is not reused
+  that first time.
+
+### Changed
+
+- **write_excel `sum_from` and `average_from` match a key with `* ? ~` or a leading `< > =` exactly**
+  instead of refusing it. The formula escapes it with `SUBSTITUTE` and `"="&`, only in a key column
+  that needs it.
+- **write_excel reads a template fewer times when filling a tab**, and scans the tab's cells faster.
+
+### Fixed
+
+- **Nested exact arithmetic no longer exhausts memory.** Each exact operation read its values
+  several times, and a value that was itself a calculation was copied at every read, so nesting
+  multiplied the work: `round([a] * round([g], 12) * [r], 10)` never finished and could use tens of
+  gigabytes. Each such value is now worked out once. That expression compiles in a fraction of a
+  second and works out 20,000 rows in about a tenth of a second. Every answer is the same as before.
+- **The same fix covers functions that read a value many times** when nested: `mod`, `month_end`,
+  `months_between`, `days_between`, `round`, `greatest`, `floor` and `ceil`.
+- **An expression too large for the engine is refused before any row is read.** A compiled
+  expression past 100,000 parts stops the step, naming the expression and saying to split it across
+  formula steps. Nothing written plainly within the expression limits reaches it.
+- **A sort saved inside a filled tab's filter dropdowns is kept.** One saved on the tab itself is
+  refused as `saved_sort` unless listed in `accept_template_losses`, as before.
+
 ## [0.19.2] - 2026-12-02
 
 A new tool, read_json (39 tools now), a `fill()` function for text, error cells read on purpose, and
@@ -1022,7 +1057,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...HEAD
+[0.19.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.4...v0.19.0

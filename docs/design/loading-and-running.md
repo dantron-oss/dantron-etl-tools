@@ -170,6 +170,12 @@ nested: a rule's conditions, an aggregation's value and a new column's name all 
 next to an expression wanting the opposite spelling. Where the template stops, everything below is
 written as is.
 
+A number with a decimal point in a rules file, or in the project settings file, keeps the text it
+was written as. YAML reads `1.10` as the float 1.1, which would lose a place an exact decimal
+counts, so those files are read with a loader that keeps the text beside the float. The value is a
+float everywhere else, and a reference that is a whole field gets a plain float. Rules given in
+code are plain values and are written as Python prints them.
+
 The `{scratch}` token has no dollar sign and is never touched here. It belongs to the conformance
 check.
 

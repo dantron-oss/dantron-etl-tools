@@ -1,9 +1,12 @@
 """write_excel formulas: a blank weighted average where the weights add up to 0, text functions in a
-'value', columns written beside a spreadsheet table, and 'sum_of'.
+'value', columns written beside a spreadsheet table, 'sum_of', and 'sum_from' keys a spreadsheet
+would read as a pattern.
 
 Each formula written is worked out again here from the cells it points at in the saved file, by a
-small spreadsheet of its own (IF, SUMIFS, SUMPRODUCT over arrays, SUM, ROUND, LEN, LEFT, RIGHT and &,
-counting characters as a spreadsheet does), and must give the figure saved in its cell.
+small spreadsheet of its own (IF, SUMIFS, AVERAGEIFS, SUMPRODUCT over arrays, SUM, ROUND, LEN, LEFT,
+RIGHT, SUBSTITUTE and &, counting characters as a spreadsheet does), and must give the figure saved
+in its cell. SUMIFS and AVERAGEIFS read each criterion as a spreadsheet does: * and ? as wildcards,
+~ as their escape, and a leading < > = <= >= <> as a comparison.
 
 The rules pinned here, each with its mirror:
 
@@ -23,6 +26,11 @@ The rules pinned here, each with its mirror:
 - 'sum_of' is =SUM over a whole column of another table, 0 when it has no rows; the column defaults
   to the formula's own. A port that is not one table, a column that is not numbers, and a sum of its
   own cell are refused; another column of its own table is not.
+- A 'sum_from' or 'average_from' text key holding * ? or ~ is written through SUBSTITUTE, escaping
+  each with ~, and one starting with < > = gets "=" in front, so the criterion matches only that
+  key: worked out as a spreadsheet does, each gives the flow's figure. Its mirror: a key column with
+  neither is written as the cell alone, as before, and only the key column that needs it is
+  escaped. An empty key is still refused.
 """
 
 import re
@@ -248,9 +256,73 @@ def _sum(*parts: Any) -> float:
     return total
 
 
+_COMPARISONS = ("<=", ">=", "<>", "<", ">", "=")
+
+
+def _pattern(text: str) -> re.Pattern[str]:
+    """A criterion's text as a spreadsheet matches it: * any run, ? any one character, ~ before * ? or ~ the character itself."""
+    parts, at = [], 0
+    while at < len(text):
+        char = text[at]
+        if char == "~" and at + 1 < len(text) and text[at + 1] in "*?~":
+            parts.append(re.escape(text[at + 1]))
+            at += 2
+            continue
+        parts.append(".*" if char == "*" else "." if char == "?" else re.escape(char))
+        at += 1
+    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
+
+
+def _as_number(text: str) -> float | None:
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _meets(cell: Any, criterion: Any) -> bool:
+    """Whether a cell meets a SUMIFS criterion, read as a spreadsheet reads it."""
+    if not isinstance(criterion, str):
+        return isinstance(cell, (int, float)) and not isinstance(cell, bool) and cell == criterion
+    operator = next((one for one in _COMPARISONS if criterion.startswith(one)), "")
+    operand = criterion[len(operator) :]
+    number = _as_number(operand)
+    numeric_cell = isinstance(cell, (int, float)) and not isinstance(cell, bool)
+    if operator in ("", "=", "<>"):
+        if operand == "":
+            same = cell is None or cell == ""
+        elif number is not None and numeric_cell:
+            same = cell == number
+        else:
+            same = isinstance(cell, str) and _pattern(operand).fullmatch(cell) is not None
+        return not same if operator == "<>" else same
+    if number is not None:
+        if not numeric_cell:
+            return False
+        left, right = float(cell), number
+    else:
+        if not isinstance(cell, str):
+            return False
+        left, right = cell.lower(), operand.lower()
+    return {"<": left < right, ">": left > right, "<=": left <= right, ">=": left >= right}[operator]
+
+
+def _matching(values: list[Any], pairs: tuple[Any, ...]) -> list[Any]:
+    return [value for index, value in enumerate(values) if all(_meets(pairs[at][index], pairs[at + 1]) for at in range(0, len(pairs), 2))]
+
+
 def _sumifs(values: list[Any], *pairs: Any) -> float:
-    picked = [value for index, value in enumerate(values) if all(_equal(pairs[at][index], pairs[at + 1]) for at in range(0, len(pairs), 2))]
-    return _sum(picked)
+    return _sum(_matching(values, pairs))
+
+
+def _averageifs(values: list[Any], *pairs: Any) -> float:
+    numbers = [value for value in _matching(values, pairs) if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    assert numbers, "a spreadsheet gives #DIV/0! for an AVERAGEIFS that matches nothing"
+    return sum(numbers) / len(numbers)
+
+
+def _substitute(text: Any, old: Any, new: Any) -> str:
+    return _text(text).replace(_text(old), _text(new))
 
 
 def _sumproduct(values: list[Any]) -> float:
@@ -269,7 +341,7 @@ def _round(value: Any, places: float) -> float:
 
 _FUNCTIONS = {
     "SUM": _sum, "SUMIFS": _sumifs, "SUMPRODUCT": _sumproduct, "IF": _if, "ROUND": _round,
-    "LEN": _len, "LEFT": _left, "RIGHT": _right,
+    "LEN": _len, "LEFT": _left, "RIGHT": _right, "AVERAGEIFS": _averageifs, "SUBSTITUTE": _substitute,
 }
 
 
@@ -280,7 +352,7 @@ def every_formula_gives_its_saved_figure(path: Path) -> int:
     for sheet in formulas.worksheets:
         for row in sheet.iter_rows():
             for cell in row:
-                if isinstance(cell.value, str) and cell.value.startswith("="):
+                if cell.data_type == "f":
                     expected = saved[sheet.title][cell.coordinate].value
                     got = Spreadsheet(saved, sheet.title).evaluate(cell.value)
                     if isinstance(got, float):
@@ -682,3 +754,87 @@ class TestTheWorkedExample:
         assert formula_at(path, "Invoices", "C5") == "=SUM('Invoices'!$C$2:$C$3)"
         assert saved_at(path, "Invoices", "C5") == pytest.approx(1333.56)
         assert every_formula_gives_its_saved_figure(path) == 3
+
+
+# ---------------------------------------------------------------------------
+# 'sum_from' and 'average_from' keys a spreadsheet would read as a pattern or a comparison
+# ---------------------------------------------------------------------------
+
+# Each key a spreadsheet would read as something else, beside rows a criterion read that way would
+# match instead: E1 and Eb for 'E*', 4 for '<5', x for '=x', acb for 'a?b', a*b for 'a~*b'.
+MARKED_SUMMARY = pl.DataFrame({"entity": ["E*", "<5", "=x", "a?b", "a~*b", "plain"], "repaid": [1.0, 2.0, 4.0, 8.0, 16.0, 32.0]})
+MARKED_LOG = pl.DataFrame(
+    {
+        "entity": ["E*", "E1", "Eb", "<5", "4", "=x", "x", "a?b", "acb", "a~*b", "a*b", "plain", "PLAIN"],
+        "value": [1.0, 100.0, 100.0, 2.0, 100.0, 4.0, 100.0, 8.0, 100.0, 16.0, 100.0, 12.0, 20.0],
+        "region": ["North"] * 13,
+    }
+)
+ESCAPED = '"="&SUBSTITUTE(SUBSTITUTE(SUBSTITUTE({},"~","~~"),"*","~*"),"?","~?")'
+
+
+def marked_config(path: Path, rule: dict[str, Any]) -> dict[str, Any]:
+    return {"path": str(path), "sheets": [{"port": "summary", "sheet": "Summary", "formulas": [rule]}, {"port": "log", "sheet": "Log"}]}
+
+
+class TestSumFromKeysAPatternWouldRead:
+    def test_each_key_matches_only_itself_as_a_spreadsheet_works_it_out(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        write({"summary": MARKED_SUMMARY, "log": MARKED_LOG}, marked_config(path, {"column": "repaid", "sum_from": {"port": "log", "column": "value", "match": ["entity"]}}))
+        assert formula_at(path, "Summary", "B2") == "=SUMIFS('Log'!$B$2:$B$14,'Log'!$A$2:$A$14," + ESCAPED.format("A2") + ")"
+        assert every_formula_gives_its_saved_figure(path) == 6
+
+    def test_an_average_escapes_its_keys_too(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        summary = MARKED_SUMMARY.with_columns(pl.Series("repaid", [1.0, 2.0, 4.0, 8.0, 16.0, 16.0]))
+        write({"summary": summary, "log": MARKED_LOG}, marked_config(path, {"column": "repaid", "average_from": {"port": "log", "column": "value", "match": ["entity"]}}))
+        assert formula_at(path, "Summary", "B7") == "=AVERAGEIFS('Log'!$B$2:$B$14,'Log'!$A$2:$A$14," + ESCAPED.format("A7") + ")"
+        assert every_formula_gives_its_saved_figure(path) == 6
+
+    @pytest.mark.parametrize(
+        ("keys", "criterion"),
+        [
+            (["E*", "plain"], 'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(A2,"~","~~"),"*","~*"),"?","~?")'),
+            (["<5", "plain"], '"="&A2'),
+            (["E1", "plain"], "A2"),
+        ],
+        ids=["a-wildcard-alone-is-escaped", "a-comparison-alone-gets-equals", "neither-is-the-cell-as-before"],
+    )
+    def test_only_what_a_key_column_needs_is_written(self, tmp_path: Path, keys: list[str], criterion: str) -> None:
+        path = tmp_path / "a.xlsx"
+        summary = pl.DataFrame({"entity": keys, "repaid": [MARKED_LOG.filter(pl.col("entity") == key)["value"].sum() for key in keys]})
+        summary = summary.with_columns(pl.when(pl.col("entity") == "plain").then(32.0).otherwise(pl.col("repaid")).alias("repaid"))
+        write({"summary": summary, "log": MARKED_LOG}, marked_config(path, {"column": "repaid", "sum_from": {"port": "log", "column": "value", "match": ["entity"]}}))
+        assert formula_at(path, "Summary", "B2") == f"=SUMIFS('Log'!$B$2:$B$14,'Log'!$A$2:$A$14,{criterion})"
+        assert every_formula_gives_its_saved_figure(path) == 2
+
+    def test_only_the_key_column_that_needs_it_is_escaped(self, tmp_path: Path) -> None:
+        path = tmp_path / "a.xlsx"
+        summary = MARKED_SUMMARY.with_columns(pl.lit("North").alias("region"))
+        rule = {"column": "repaid", "sum_from": {"port": "log", "column": "value", "match": ["region", "entity"]}}
+        write({"summary": summary.select("region", "entity", "repaid"), "log": MARKED_LOG.select("region", "entity", "value")}, marked_config(path, rule))
+        assert formula_at(path, "Summary", "C2") == "=SUMIFS('Log'!$C$2:$C$14,'Log'!$A$2:$A$14,A2,'Log'!$B$2:$B$14," + ESCAPED.format("B2") + ")"
+        assert every_formula_gives_its_saved_figure(path) == 6
+
+    def test_a_figure_the_escaped_formula_does_not_give_is_refused(self, tmp_path: Path) -> None:
+        wrong = MARKED_SUMMARY.with_columns(pl.Series("repaid", [201.0, 2.0, 4.0, 8.0, 16.0, 32.0]))
+        message = refusal(DataError, {"summary": wrong, "log": MARKED_LOG}, marked_config(tmp_path / "a.xlsx", {"column": "repaid", "sum_from": {"port": "log", "column": "value", "match": ["entity"]}}))
+        assert "201.0" in message and not (tmp_path / "a.xlsx").exists()
+
+    def test_an_empty_key_is_still_refused(self, tmp_path: Path) -> None:
+        empty = MARKED_SUMMARY.with_columns(pl.Series("entity", ["E*", None, "=x", "a?b", "a~*b", "plain"]))
+        message = refusal(DataError, {"summary": empty, "log": MARKED_LOG}, marked_config(tmp_path / "a.xlsx", {"column": "repaid", "sum_from": {"port": "log", "column": "value", "match": ["entity"]}}))
+        assert "an empty key" in message
+
+
+class TestTheSmallSpreadsheetReadsCriteriaAsASpreadsheetDoes:
+    @pytest.mark.parametrize(
+        ("cell", "criterion", "meets"),
+        [
+            ("E1", "E*", True), ("Eb", "E?", True), ("E*", "E~*", True), ("E1", "E~*", False), ("a~b", "a~~b", True),
+            ("4", "<5", False), (4.0, "<5", True), ("x", "=x", True), ("=x", "=x", False), ("=x", "==x", True),
+            ("<5", "=<5", True), ("North", "north", True), ("North", "<>North", False), (3.0, 3.0, True),
+        ],
+    )
+    def test_a_criterion(self, cell: Any, criterion: Any, meets: bool) -> None:
+        assert _meets(cell, criterion) is meets
