@@ -1,8 +1,9 @@
 """ReadJson: read a JSON file into one table, one row per record.
 
-The records are a list of objects, or, with 'key_column', an object of objects with each key kept in
-a column. 'records_at' says where they sit in the file. Nested objects become columns named with
-dots and lists stay as their JSON text, as in get_api, whose code this shares.
+The records are a list of objects, or one object read as one record, or, with 'key_column', an object
+of objects with each key kept in a column. 'records_at' says where they sit in the file. Nested
+objects become columns named with dots and lists stay as their JSON text, as in get_api, whose code
+this shares.
 
 Why: docs/design/tools.md#read_json
 """
@@ -37,7 +38,17 @@ from ._files import (
     require_file_to_read,
     stacked_files,
 )
-from ._json_records import RepeatedKey, flattened, found_at, kind_of, parse, records_frame
+from ._json_records import (
+    HOLDS_RECORDS,
+    OBJECT_OF_OBJECTS,
+    RepeatedKey,
+    flattened,
+    found_at,
+    kind_of,
+    not_one_record,
+    parse,
+    records_frame,
+)
 from ._storage import (
     STORAGE_NOTES,
     check_addresses,
@@ -150,8 +161,9 @@ class ReadJson:
             detailed_description=(
                 "Use read_json to start a flow from a .json file. 'records_at' says where the records sit. "
                 "Each record becomes a row and each key a column; a nested object's keys become columns "
-                "named with dots, such as 'rate.v'. The records are a list of objects, or, with "
-                "'key_column', an object of objects, each key kept in that column. The rows go to `rows`."
+                "named with dots, such as 'rate.v'. The records are a list of objects, or one object, "
+                "which is one row, or, with 'key_column', an object of objects, each key kept in that "
+                "column. The rows go to `rows`."
             ),
             examples=(_list_example(), _manifest_example()),
             notes=(
@@ -163,6 +175,13 @@ class ReadJson:
                 "path the file does not have is refused, naming the keys it has.",
                 "The records are a list of objects, one row each. A record that is not an object is "
                 "refused, naming its place.",
+                "One object is one record, one row, such as {\"landed_at\": \"2026-01-02\", \"rows\": 3}. "
+                "The rule: an object whose values are all objects is a record per key and needs "
+                "'key_column'; any other object is one record. An empty object is refused.",
+                "With 'records_at' left out, a file that is one object with a key holding a list of "
+                "objects is refused, naming that key: the list is most likely the records, so name it "
+                "in 'records_at'. At 'records_at', such a list is a field of the one record, kept as "
+                "its JSON text.",
                 "An object of objects, such as {\"a.csv\": {\"rows\": 3}, \"b.csv\": {\"rows\": 5}}, is "
                 "read with 'key_column': each inner object becomes a row, its key in that column, in the "
                 "file's order. Without 'key_column' it is refused, saying to name one.",
@@ -191,7 +210,8 @@ class ReadJson:
                 "in .json.",
                 "paths_matching": "For example 'inbox/orders_*.json'. It must end in .json.",
                 "file_column": "For example 'file'. It is added after the other columns.",
-                "records_at": "For example 'data', or 'data.items'.",
+                "records_at": "For example 'data', or 'data.items', or 'card.csv' for the one object "
+                "under that key.",
                 "key_column": "For example 'file', for {\"a.csv\": {...}, \"b.csv\": {...}}. It is the first "
                 "column.",
                 "column_types": "For example [{column: invoiced_on, type: Date}, {column: amount, type: "
@@ -337,16 +357,25 @@ def _records(document: Any, records_at: str | None, key_column: str | None, name
     if isinstance(found, dict) and key_column is not None:
         return _keyed_records(found, key_column, place)
     if isinstance(found, dict):
+        problem = not_one_record(found, whole_document=records_at is None)
+        if problem is None:
+            return [found]
+        reason, key = problem
         keys = ", ".join(found)
-        if found and all(isinstance(value, dict) for value in found.values()):
+        if reason == OBJECT_OF_OBJECTS:
             raise ConfigError(
-                f"{_TOOL} found an object of objects at {place} (keys: {keys}), not a list of records. To read "
-                "each inner object as a row, name the column its key goes in with key_column"
+                f"{_TOOL} found an object of objects at {place} (keys: {keys}), not a list of records or one "
+                "record. To read each inner object as a row, name the column its key goes in with key_column"
                 + ("; or name where the list is in records_at" if records_at is None else "")
             )
-        hint = ". Name where the list is in records_at" if records_at is None else ""
-        raise ConfigError(f"{_TOOL} found an object at {place}, not a list of records{hint}; the object has keys: {keys}")
-    raise ConfigError(f"{_TOOL} found {kind_of(found)} at {place}, not a list of records")
+        if reason == HOLDS_RECORDS:
+            raise ConfigError(
+                f"{_TOOL} found an object at {place} whose key {key!r} holds a list of objects, which look like "
+                f"the records. Name where they are in records_at, such as records_at: {key}; the object has "
+                f"keys: {keys}"
+            )
+        raise ConfigError(f"{_TOOL} found an empty object at {place}, with no fields to make a row")
+    raise ConfigError(f"{_TOOL} found {kind_of(found)} at {place}, not a list of records or one record")
 
 
 def _keyed_records(found: Mapping[str, Any], key_column: str, place: str) -> list[dict[str, Any]]:

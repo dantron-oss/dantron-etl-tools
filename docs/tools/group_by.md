@@ -4,7 +4,7 @@
 
 *transform tool.* Make one row per group, with totals, counts or other summaries for each group.
 
-Use group_by for subtotals: one row per customer, per month, or per any mix of columns, like a pivot table's row labels or SQL's GROUP BY. The output `rows` has the 'by' columns, then one column per aggregation. Every other column is dropped. Groups come out in the order each one first appears in the input, not sorted.
+Use group_by for subtotals: one row per customer, per month, or per any mix of columns, like a pivot table's row labels or SQL's GROUP BY. The output `rows` has the 'by' columns, then one column per aggregation. Every other column is dropped. Groups come out in the order each one first appears in the input, not sorted. Leave 'by' out for one row of totals over every row.
 
 ## Ports
 
@@ -15,7 +15,7 @@ Use group_by for subtotals: one row per customer, per month, or per any mix of c
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `by` | array | required |  | The columns to group by. Rows with the same values here become one row. |
+| `by` | array | optional |  | The columns to group by. Rows with the same values here become one row. Left out, every row is summarised into one row. |
 | `by[]` | string | optional |  | One column to group by. Naming a column twice counts it once. |
 | `aggregations` | array | required |  | The columns to work out for each group, one entry per output column. |
 | `aggregations[].name` | string | required |  | The output column's name. |
@@ -26,12 +26,14 @@ Use group_by for subtotals: one row per customer, per month, or per any mix of c
 
 More on some settings:
 
-- `by`: For example ['customer_id', 'month']. Each different combination of these values becomes one output row.
+- `by`: For example ['customer_id', 'month']. Each different combination of these values becomes one output row. Leave it out for a single row over every row.
 - `aggregations`: For example {name: total, function: sum, value: '[amount]'}. Only these columns and the 'by' columns are kept.
 
 ## Notes
 
 - Rows whose 'by' value is null form one group of their own, as in SQL's GROUP BY. They are never dropped.
+- With 'by' left out, every row is one group, as with SQL's SELECT SUM(amount) FROM t with no GROUP BY. There is always exactly one row out, even from no rows at all: then 'count', 'count_non_null' and 'count_distinct' are 0, 'join_text' is empty text, and every other aggregation is null, as for a group with no values.
+- 'by: []' is refused. Leave 'by' out to summarise every row into one; an empty list usually means a list of columns that came through empty by mistake.
 - To keep a column that is the same on every row of a group, take its 'min' or 'max'.
 - 'sum' of a group where every value is null is null, not zero. A zero would look like a measured amount.
 - 'sum' skips nulls in a group that has at least one value: 10 and null sum to 10.
@@ -100,6 +102,44 @@ The rows are grouped by 'code', in the order A and B first appear. 'total' adds 
 
 ## Example 2
 
+one row of totals over every row, with 'by' left out
+
+```yaml fragment
+tool: group_by
+config:
+  aggregations:
+  - name: total
+    function: sum
+    value: '[amount]'
+  - name: lines
+    function: count
+  - name: largest
+    function: max
+    value: '[amount]'
+```
+
+Rows in:
+
+`rows`
+
+| code | amount |
+|---|---|
+| A | 10.0 |
+| B | 20.0 |
+| A | 5.0 |
+
+Rows out:
+
+`rows`
+
+| total | lines | largest |
+|---|---|---|
+| 35.0 | 3 | 20.0 |
+
+With no 'by', every row is one group, so there is one row out. Given no rows at all, it would still be one row: 'lines' 0, and 'total' and 'largest' empty.
+
+## Example 3
+
 a blank code is its own group, and 'min' keeps a column that does not vary
 
 ```yaml fragment
@@ -139,7 +179,7 @@ Rows out:
 
 The row with no 'code' becomes a group of its own; it is not dropped. Group B's total is null because its only amount is missing. 'region' is the same on every row of a group, so taking its 'min' keeps it on the output.
 
-## Example 3
+## Example 4
 
 join each group's notes into one cell
 
@@ -181,7 +221,7 @@ Rows out:
 
 Each group's notes are joined in the order the rows arrived, with '; ' between. A's missing note is skipped, so 'notes' reads 'late' while 'lines' still counts two rows. C has a row but no note, so its notes are empty text, not null.
 
-## Example 4
+## Example 5
 
 the mean, median and 90th percentile of each product's delivery days
 

@@ -8,9 +8,14 @@ The rules pinned here, each with its mirror:
   UTF-8. A byte order mark is accepted. An object naming one key twice is refused, at the top and
   nested; the same key in two different objects is accepted. NaN is refused.
 - 'records_at' finds the list, stepping into keys, and reads a key holding dots whole. A missing path
-  is refused naming the keys the file has; a path holding text, or an object that is not an object
-  of objects, is refused. Left out, a top-level list is the records and a top-level object is refused
-  with a hint to use records_at.
+  is refused naming the keys the file has; a path holding text is refused. Left out, a top-level list
+  is the records.
+- One object is one record, one row, at 'records_at' or as the whole file, with nested objects as
+  dotted columns and column_types applied. The mirrors: an object whose values are all objects is
+  still refused without key_column, at the top and at 'records_at'; an empty object is refused. As
+  the whole file, an object with a key holding a list of objects is refused naming that key for
+  records_at; the same object at 'records_at' is one row, the list kept as JSON text; and a whole-file
+  object holding a list of plain values, or an empty list, is one row.
 - A record that is not an object is refused, naming its place.
 - 'key_column': an object of objects becomes one row per key, the key first, in the file's order,
   at the top or at 'records_at'. Without it an object of objects is refused, saying to name one. With
@@ -131,17 +136,17 @@ class TestWhereTheRecordsAre:
         message = refused(ConfigError, tmp_path, {"data": [], "meta": {}}, records_at="items")
         assert "found no 'items' (records_at)" in message and "the file has: data, meta" in message
 
-    def test_a_path_holding_text_or_a_plain_object_is_refused(self, tmp_path: Path) -> None:
-        assert "found text at records_at 'data'" in refused(ConfigError, tmp_path, {"data": "x"}, records_at="data")
-        message = refused(ConfigError, tmp_path, {"data": {"a": 1, "b": [1]}}, records_at="data")
-        assert "found an object at records_at 'data'" in message and "keys: a, b" in message
+    def test_a_path_holding_text_is_refused(self, tmp_path: Path) -> None:
+        message = refused(ConfigError, tmp_path, {"data": "x"}, records_at="data")
+        assert "found text at records_at 'data'" in message and "not a list of records or one record" in message
 
     def test_left_out_a_top_level_list_is_the_records(self, tmp_path: Path) -> None:
         assert rows(tmp_path, [{"region": "North"}, {"region": "South"}])["region"].to_list() == ["North", "South"]
 
-    def test_left_out_a_top_level_object_is_refused_pointing_at_records_at(self, tmp_path: Path) -> None:
-        message = refused(ConfigError, tmp_path, {"data": [{"a": 1}], "count": 1})
-        assert "not a list of records. Name where the list is in records_at" in message and "data, count" in message
+    def test_left_out_an_object_holding_a_list_of_objects_is_refused_pointing_at_records_at(self, tmp_path: Path) -> None:
+        message = refused(ConfigError, tmp_path, {"count": 1, "data": [{"a": 1}]})
+        assert "key 'data' holds a list of objects" in message and "records_at: data" in message
+        assert "keys: count, data" in message
 
     def test_a_top_level_number_is_refused(self, tmp_path: Path) -> None:
         assert "found a whole number at" in refused(ConfigError, tmp_path, b"5")
@@ -149,6 +154,49 @@ class TestWhereTheRecordsAre:
     def test_a_record_that_is_not_an_object_is_refused_naming_its_place(self, tmp_path: Path) -> None:
         message = refused(ConfigError, tmp_path, {"data": [{"a": 1}, 5]}, records_at="data")
         assert "found a whole number as record 2 at records_at 'data'" in message
+
+
+class TestOneObjectIsOneRecord:
+    def test_records_at_holding_one_object_gives_one_row(self, tmp_path: Path) -> None:
+        content = {"card.csv": {"landed_at": "2026-01-02T10:00:00", "rows": 3}, "other.csv": {"rows": 5}}
+        frame = rows(tmp_path, content, records_at="card.csv")
+        assert frame.to_dicts() == [{"landed_at": "2026-01-02T10:00:00", "rows": 3}]
+
+    def test_the_whole_file_as_one_object_gives_one_row_with_nested_keys_as_dotted_columns(self, tmp_path: Path) -> None:
+        frame = rows(tmp_path, {"invoice": "INV-1", "partner": {"name": "Partner A"}, "tags": ["a", "b"]})
+        assert frame.to_dicts() == [{"invoice": "INV-1", "partner.name": "Partner A", "tags": '["a", "b"]'}]
+
+    def test_column_types_apply_to_the_one_record(self, tmp_path: Path) -> None:
+        frame = rows(tmp_path, b'{"total": 1234.56}', column_types=[{"column": "total", "type": "Decimal", "places": 2}])
+        assert frame["total"].to_list() == [Decimal("1234.56")]
+
+    @pytest.mark.parametrize("records_at", [None, "data"])
+    def test_an_object_whose_values_are_all_objects_is_still_refused_without_key_column(
+        self, tmp_path: Path, records_at: str | None
+    ) -> None:
+        inner = {"partner": {"name": "Partner A"}, "region": {"name": "North"}}
+        content = inner if records_at is None else {"data": inner}
+        message = refused(ConfigError, tmp_path, content, records_at=records_at)
+        assert "found an object of objects" in message and "key_column" in message
+
+    @pytest.mark.parametrize("records_at", [None, "data"])
+    def test_an_empty_object_is_refused(self, tmp_path: Path, records_at: str | None) -> None:
+        content = {} if records_at is None else {"data": {}}
+        assert "found an empty object" in refused(ConfigError, tmp_path, content, records_at=records_at)
+
+    def test_at_records_at_a_list_of_objects_inside_the_one_record_is_kept_as_text(self, tmp_path: Path) -> None:
+        frame = rows(tmp_path, {"data": {"count": 1, "lines": [{"a": 1}]}}, records_at="data")
+        assert frame.to_dicts() == [{"count": 1, "lines": '[{"a": 1}]'}]
+
+    @pytest.mark.parametrize("held", [[1, 2], []], ids=["plain_values", "an_empty_list"])
+    def test_a_whole_file_object_holding_a_list_without_objects_is_one_row(self, tmp_path: Path, held: list[Any]) -> None:
+        assert rows(tmp_path, {"count": 2, "ids": held}).height == 1
+
+    def test_each_file_a_pattern_matches_gives_its_one_row(self, tmp_path: Path) -> None:
+        write(tmp_path, "card_a.json", {"rows": 3})
+        write(tmp_path, "card_b.json", {"rows": 5})
+        frame = run({"paths_matching": str(tmp_path / "card_*.json"), "file_column": "file"})["rows"]
+        assert frame.to_dict(as_series=False) == {"rows": [3, 5], "file": ["card_a.json", "card_b.json"]}
 
 
 class TestKeyColumn:

@@ -2,7 +2,8 @@
 
 The summaries (sum, count, max ...) are chosen from a fixed list, `AGGREGATE_FUNCTIONS`, and each
 reads an expression. A null 'by' value is a group of its own, as in SQL's GROUP BY. A sum of nothing
-but nulls is null. Groups keep the order they first appear in.
+but nulls is null. Groups keep the order they first appear in. With 'by' left out, every row is one
+group and there is always exactly one row out, as with SQL's aggregate without GROUP BY.
 
 Why: docs/design/tools.md#group_by
 """
@@ -334,9 +335,9 @@ class GroupBy:
         return {
             "by": ConfigField(
                 type="array",
-                description="The columns to group by. Rows with the same values here become one row.",
-                required=True,
-                non_empty=True,
+                description="The columns to group by. Rows with the same values here become one row. "
+                "Left out, every row is summarised into one row.",
+                required=False,
                 items=ConfigField(
                     type="string",
                     description="One column to group by. Naming a column twice counts it once.",
@@ -387,10 +388,12 @@ class GroupBy:
                 "Use group_by for subtotals: one row per customer, per month, or per any mix of "
                 "columns, like a pivot table's row labels or SQL's GROUP BY. The output `rows` has "
                 "the 'by' columns, then one column per aggregation. Every other column is dropped. "
-                "Groups come out in the order each one first appears in the input, not sorted."
+                "Groups come out in the order each one first appears in the input, not sorted. "
+                "Leave 'by' out for one row of totals over every row."
             ),
             examples=(
                 _total_and_count_example(),
+                _grand_total_example(),
                 _carried_column_example(),
                 _joined_text_example(),
                 _statistics_example(),
@@ -398,6 +401,12 @@ class GroupBy:
             notes=(
                 "Rows whose 'by' value is null form one group of their own, as in SQL's GROUP BY. "
                 "They are never dropped.",
+                "With 'by' left out, every row is one group, as with SQL's SELECT SUM(amount) FROM t "
+                "with no GROUP BY. There is always exactly one row out, even from no rows at all: then "
+                "'count', 'count_non_null' and 'count_distinct' are 0, 'join_text' is empty text, and "
+                "every other aggregation is null, as for a group with no values.",
+                "'by: []' is refused. Leave 'by' out to summarise every row into one; an empty list "
+                "usually means a list of columns that came through empty by mistake.",
                 "To keep a column that is the same on every row of a group, take its 'min' or 'max'.",
                 "'sum' of a group where every value is null is null, not zero. A zero would look "
                 "like a measured amount.",
@@ -452,7 +461,7 @@ class GroupBy:
             ),
             field_help={
                 "by": "For example ['customer_id', 'month']. Each different combination of these "
-                "values becomes one output row.",
+                "values becomes one output row. Leave it out for a single row over every row.",
                 "aggregations": "For example {name: total, function: sum, value: '[amount]'}. Only "
                 "these columns and the 'by' columns are kept.",
             },
@@ -462,9 +471,15 @@ class GroupBy:
         """Refuse what the configuration alone shows is wrong.
 
         That is clashing names, a misplaced separator or fraction, a missing fraction or one outside 0
-        to 1, and a missing or extra value.
+        to 1, a missing or extra value, and an empty 'by'.
         """
-        by_columns = set(config["by"])
+        if config["by"] == []:
+            raise ConfigError(
+                "config field 'by' is an empty list. To summarise every row into one row, leave 'by' out. "
+                "An empty list is refused because it usually means a list of columns that came through "
+                "empty by mistake, and it would quietly merge every group into one"
+            )
+        by_columns = set(_by_columns(config))
         seen_names: set[str] = set()
         for index, aggregation in enumerate(config["aggregations"]):
             name = aggregation["name"]
@@ -559,14 +574,18 @@ class GroupBy:
         aggregates = [
             _compile_aggregation(frame, index, aggregation) for index, aggregation in enumerate(config["aggregations"])
         ]
-        grouped = frame.group_by(by_columns, maintain_order=True).agg(aggregates)
+        if by_columns:
+            grouped = frame.group_by(by_columns, maintain_order=True).agg(aggregates)
+        else:
+            # Every row is one group. A select of aggregates gives exactly one row, even from no rows.
+            grouped = frame.select(aggregates)
         grouped = _exact_totals_back(frame, grouped, config, by_columns)
         return Ports({"rows": _narrow_totals_back(frame, grouped, config)})
 
 
 def _by_columns(config: Mapping[str, Any]) -> list[str]:
-    """The group key, a column named twice counted once, in the order it was first written."""
-    return list(dict.fromkeys(config["by"]))
+    """The group key, a column named twice counted once, in the order first written; empty if 'by' is left out."""
+    return list(dict.fromkeys(config["by"] or []))
 
 
 def _exact_totals_back(
@@ -584,12 +603,17 @@ def _exact_totals_back(
         name = aggregation["name"]
         results, too_large = exact_results(grouped[name], function, dtype.scale)
         if too_large.any():
-            offending = grouped.filter(too_large).select(by_columns)
+            if by_columns:
+                offending = grouped.filter(too_large).select(by_columns)
+                which = f"for some groups {too_large_because(function, dtype.scale)}. The first is the group "
+                which += describe_rows(offending, by_columns)
+            else:
+                offending = grouped.select(pl.lit("every row").alias("group"))
+                which = f"over every row ('by' is left out) {too_large_because(function, dtype.scale)}"
             raise DataError(
-                f"aggregation {name!r} ({field}) asks {function!r} of exact column {column!r}, and for some "
-                f"groups {too_large_because(function, dtype.scale)}. The first is the group "
-                f"{describe_rows(offending, by_columns)}. No answer is given rather than a wrong one. Convert "
-                f"the column to Float64 with cast_columns for figures this large",
+                f"aggregation {name!r} ({field}) asks {function!r} of exact column {column!r}, and {which}. "
+                f"No answer is given rather than a wrong one. Convert the column to Float64 with cast_columns "
+                f"for figures this large",
                 offending=offending,
                 total=grouped.height,
             )
@@ -707,6 +731,23 @@ def _total_and_count_example() -> WorkedExample:
         inputs=inputs,
         outputs=outputs,
         check_row_order=True,
+    )
+
+
+def _grand_total_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="one row of totals over every row, with 'by' left out",
+        configuration={
+            "aggregations": [
+                {"name": "total", "function": "sum", "value": "[amount]"},
+                {"name": "lines", "function": "count"},
+                {"name": "largest", "function": "max", "value": "[amount]"},
+            ]
+        },
+        explanation="With no 'by', every row is one group, so there is one row out. Given no rows at all, "
+        "it would still be one row: 'lines' 0, and 'total' and 'largest' empty.",
+        inputs=Ports({"rows": pl.DataFrame({"code": ["A", "B", "A"], "amount": [10.0, 20.0, 5.0]})}),
+        outputs=Ports({"rows": pl.DataFrame({"total": [35.0], "lines": [3], "largest": [20.0]})}),
     )
 
 

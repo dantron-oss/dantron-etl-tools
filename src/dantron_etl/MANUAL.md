@@ -70,7 +70,7 @@ A table you cannot name a grain and a key for is not designed yet.
 For each join, write:
 
 - the key, which must be columns both sides **already carry**;
-- the shape: one-to-one, one-to-many or many-to-one;
+- the shape: one-to-one, one-to-many or many-to-one, which then goes in the join's `expect`;
 - what each output means and whether it is used: `joined`, `left_only`, `right_only`.
 
 If the two sides share no key, **the plan is wrong, not the tool.** Some table was built without the
@@ -109,7 +109,9 @@ partner. Acceptance is all three of:
 
 Every `group_by` groups by the real identity of what it totals (partner, period, contract), never
 "everything". Every table keeps the columns that identify it until nothing later needs them. If a
-later step joins a total back, that total must still carry its key.
+later step joins a total back, that total must still carry its key. Leaving `by` out, for one row
+over every row, is for a control total checked by `assert_rows` or a figure shown on its own, never
+for a total joined back later.
 
 ### Never use a made-up key
 
@@ -138,6 +140,13 @@ is right in two cases only:
   of doubling every figure.
 
 Anything with a key of its own, a period, a partner, a contract, is joined on that key.
+
+### Say what a join against a reference table expects
+
+A join against a table that should hold each key once (rates, terms, a roster of partners) sets
+`expect: many_to_one`. A repeat in that table then stops the run, naming the key, instead of copying
+every matching row and doubling its amounts. `one_to_many` and `one_to_one` say the same of the left
+side and of both.
 
 ### A workaround is a stop sign
 
@@ -302,7 +311,8 @@ Capabilities that each replace a shape you would otherwise build badly:
 - **Records in a JSON file** (an export, a manifest, a saved API answer) — `read_json`, Alteryx's
   Input Data for JSON. It reads JSON as `get_api` does: `records_at`, dotted columns, lists kept as
   text, an exact `Decimal` from `column_types`. An object of objects keyed by name
-  (`{"a.csv": {...}, "b.csv": {...}}`) is read with `key_column: file`, one row per key. Not
+  (`{"a.csv": {...}, "b.csv": {...}}`) is read with `key_column: file`, one row per key. Any other
+  single object is one row, such as `records_at: card.csv` on `{"card.csv": {"rows": 3}}`. Not
   `read_csv`, which refuses `.json`.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
