@@ -7,6 +7,12 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-02
+
+APIs in both directions: get_api reads by POST, reads CSV, makes many requests from a plan, and lands
+and replays its answers; post_api and put_api send rows; land_files lands hand-made files the same
+way (42 tools now).
+
 ### Added
 
 - **get_api reads a saved query by POST.** `method: post` sends a JSON `body`, or `body_from` a
@@ -1111,7 +1117,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...v0.20.0
 [0.19.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2
