@@ -7,9 +7,11 @@ internet. The rules pinned here, each with its mirror:
   level JSON array is the records). A missing path, or one holding text, is refused naming the path
   and the page.
 - One object is one record, one row, at ``records_at`` or as the whole answer, read_json's rule. The
-  mirrors: an object of objects and an empty object are refused at both; a whole answer with a key
-  holding a list of objects is refused naming that key, while at ``records_at`` that list is kept as
-  JSON text.
+  mirrors: an object of objects and an empty object are refused at both. An object holding a list
+  that is empty or holds an object, at any depth, is refused at both, naming its path from the top
+  of the answer for ``records_at``: records one level down, an empty page of records, a list of
+  objects at the top. A list of plain values, at the top or nested, does not stop one record and is
+  kept as JSON text.
 - A record that is not an object is refused, naming its position and page.
 - A nested object becomes columns joined with '.'; a key missing from a record is null; an object
   null in one record and present in another gives null columns there, while a key holding a value
@@ -99,8 +101,26 @@ class TestOneObjectIsOneRecord:
     """read_json's rule, shared: an object whose values are all objects is refused; any other object is one row."""
 
     def test_a_path_holding_one_object_gives_one_row(self, api_server: Any) -> None:
-        api_server.answer("/x", {"data": {"a": 1, "rate": {"v": "1.5"}, "lines": [{"b": 2}]}})
-        assert rows(api_server, "/x", records_at="data").to_dicts() == [{"a": 1, "rate.v": "1.5", "lines": '[{"b": 2}]'}]
+        api_server.answer("/x", {"data": {"a": 1, "rate": {"v": "1.5"}, "codes": ["b", "c"]}})
+        assert rows(api_server, "/x", records_at="data").to_dicts() == [{"a": 1, "rate.v": "1.5", "codes": '["b", "c"]'}]
+
+    @pytest.mark.parametrize(
+        ("answer", "path"),
+        [
+            ({"status": "ok", "result": {"items": [{"partner": "Partner A"}, {"partner": "Partner B"}], "total": 2}}, "result.items"),
+            ({"count": 0, "items": []}, "items"),
+            ({"count": 1, "lines": [{"b": 2}]}, "lines"),
+        ],
+        ids=["records_one_level_down", "an_empty_page", "a_list_of_objects_at_the_top"],
+    )
+    @pytest.mark.parametrize("records_at", [None, "data"])
+    def test_an_object_holding_a_list_of_records_at_any_depth_is_refused_naming_its_path(
+        self, api_server: Any, answer: dict[str, Any], path: str, records_at: str | None
+    ) -> None:
+        api_server.answer("/x", answer if records_at is None else {"data": answer})
+        message = refusal(ConfigError, api_server, "/x", records_at=records_at)
+        named = path if records_at is None else f"{records_at}.{path}"
+        assert f"the list at {named!r} is empty or holds objects" in message and f"records_at: {named}" in message
 
     def test_a_whole_answer_that_is_one_object_gives_one_row(self, api_server: Any) -> None:
         api_server.answer("/status", {"status": "ok", "count": 3, "ids": [1, 2]})
@@ -109,7 +129,7 @@ class TestOneObjectIsOneRecord:
     def test_a_whole_answer_holding_a_list_of_objects_is_refused_naming_its_key(self, api_server: Any) -> None:
         api_server.answer("/x", {"count": 1, "items": [{"a": 1}]})
         message = refusal(ConfigError, api_server, "/x")
-        assert "key 'items' holds a list of objects" in message and "records_at: items" in message
+        assert "the list at 'items' is empty or holds objects" in message and "records_at: items" in message
 
     @pytest.mark.parametrize("records_at", [None, "data"])
     def test_an_object_of_objects_is_refused(self, api_server: Any, records_at: str | None) -> None:

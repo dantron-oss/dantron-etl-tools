@@ -71,7 +71,7 @@ from ._http import (
     same_place,
     shown,
 )
-from ._json_records import HOLDS_RECORDS, OBJECT_OF_OBJECTS, found_at, kind_of, not_one_record, parse, records_frame
+from ._json_records import HOLDS_RECORDS, OBJECT_OF_OBJECTS, found_at, kind_of, not_one_record, parse, records_frame, records_hint
 from ._s3 import S3_ENCRYPTION, S3_KMS_KEY_ID
 from ._storage import STORAGE_WRITE_NOTES, check_addresses, is_remote, storage_field_help, storage_settings
 
@@ -459,8 +459,9 @@ class GetApi:
                 "as '@odata.nextLink', is read whole when the object has it.",
                 "An answer that is one object, such as {\"status\": \"ok\", \"count\": 3}, is one record, one "
                 "row, at 'records_at' or as the whole answer, by read_json's rule. An object whose values "
-                "are all objects is refused, and so is an empty one. With 'records_at' left out, an answer "
-                "with a key holding a list of objects is refused, naming that key for 'records_at'.",
+                "are all objects is refused, and so is an empty one. So is an object holding a list, at any "
+                "depth, that is empty or holds objects, such as {\"count\": 0, \"items\": []}: the refusal "
+                "names its path for 'records_at'. A list of plain values does not stop one record.",
                 "Types are worked out from every page: whole numbers, decimals (Float64), true/false or text. "
                 "A column holding numbers in some records and text in others is refused; say what it is in "
                 "'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'.",
@@ -1320,16 +1321,15 @@ def _records(client: Client, document: Any, records_at: str | None, where: str) 
 
 def _one_record(client: Client, found: Mapping[str, Any], records_at: str | None, place: str) -> list[Any]:
     """An object as one record, or a refusal saying why it cannot be one."""
-    problem = not_one_record(found, whole_document=records_at is None)
+    problem = not_one_record(found, records_at=records_at)
     if problem is None:
         return [found]
-    reason, key = problem
+    reason, paths = problem
     keys = ", ".join(found)
     if reason == HOLDS_RECORDS:
         raise client.refusal(
-            f"got an object at {place}, not a list of records, and its key {key!r} holds a list of objects, "
-            f"which look like the records. Name where they are in records_at, such as records_at: {key}; the "
-            f"answer has keys: {keys}"
+            f"got an object at {place}, not a list of records, and it cannot be one record: {records_hint(paths)}. "
+            f"The answer has keys: {keys}"
         )
     if reason == OBJECT_OF_OBJECTS:
         raise client.refusal(

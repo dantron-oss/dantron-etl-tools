@@ -73,26 +73,45 @@ def found_at(document: Any, path: str) -> tuple[bool, Any]:
 EMPTY_OBJECT: Final[str] = "empty"
 #: Why an object cannot be one record: every value is an object, so it is a record per key.
 OBJECT_OF_OBJECTS: Final[str] = "object of objects"
-#: Why an object cannot be one record: it is the whole document and a key holds a list of objects.
+#: Why an object cannot be one record: somewhere in it a list holds objects, or is empty.
 HOLDS_RECORDS: Final[str] = "holds records"
 
 
-def not_one_record(found: Mapping[str, Any], *, whole_document: bool) -> tuple[str, str | None] | None:
-    """Why the object ``found`` cannot be read as one record, with the key concerned; None when it can.
+def not_one_record(found: Mapping[str, Any], *, records_at: str | None) -> tuple[str, list[str]] | None:
+    """Why the object ``found`` cannot be read as one record, with the paths concerned; None when it can.
 
     An object is one record, one row, unless it has no keys, or every value is an object (a record
-    per key, read with a key column), or it is the whole document and a key holds a list with an
-    object in it, which is most likely the records themselves.
+    per key, read with a key column), or it holds a list, at any depth, that is empty or holds an
+    object. Such a list most likely is, or would be, the records. A list of plain values does not
+    stop it. Each such list's path is given as 'records_at' would name it; ``records_at`` is where
+    ``found`` sits.
     """
     if not found:
-        return EMPTY_OBJECT, None
+        return EMPTY_OBJECT, []
     if all(isinstance(value, dict) for value in found.values()):
-        return OBJECT_OF_OBJECTS, None
-    if whole_document:
-        for key, value in found.items():
-            if isinstance(value, list) and any(isinstance(item, dict) for item in value):
-                return HOLDS_RECORDS, key
-    return None
+        return OBJECT_OF_OBJECTS, []
+    paths: list[str] = []
+    _lists_of_records(found, records_at or "", paths)
+    return (HOLDS_RECORDS, paths) if paths else None
+
+
+def _lists_of_records(found: Mapping[str, Any], prefix: str, paths: list[str]) -> None:
+    """Add the path of each list in ``found``, at any depth of objects, that is empty or holds an object."""
+    for key, value in found.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            _lists_of_records(value, path, paths)
+        elif isinstance(value, list) and (not value or any(isinstance(item, dict) for item in value)):
+            paths.append(path)
+
+
+def records_hint(paths: Sequence[str]) -> str:
+    """What a refusal says of the lists that look like records: where they are, and what to put in 'records_at'."""
+    if len(paths) == 1:
+        found = f"the list at {paths[0]!r} is empty or holds objects, so it looks like the records"
+    else:
+        found = f"the lists at {', '.join(map(repr, paths))} are empty or hold objects, so they look like the records"
+    return f"{found}. Name where the records are in records_at, such as records_at: {paths[0]}"
 
 
 def kind_of(value: Any) -> str:

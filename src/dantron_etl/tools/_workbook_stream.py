@@ -28,7 +28,7 @@ from ._file_access import opened_for_writing
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_cells import _as_text_if_formula_like
 from ._workbook_checks import table_name, validate_tab_name
-from ._workbook_columns import hide_columns
+from ._workbook_columns import hide_columns, without_dropped
 from ._workbook_file import _CORE_PROPERTIES, _CREATED, _FIXED_TIME, _FORMULA_CELL, _MODIFIED, _created_in, _with_saved_values, sheet_parts
 from ._workbook_formulas import _KINDS, Placement, formula_cells
 from ._workbook_layout import _add_table, _set_widths
@@ -111,8 +111,9 @@ STREAMING_NOTES: Final[tuple[str, ...]] = (
     "'streaming: true' on a sheet entry streams that tab alone. The other tabs are built in memory as usual, with "
     "every setting, in the same workbook, such as a cover of notes, a tab of blocks and one long plain tab. The "
     "streamed tab is refused what a streamed workbook refuses, and 'template_tab'; the other tabs are not. A "
-    "formula on another tab may read the streamed tab's table. With a 'template', the streamed tab may replace a "
-    "template tab, and 'overflow' is refused.",
+    "formula on another tab may read the streamed tab's table, unless the tab has 'overflow': then no one range "
+    "holds its rows, so a formula naming its port, or a 'terms' row naming its tab, is refused before anything is "
+    "written. With a 'template', the streamed tab may replace a template tab, and 'overflow' is refused.",
 )
 
 
@@ -263,12 +264,18 @@ def _slices(tab: Tab, part: _Part) -> Iterator[tuple[int, pl.DataFrame]]:
         yield top + offset, part.frame.slice(offset, _SLICE_ROWS)
 
 
+def _formula_spec(tab: Tab) -> Mapping[str, Any]:
+    """The tab's settings with the formula rules for columns 'drop_empty_columns' left out taken off, as the normal writer does."""
+    return without_dropped(tab.entry, tab.dropped.get(tab.entry["port"], ()))
+
+
 def _slice_formulas(tab: Tab, sheet: str, top: int, rows: pl.DataFrame) -> list[Any]:
     """The formula cells of one slice, each checked against the flow's figure."""
-    if not tab.entry.get("formulas"):
+    spec = _formula_spec(tab)
+    if not spec.get("formulas"):
         return []
-    placement = Placement(sheet, top, _placed(tab).left, written_columns(tab.entry, rows), rows)
-    return formula_cells(placement, tab.entry, {}, None)
+    placement = Placement(sheet, top, _placed(tab).left, written_columns(spec, rows), rows)
+    return formula_cells(placement, spec, {}, None)
 
 
 def check_streamed(book: Book, written: Sequence[Tab], tab_rows: int) -> None:
@@ -452,7 +459,7 @@ def _write_part(worksheet: Any, tab: Tab, part: _Part, look: _Look) -> _Figures:
         _append(worksheet, row, copied, rise)
 
     figures = _Figures(look.top)
-    for name in _formula_columns(entry, written):
+    for name in _formula_columns(_formula_spec(tab), written):
         letter = get_column_letter(look.left + look.columns.index(name))
         figures.columns[letter] = written_columns(entry, part.frame)[name].cast(pl.Float64)
     padding = [None] * (look.left - 1)
@@ -471,6 +478,9 @@ def _write_part(worksheet: Any, tab: Tab, part: _Part, look: _Look) -> _Figures:
                 elif value == "":
                     value = None
                 cell = Cell(worksheet, row=1, column=1, value=value, style_array=style)
+                # Setting a date swaps a number format that is not a date's for one of openpyxl's. The normal
+                # writer sets the format after the value, and a cell only takes dates whose column has one.
+                cell._style.numFmtId = style.numFmtId
                 if text is None and isinstance(value, str):
                     _as_text_if_formula_like(cell)
                 cells.append(cell)

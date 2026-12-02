@@ -12,10 +12,14 @@ The rules pinned here, each with its mirror:
   is the records.
 - One object is one record, one row, at 'records_at' or as the whole file, with nested objects as
   dotted columns and column_types applied. The mirrors: an object whose values are all objects is
-  still refused without key_column, at the top and at 'records_at'; an empty object is refused. As
-  the whole file, an object with a key holding a list of objects is refused naming that key for
-  records_at; the same object at 'records_at' is one row, the list kept as JSON text; and a whole-file
-  object holding a list of plain values, or an empty list, is one row.
+  still refused without key_column, at the top and at 'records_at'; an empty object is refused.
+- An object holding a list that is empty or holds an object, at any depth, is refused, as the whole
+  file and at 'records_at' alike, naming each such list's path from the top of the file for
+  records_at: records nested one level down, an empty list of records, an empty list two levels
+  down, a list of objects at the top, and two such lists at once. The path named reads the records.
+  Mirrors: a list of plain values, at the top or nested, is one row, kept as JSON text; an object of
+  objects still needs key_column even when an inner object holds an empty list; a status card at
+  'records_at' beside other cards is one row.
 - A record that is not an object is refused, naming its place.
 - 'key_column': an object of objects becomes one row per key, the key first, in the file's order,
   at the top or at 'records_at'. Without it an object of objects is refused, saying to name one. With
@@ -145,7 +149,7 @@ class TestWhereTheRecordsAre:
 
     def test_left_out_an_object_holding_a_list_of_objects_is_refused_pointing_at_records_at(self, tmp_path: Path) -> None:
         message = refused(ConfigError, tmp_path, {"count": 1, "data": [{"a": 1}]})
-        assert "key 'data' holds a list of objects" in message and "records_at: data" in message
+        assert "the list at 'data' is empty or holds objects" in message and "records_at: data" in message
         assert "keys: count, data" in message
 
     def test_a_top_level_number_is_refused(self, tmp_path: Path) -> None:
@@ -184,13 +188,41 @@ class TestOneObjectIsOneRecord:
         content = {} if records_at is None else {"data": {}}
         assert "found an empty object" in refused(ConfigError, tmp_path, content, records_at=records_at)
 
-    def test_at_records_at_a_list_of_objects_inside_the_one_record_is_kept_as_text(self, tmp_path: Path) -> None:
-        frame = rows(tmp_path, {"data": {"count": 1, "lines": [{"a": 1}]}}, records_at="data")
-        assert frame.to_dicts() == [{"count": 1, "lines": '[{"a": 1}]'}]
+    @pytest.mark.parametrize(
+        ("content", "path"),
+        [
+            ({"status": "ok", "result": {"items": [{"partner": "Partner A"}, {"partner": "Partner B"}], "total": 2}}, "result.items"),
+            ({"count": 0, "items": []}, "items"),
+            ({"status": "ok", "result": {"page": {"items": []}}}, "result.page.items"),
+        ],
+        ids=["records_one_level_down", "an_empty_list", "an_empty_list_two_levels_down"],
+    )
+    @pytest.mark.parametrize("records_at", [None, "answer"])
+    def test_an_object_holding_a_list_of_records_at_any_depth_is_refused_naming_its_path(
+        self, tmp_path: Path, content: dict[str, Any], path: str, records_at: str | None
+    ) -> None:
+        document = content if records_at is None else {"answer": content}
+        message = refused(ConfigError, tmp_path, document, records_at=records_at)
+        named = path if records_at is None else f"{records_at}.{path}"
+        assert f"the list at {named!r} is empty or holds objects" in message and f"records_at: {named}" in message
 
-    @pytest.mark.parametrize("held", [[1, 2], []], ids=["plain_values", "an_empty_list"])
-    def test_a_whole_file_object_holding_a_list_without_objects_is_one_row(self, tmp_path: Path, held: list[Any]) -> None:
-        assert rows(tmp_path, {"count": 2, "ids": held}).height == 1
+    def test_the_path_named_reads_the_records(self, tmp_path: Path) -> None:
+        content = {"status": "ok", "result": {"items": [{"partner": "Partner A"}, {"partner": "Partner B"}]}}
+        assert rows(tmp_path, content, records_at="result.items")["partner"].to_list() == ["Partner A", "Partner B"]
+
+    def test_every_list_of_records_is_named(self, tmp_path: Path) -> None:
+        message = refused(ConfigError, tmp_path, {"count": 1, "lines": [{"a": 1}], "meta": {"notes": []}})
+        assert "the lists at 'lines', 'meta.notes' are empty or hold objects" in message
+
+    @pytest.mark.parametrize("records_at", [None, "data"])
+    def test_a_list_of_plain_values_at_any_depth_is_one_row_kept_as_text(self, tmp_path: Path, records_at: str | None) -> None:
+        inner = {"count": 2, "ids": [1, 2], "meta": {"tags": ["a", "b"]}}
+        frame = rows(tmp_path, inner if records_at is None else {"data": inner}, records_at=records_at)
+        assert frame.to_dicts() == [{"count": 2, "ids": "[1, 2]", "meta.tags": '["a", "b"]'}]
+
+    def test_an_object_of_objects_holding_an_empty_list_still_needs_key_column(self, tmp_path: Path) -> None:
+        message = refused(ConfigError, tmp_path, {"a.csv": {"rows": 0, "lines": []}, "b.csv": {"rows": 1}})
+        assert "found an object of objects" in message and "key_column" in message
 
     def test_each_file_a_pattern_matches_gives_its_one_row(self, tmp_path: Path) -> None:
         write(tmp_path, "card_a.json", {"rows": 3})

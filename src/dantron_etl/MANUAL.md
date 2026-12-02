@@ -312,8 +312,9 @@ Capabilities that each replace a shape you would otherwise build badly:
   Input Data for JSON. It reads JSON as `get_api` does: `records_at`, dotted columns, lists kept as
   text, an exact `Decimal` from `column_types`. An object of objects keyed by name
   (`{"a.csv": {...}, "b.csv": {...}}`) is read with `key_column: file`, one row per key. Any other
-  single object is one row, such as `records_at: card.csv` on `{"card.csv": {"rows": 3}}`. Not
-  `read_csv`, which refuses `.json`.
+  single object is one row, such as `records_at: card.csv` on `{"card.csv": {"rows": 3}}`, unless
+  it holds a list that is empty or holds objects: that list is most likely the records, and the
+  refusal names its path for `records_at`. Not `read_csv`, which refuses `.json`.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or

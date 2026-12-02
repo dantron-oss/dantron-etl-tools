@@ -7,6 +7,21 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A formula can no longer read only the first tab of a tab with `overflow`.** A `terms` row naming
+  such a tab is refused before any file is written, naming the tab, the port and its column. In
+  0.20.1 it was written as a SUM over the first tab only, while the saved figure covered every row.
+- **read_json and get_api no longer read nested or empty records as one row.** An object is one
+  record only when it holds no list, at any depth, that is empty or holds objects. So
+  `{"status": "ok", "result": {"items": [...]}}` and `{"count": 0, "items": []}` are refused again,
+  naming the path to put in `records_at`, such as `result.items`. Lists of plain values are still kept
+  as text. This narrows 0.20.1's "one object is one row" change.
+- **A streamed tab keeps a date's number format.** A date or timestamp column given a format that is
+  not a date's, such as `0`, shows that format, as without `streaming`.
+- **A streamed tab no longer stops when `drop_empty_columns` removes a formula's column.** The rule
+  for that column is skipped, as without `streaming`.
+
 ## [0.20.1] - 2026-12-02
 
 Joins that declare how their keys relate, one-row summaries, one streamed tab in a pack, and tab
