@@ -362,6 +362,16 @@ Capabilities that each replace a shape you would otherwise build badly:
   dates) — name the `cross_tab` columns as ISO dates (`2026-03-31`) and give the `write_excel` sheet
   entry or block `date_headings: {format: "mmm yy"}`. The column keeps its name for every rule. Not
   `heading_labels`, which writes text.
+- **A grid of live SUMIFS in a workbook** (each partner's amount per month, every cell a formula a
+  reader can click) — build the grid's figures in the flow (`group_by`, then `cross_tab`), and give
+  the `write_excel` rule `across: {port: lines, heading_match: month, sum: amount, match: [partner]}`.
+  Each cell is `=SUMIFS(...,Lines!$B$2:$B$99,D$4,Lines!$A$2:$A$99,$A5)`: the month from its heading,
+  the partner from its row. Every cell is checked against the flow's figure. Not a `value` formula
+  typed per column.
+- **A total cell beside a label, with a fixed criterion** (Partner A's amount on a summary tab) —
+  `sum_from: {port: lines, column: amount, where: {partner: Partner A}}`, with `when` picking the
+  row. `where` also adds to a `match`, and works on `average_from` and `count_from`. Not a helper
+  column holding "Partner A" on every row just to match on.
 - **A PDF table whose title changes from one document to the next** — `write_pdf` with
   `title_from: <column>` on the table block, the column made in a `formula` step. Not one block per
   title.

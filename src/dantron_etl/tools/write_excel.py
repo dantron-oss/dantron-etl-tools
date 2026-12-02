@@ -84,6 +84,7 @@ from ._workbook_examples import (
     plain_write_example,
     styled_tab_example,
     template_example,
+    keyed_grid_example,
     total_under_table_example,
     fill_template_example,
 )
@@ -611,6 +612,7 @@ class WriteExcel:
                 placed_tables_example(),
                 formulas_example(),
                 total_under_table_example(),
+                keyed_grid_example(),
                 one_workbook_per_value_example(),
                 empty_quarters_left_out_example(),
                 side_by_side_example(),
@@ -855,6 +857,16 @@ class WriteExcel:
                 "capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; "
                 "'sum_from' names, row by row, a column of this table holding it, and a row where that "
                 "is empty keeps its plain value.",
+                "'across' with 'match' also matches the row: {port: lines, heading_match: month, sum: "
+                "amount, match: [partner]} makes each cell =SUMIFS('Data'!$C$2:$C$99,'Data'!$B$2:$B$99,D$4,"
+                "'Data'!$A$2:$A$99,$A5), the partner from its row and the month from its heading. It takes "
+                "'match_this' and 'match_other', and matches and escapes keys, as 'sum_from' does. With "
+                "'weight' both halves of the weighted average take the keys.",
+                "'where' on 'sum_from', 'average_from' or 'count_from' adds fixed criteria: {port: lines, "
+                "column: amount, where: {partner: Partner A}} is =SUMIFS('Data'!$M$2:$M$99,'Data'!$A$2:$A$99,"
+                "\"Partner A\"). Give it with 'match', or alone for one figure such as a total beside a "
+                "label. A value is text, a whole number or true/false, matched against a column of that "
+                "type; text matches ignoring capitals, and * ? ~ or a leading < > = match only themselves.",
                 "A weighted 'across' cell whose weights add up to 0 is refused, since it would divide by "
                 "zero. With 'zero_weight: blank' it is written =IF(<sum of weights>=0,\"\",<weighted "
                 "average>) and shows blank, and the flow's figure there must be empty: a figure there is "
