@@ -1164,6 +1164,15 @@ Each of these has caught a real pipeline.
   first night, or its second run will not load. On `write_excel` the same word also lets a sheet
   entry replace a tab of the template. To keep a template tab's own cells, pictures and formulas
   and write the rows into it, use `template_tab: fill` with `clear` instead; it needs no `overwrite`.
+- **A path can name a file inside a zip archive.** Write the archive, `!`, then the path inside it:
+  `sent/2026-03.zip!reports/ledger.xlsx`. The path splits at the first `.zip!`, in any capitals;
+  the part inside uses `/`. `read_csv`, `read_excel` and `read_json` read the file from the archive
+  in memory, never unpacking it; a pattern such as `sent/*.zip!*.xlsx` reads every matching file in
+  every matching archive, and `list_files` lists them. `file_column` and the saved run name each
+  one as `2026-03.zip!reports/ledger.xlsx`. A missing or damaged archive, a missing or encrypted
+  file inside, and a zip inside a zip are refused by name. Writers are refused such a path: nothing
+  is written into an archive. The archive may be in S3 too. A chain counts a read inside an archive
+  as a read of the archive.
 - **Config names an environment variable, never a secret.** `connection: DATABASE_URL` is the name
   of the variable; the value is read from the environment. No credential may enter a pipeline file,
   so that a definition is safe to commit and safe to hand to someone else as a template.

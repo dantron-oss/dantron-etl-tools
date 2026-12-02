@@ -246,7 +246,7 @@ def _fixed_parts(pattern_key: str) -> int:
     return next((index for index, part in enumerate(parts) if any(mark in part for mark in _WILDCARDS)), len(parts) - 1)
 
 
-def _segments_match(parts: Sequence[str], segments: Sequence[str], recursive: bool) -> bool:
+def segments_match(parts: Sequence[str], segments: Sequence[str], recursive: bool) -> bool:
     """Whether a key's folders and name fit the pattern's, as a local pattern fits a file's.
 
     '*' and '?' stay within one part. With ``recursive``, a part that is '**' takes in any number of
@@ -259,14 +259,14 @@ def _segments_match(parts: Sequence[str], segments: Sequence[str], recursive: bo
         for taken in range(len(segments) + 1):
             if taken and segments[taken - 1].startswith("."):
                 break
-            if _segments_match(parts[1:], segments[taken:], recursive):
+            if segments_match(parts[1:], segments[taken:], recursive):
                 return True
         return False
     if not segments:
         return False
     if segments[0].startswith(".") and not head.startswith("."):
         return False
-    return fnmatch.fnmatchcase(segments[0], head) and _segments_match(parts[1:], segments[1:], recursive)
+    return fnmatch.fnmatchcase(segments[0], head) and segments_match(parts[1:], segments[1:], recursive)
 
 
 def objects_matching(
@@ -286,7 +286,7 @@ def objects_matching(
     matched = sorted(
         (("/".join(one.key.split("/")[fixed:]) if fixed else one.key), one)
         for one in listed
-        if not one.key.endswith("/") and _segments_match(parts, one.key.split("/"), recursive)
+        if not one.key.endswith("/") and segments_match(parts, one.key.split("/"), recursive)
     )
     locked: list[str] = [name for name, one in matched if posixpath.basename(one.key).startswith(_LOCK_FILE_START)]
     for _, one in matched:
