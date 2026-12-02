@@ -4,23 +4,26 @@
 
 *input tool.* Make a table of the files a pattern matches: path, name, folder, size and when each changed.
 
-Use list_files to see which files are in a folder before a step relies on them: to check that every partner's statement was made, to count them, or to feed their paths to package_files. `rows` has one row per file the pattern matches, in name order: 'path' (the pattern's folder as written, then the file), 'name', 'folder' (the folder under the pattern's own, or empty for a file directly in it), 'bytes' and 'modified'. No file is read.
+Use list_files to see which files are in a folder before a step relies on them: to check that every partner's statement was made, to count them, or to feed their paths to package_files. `rows` has one row per file the pattern matches, in name order: 'path' (the pattern's folder as written, then the file), 'name', 'folder' (the folder under the pattern's own, or empty for a file directly in it), 'bytes' and 'modified'. No file is read. With 'patterns_from', each row of that port is a pattern, and its other columns follow on each file it matches. `unmatched` lists the patterns that matched no file.
 
 ## Ports
 
 - **Reads:** nothing
-- **Gives:** `rows`
+  (a step reads the ports its own settings name; these are the example's)
+- **Gives:** `rows`, `unmatched`
 
 ## Settings
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `paths_matching` | string | required |  | The files to list, as a pattern where '*' stands for any characters, such as 'out/2026-11/*.xlsx' or 'inbox/*/statement.pdf'. |
+| `paths_matching` | string | optional |  | The files to list, as a pattern where '*' stands for any characters, such as 'out/2026-11/*.xlsx' or 'inbox/*/statement.pdf'. '**' crosses folders. Give this or 'patterns_from'. |
+| `patterns_from` | string | optional |  | The name of an input port whose rows each hold a pattern, in a text column 'pattern'. Every other column of a row is copied onto each file it matches. Give this or 'paths_matching'. |
 | `allow_empty` | boolean | default `false` |  | Set true to give no rows when nothing matches. Left out, that stops the run. |
 
 More on some settings:
 
 - `paths_matching`: For example 'out/${rules.period}/*.pdf' for this period's documents.
+- `patterns_from`: For example 'patterns', with that port wired to a table of patterns and the partner each one belongs to.
 - `allow_empty`: Set true where no file is a normal outcome, such as an inbox with nothing new.
 
 ## Notes
@@ -29,7 +32,11 @@ More on some settings:
 - Folders are not listed, only files. The order is by name, character by character, so it is the same on every computer.
 - 'modified' is when the file last changed, in UTC, to the second. It comes from the disk, not the data, so the same flow run twice can list different times. Compare it, or leave it out with select_columns before a report.
 - A spreadsheet's lock file ('~$' and a name) beside the files stops the run, as it does for a read: the workbook may be open and half-edited.
-- Only '*', '?' and '[...]' are wildcards. '*' does not cross into other folders; write 'in/*/report.csv' to look one folder down.
+- Only '*', '?' and '[...]' are wildcards. '*' does not cross into other folders; write 'in/*/report.csv' to look one folder down. '**' as a whole part of the path takes in any number of folders, none included: 'out/**/*.pdf' lists every PDF under 'out'. 'folder' then holds the folders under the pattern's own, such as 'A/2026'.
+- Give exactly one of 'paths_matching' and 'patterns_from'.
+- With 'patterns_from', the port must have a text column 'pattern'. Its other columns follow each file, after the file's own; one named like a file column, such as 'path', is refused. Files come in the order of the pattern rows, and in name order within one. A file two patterns match is listed once for each.
+- With 'patterns_from', a pattern that matches nothing is not an error: its row goes to `unmatched`, all its columns kept, and the run goes on. Only when no pattern matches any file does the run stop, unless allow_empty: true. A pattern that is null or blank stops the run.
+- With 'paths_matching', `unmatched` is empty when the pattern matches, and holds the pattern in a column 'pattern' when it matches nothing under allow_empty: true.
 
 ## Example 1
 
@@ -52,7 +59,49 @@ Rows out:
 | {scratch}/statements/A/2026-11.pdf | 2026-11.pdf | A | 10 | 2026-12-01 09:30:00+00:00 |
 | {scratch}/statements/B/2026-11.pdf | 2026-11.pdf | B | 11 | 2026-12-01 09:30:00+00:00 |
 
+`unmatched` (no rows)
+
+| pattern |
+|---|
+
 Each partner has a folder, and the '*' takes in each one. The notes file does not match the pattern, so it is not listed. 'folder' names the partner's folder.
+
+## Example 2
+
+check every expected file of the month, with the patterns in a table
+
+```yaml fragment
+tool: list_files
+config:
+  patterns_from: patterns
+```
+
+Rows in:
+
+`patterns`
+
+| pattern | item |
+|---|---|
+| {scratch}/out/2026-11/Extracts_*/** | extracts |
+| {scratch}/out/2026-11/Late_*.pdf | late notices |
+
+Rows out:
+
+`rows`
+
+| path | name | folder | bytes | modified | item |
+|---|---|---|---|---|---|
+| {scratch}/out/2026-11/Extracts_A/detail/lines.csv | lines.csv | Extracts_A/detail | 5 | 2026-12-01 09:30:00+00:00 | extracts |
+| {scratch}/out/2026-11/Extracts_A/ledger.csv | ledger.csv | Extracts_A | 3 | 2026-12-01 09:30:00+00:00 | extracts |
+| {scratch}/out/2026-11/Extracts_B/ledger.csv | ledger.csv | Extracts_B | 1 | 2026-12-01 09:30:00+00:00 | extracts |
+
+`unmatched`
+
+| pattern | item |
+|---|---|
+| {scratch}/out/2026-11/Late_*.pdf | late notices |
+
+The first pattern's '**' takes in every folder under each Extracts_ folder, so it lists three files, each carrying its row's 'item'. No late notice was made, so the second pattern goes to `unmatched` and the run goes on.
 
 ---
 

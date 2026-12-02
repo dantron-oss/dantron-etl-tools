@@ -4,6 +4,9 @@ A file is matched by its full path, from the project folder; a pattern by the fi
 variable naming its connection, its schema and its name. Both are compared without regard to
 capitals, and a table written without a schema matches the same table in any schema: a hand-off
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
+For the same reason, a list_files step given its patterns in rows ('patterns_from') is taken to read
+any file at all: its patterns are not known until it runs, so it must run after every pipeline in
+the chain that writes a file.
 
 Why: docs/design/chains.md#after-is-written-down-and-checked-against-the-hand-offs
 """
@@ -23,7 +26,7 @@ __all__ = ["READER_CATEGORY", "WRITER_CATEGORY", "Target", "Touch", "touches"]
 
 READER_CATEGORY = "input"
 # The settings that name a file or a table. A reader or writer with none of them touches nothing.
-_TARGET_FIELDS = frozenset({"path", "paths_matching", "connection"})
+_TARGET_FIELDS = frozenset({"path", "paths_matching", "patterns_from", "connection"})
 WRITER_CATEGORY = "output"
 
 
@@ -42,6 +45,8 @@ class Target:
     table: str | None = None
     #: A file named by a pattern, such as ``in/bank_*.csv``, rather than one name.
     pattern: bool = False
+    #: Any file at all, for a step whose patterns come in rows and are not known before it runs.
+    anywhere: bool = False
 
     def matches(self, other: Target) -> bool:
         """Whether the two name the same file or the same table, or a pattern could take in the other's file.
@@ -116,6 +121,10 @@ def _files_meet(one: Target, other: Target) -> bool:
 
 def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
     """The files or tables one step's settings name."""
+    port = config.get("patterns_from")
+    if isinstance(port, str) and port:
+        # '*' matches every path, so every file written in the chain is a hand-off to this step.
+        return [Target("file", f"any file the patterns on port '{port}' match", "*", pattern=True, anywhere=True)]
     if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
         return [_file(config["paths_matching"], root, pattern=True)]
     if isinstance(config.get("path"), str) and config["path"]:

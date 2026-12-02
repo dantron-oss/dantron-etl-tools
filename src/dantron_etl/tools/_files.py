@@ -85,17 +85,19 @@ def check_pattern(tool: str, field: str, pattern: str, endings: Sequence[str]) -
         )
 
 
-def matching_files(tool: str, field: str, pattern: str) -> list[tuple[str, Path]]:
+def matching_files(tool: str, field: str, pattern: str, *, recursive: bool = False) -> list[tuple[str, Path]]:
     """The files ``pattern`` matches, each with the name it is shown by, in name order. Refuses none.
 
     The name is the file's path from the pattern's fixed folder, so ``in/*.csv`` shows ``june.csv`` and
     ``in/*/report.csv`` shows ``june/report.csv``. Names are put in order character by character, so the
     order is the same on every computer. A spreadsheet's lock file (``~$name.xlsx``), left beside a
     workbook someone has open, is refused: it is not data, and reading round it would hide that the
-    workbook may be mid-edit.
+    workbook may be mid-edit. With ``recursive``, ``**`` takes in any number of folders; a file it
+    reaches twice is listed once. The readers leave it off.
     """
+    hits = dict.fromkeys(glob.glob(pattern, recursive=recursive))
     found = sorted(
-        (_shown(pattern, Path(hit)), Path(hit)) for hit in glob.glob(pattern) if Path(hit).is_file()
+        (_shown(pattern, Path(hit)), Path(hit)) for hit in hits if Path(hit).is_file()
     )
     if not found:
         raise ConfigError(

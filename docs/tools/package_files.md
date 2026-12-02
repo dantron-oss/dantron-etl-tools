@@ -4,7 +4,7 @@
 
 *output tool.* Put the files a run wrote into one deliverable folder and zip, checked, never replacing one already sent.
 
-Use package_files to put a run's deliverables into one folder, ready to send: each file copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its 'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', and 'must_contain', text its name must hold. Wire the 'written' receipts of the steps that wrote the files into it, joined with union, so this step runs after them.
+Use package_files to put a run's deliverables into one folder, ready to send: each file copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its 'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', and 'must_contain', text its name must hold. Wire the 'written' receipts of the steps that wrote the files into it, joined with union, so this step runs after them. A row with no 'path' and a 'folder' makes that folder in the bundle, empty.
 
 ## Ports
 
@@ -37,7 +37,9 @@ More on some settings:
 - Files are copied byte for byte. The 'bundled' port lists each file in the bundle, README.txt included, with its size and a SHA-256 checksum, for assert_rows to check.
 - zip: true writes '<folder>.zip' beside the folder, read back and compared with the files before the step ends. The same files always give the same zip.
 - permissions: owner_only is refused on Windows, which has no such setting; run the flow on Linux or macOS.
-- An empty 'files' port stops the run unless allow_empty: true, because an empty bundle looks like a quiet month even when a step upstream failed.
+- An empty 'files' port stops the run unless allow_empty: true, because an empty bundle looks like a quiet month even when a step upstream failed. Rows that only make a folder do not count as files here.
+- A row whose 'path' is empty and whose 'folder' is set makes that folder in the bundle, with nothing in it, so a README can say a section is empty this month. Its 'bundled' row has no source, the folder with '/' at the end, 0 bytes and no checksum, and the zip holds it as a folder. A row with neither 'path' nor 'folder' is refused.
+- A folder made empty must stay empty: a file, or another folder, placed inside it is refused, and so is the same folder twice. Such a row may not have a 'name' or a 'must_contain', which describe a file. Its 'status' may be empty; 'skipped' leaves it out.
 
 ## Example 1
 
@@ -78,6 +80,44 @@ Rows out:
 | null | README.txt | 70 | 356d029f6fcf5843a15ddc244db42b36661ee8a20382bce23f1f936ed5cc8c15 |
 
 The payments file goes into a 'Partner files' folder and the summary at the top, and README.txt holds the two lines of 'readme'. The row a writer skipped is left out. Both names hold '2026-11', so neither is a file from another month. 'bundled' lists the three files with their sizes and checksums.
+
+## Example 2
+
+keep a section's folder in the bundle when it has nothing in it this month
+
+```yaml fragment
+tool: package_files
+config:
+  folder: '{scratch}/Monthly_2026-11'
+  readme: true
+```
+
+Rows in:
+
+`files`
+
+| path | folder |
+|---|---|
+| {scratch}/summary_2026-11.csv | null |
+| null | Late notices |
+
+`readme`
+
+| text |
+|---|
+| Late notices is empty: none were sent in 2026-11. |
+
+Rows out:
+
+`bundled`
+
+| source | bundled | bytes | sha256 |
+|---|---|---|---|
+| {scratch}/summary_2026-11.csv | summary_2026-11.csv | 9 | f0f7e93557acee1d457f68b4c7fd7d3d9379b32efd7e294b546e16f83c6ae0b4 |
+| null | Late notices/ | 0 | null |
+| null | README.txt | 50 | 51d8f68cb37640c82da221631760fd2c1fc268572a844b3386a693e6b6f89ead |
+
+The second row has no 'path', so it makes the folder 'Late notices' with nothing in it, and the README says why. Its 'bundled' row has no source, 0 bytes and no checksum.
 
 ---
 
