@@ -90,6 +90,15 @@ def split(tool: str, frame: pl.DataFrame, column: str, path: str, port: str) -> 
     return [(value, target(path, value), parts[(value,)].drop(column)) for value in values]
 
 
+def refuse_unsafe_file_names(tool: str, frame: pl.DataFrame, column: str) -> None:
+    """Refuse a value of ``column`` that cannot be a file name, and two that name one file once capitals are ignored.
+
+    The same checks 'file_name_from' makes, for another tool that names files from a column.
+    """
+    _refuse_names_no_file_can_have(tool, frame, column)
+    _refuse_names_that_differ_only_in_capitals(tool, frame[column].to_list(), column)
+
+
 def _refuse_names_no_file_can_have(tool: str, frame: pl.DataFrame, column: str) -> None:
     """Refuse every row whose value cannot be a file name, saying why for the first of them."""
     reasons: list[tuple[str, pl.Expr]] = [

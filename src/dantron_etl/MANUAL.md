@@ -275,13 +275,16 @@ Capabilities that each replace a shape you would otherwise build badly:
   `patterns_from: <port>`: each file carries its pattern row's other columns, and the patterns that
   matched nothing come out on `unmatched`, to check with `assert_rows`. Not a script that lists the
   folder, whose answer no step can check.
-- **Records from a web API** (rates, invoices, anything a service answers in JSON) — `get_api`,
-  Alteryx's Download tool for a GET. `records_at` names the list in each answer, nested keys become
+- **Records from a web API** (rates, invoices, anything a service answers in JSON or CSV) —
+  `get_api`, Alteryx's Download tool. `records_at` names the list in each answer, nested keys become
   columns with dots (`rate.v`), and `paging` follows every page; needing more than `max_pages` stops
   the run rather than cutting it short. Credentials come only from environment variables, through
   `auth: {kind: bearer, token_from: API_TOKEN}` or `header_from`. `column_types` reads text dates
-  and figures, a `Decimal` exactly as the answer wrote it. Not a script that downloads a file for
-  `read_csv`, whose request no step records.
+  and figures, a `Decimal` exactly as the answer wrote it. `method: post` reads a saved query,
+  `format: csv` reads a CSV answer by read_csv's rules, and `requests_from: {port, name_column}`
+  makes one request per row of a plan. `land_to` keeps every answer as it came, with a manifest, and
+  `replay_from` reads them back later without calling the service. Not a script that downloads a
+  file for `read_csv`, whose request no step records.
 - **Records in a JSON file** (an export, a manifest, a saved API answer) — `read_json`, Alteryx's
   Input Data for JSON. It reads JSON as `get_api` does: `records_at`, dotted columns, lists kept as
   text, an exact `Decimal` from `column_types`. An object of objects keyed by name

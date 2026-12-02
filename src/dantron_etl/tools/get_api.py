@@ -1,12 +1,16 @@
-"""GetApi: read records from a web API that answers in JSON, page by page, into one table.
+"""GetApi: read records from a web API that answers in JSON or CSV, page by page, into one table.
 
-Each request is a GET over https. The records are found in each answer at 'records_at', nested
-objects become columns named with dots ('rate.v'), and the pages are stacked in order. Credentials
-come only from environment variables. Paging, retries and every refusal are bounded and named.
+Each request is a GET over https, or a POST of JSON to an address that answers a query. A JSON
+answer's records are found at 'records_at', nested objects become columns named with dots
+('rate.v'); a CSV answer is read by read_csv's rules. The pages are stacked in order. A plan table
+on an input port can make one request per row. Every answer can be landed in a folder as it came,
+with a manifest, and replayed from there later without calling the web API again. Credentials come
+only from environment variables. Paging, retries and every refusal are bounded and named.
 
 Why: docs/design/tools.md#get_api
 """
 
+import datetime as dt
 import decimal
 import json
 import re
@@ -23,16 +27,35 @@ import polars as pl
 from ..column_types import DECLARED_TYPES
 from ..authoring import (
     REGISTRY,
+    SCRATCH_TOKEN,
     ConfigError,
     ConfigField,
     FileRead,
     Ports,
     ToolHelp,
     WorkedExample,
+    check_output_column,
+    require_columns,
+    scratch_path,
     temporary_environment,
 )
+from ._api_landing import (
+    MANIFEST,
+    Answer,
+    check_folder_setting,
+    check_land_name,
+    check_land_names,
+    file_names,
+    joined,
+    land,
+    landing_settings,
+    refuse_landed_folder,
+    refuse_unlanded_folder,
+    replayed,
+)
+from ._csv_text import csv_frame
 from ._declared_types import validate_column_types
-from ._files import file_read
+from ._files import file_read, stacked_files
 from ._http import (
     Client,
     Response,
@@ -49,6 +72,8 @@ from ._http import (
     shown,
 )
 from ._json_records import found_at, kind_of, parse, records_frame
+from ._s3 import S3_ENCRYPTION, S3_KMS_KEY_ID
+from ._storage import STORAGE_WRITE_NOTES, check_addresses, is_remote, storage_field_help, storage_settings
 
 _TOOL: Final[str] = "get_api"
 
@@ -69,18 +94,39 @@ _PAGING_STYLES: Final[dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
 _LINK_ENTRY: Final[re.Pattern[str]] = re.compile(r"<([^>]*)>([^<]*)")
 _LINK_REL: Final[re.Pattern[str]] = re.compile(r"""rel\s*=\s*(?:"([^"]*)"|([^\s;,]+))""", re.IGNORECASE)
 
+_GET: Final[str] = "get"
+_POST: Final[str] = "post"
+_JSON: Final[str] = "json"
+_CSV: Final[str] = "csv"
+# A CSV answer is read as read_csv reads a file left at its defaults: commas, UTF-8, a header line.
+_CSV_SETTINGS: Final[dict[str, Any]] = {"delimiter": ",", "encoding": "utf8", "has_header": True, "skip_rows": 0}
+# The columns of a plan table that may give each request a part of itself.
+_PLAN_COLUMNS: Final[tuple[str, ...]] = ("name_column", "url_path_column", "body_column", "land_name_column")
+
 _EXAMPLE_VARIABLE: Final[str] = "RATES_API_URL"
 _EXAMPLE_TOKEN_VARIABLE: Final[str] = "INVOICES_API_TOKEN"
+_EXAMPLE_QUERY_VARIABLE: Final[str] = "REPORTS_API_URL"
 
 
 class GetApi:
     """Read records from a JSON web API onto the `rows` port, following its pages."""
 
     name = _TOOL
-    description = "Read records from a web API that answers in JSON, following its pages, into a table."
+    description = "Read records from a web API that answers in JSON or CSV, following its pages, into a table."
     category = "input"
+    # Empty: a plan table, or a port holding the body, is named in the settings, through input_ports_for.
     input_ports = ()
     output_ports = ("rows",)
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
+        """The port 'requests_from' names, then the one 'body_from' names. Malformed settings give none."""
+        ports: list[str] = []
+        for field in ("requests_from", "body_from"):
+            value = config.get(field)
+            port = value.get("port") if isinstance(value, dict) else None
+            if isinstance(port, str) and port and port not in ports:
+                ports.append(port)
+        return tuple(ports)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         name_value = {
@@ -248,18 +294,143 @@ class GetApi:
                 "must then list every column.",
                 default=False,
             ),
+            "method": ConfigField(
+                type="string",
+                description="'get' (left out) or 'post', for an address that answers a query sent as JSON, such "
+                "as a saved report's.",
+                default=_GET,
+                enum=(_GET, _POST),
+            ),
+            "body": ConfigField(
+                type="string",
+                description="With method post: the JSON to send, as text. It may hold ${rules.*}. Left out, "
+                "nothing is sent.",
+                non_empty=True,
+            ),
+            "body_from": ConfigField(
+                type="object",
+                description="With method post: the JSON to send, built in the flow: a port holding one row, and "
+                "its text column holding the JSON.",
+                fields={
+                    "port": ConfigField(type="string", description="The input port.", required=True, non_empty=True),
+                    "column": ConfigField(
+                        type="string", description="The text column holding the JSON.", required=True, non_empty=True
+                    ),
+                },
+            ),
+            "format": ConfigField(
+                type="string",
+                description="What each answer is: 'json' (left out) or 'csv', read as read_csv reads a file.",
+                default=_JSON,
+                enum=(_JSON, _CSV),
+            ),
+            "requests_from": ConfigField(
+                type="object",
+                description="One request per row of a plan table on an input port, in order. Each row's "
+                "columns may give the request its name, the rest of its address, query parameters, body and "
+                "landed file name.",
+                fields={
+                    "port": ConfigField(
+                        type="string", description="The input port holding the plan.", required=True, non_empty=True
+                    ),
+                    "name_column": ConfigField(
+                        type="string",
+                        description="The text column naming each request, such as 'window'. Each name must be "
+                        "different. It goes in 'request_column' on every row the request gives.",
+                        required=True,
+                        non_empty=True,
+                    ),
+                    "url_path_column": ConfigField(
+                        type="string",
+                        description="A text column holding the rest of each request's address, added after "
+                        "'url', or after 'url_from' and 'url_path'.",
+                        non_empty=True,
+                    ),
+                    "params": ConfigField(
+                        type="array",
+                        description="Query parameters taken from the plan, each a name and the text column "
+                        "holding its value. They are added after 'params'.",
+                        items=ConfigField(
+                            type="object",
+                            description="One query parameter and the column holding its value.",
+                            fields={
+                                "name": ConfigField(
+                                    type="string", description="The parameter's name.", required=True, non_empty=True
+                                ),
+                                "column": ConfigField(
+                                    type="string",
+                                    description="The text column holding its value.",
+                                    required=True,
+                                    non_empty=True,
+                                ),
+                            },
+                        ),
+                    ),
+                    "body_column": ConfigField(
+                        type="string",
+                        description="With method post: a text column holding each request's JSON body.",
+                        non_empty=True,
+                    ),
+                    "land_name_column": ConfigField(
+                        type="string",
+                        description="With 'land_to': a text column naming each request's landed file, such as "
+                        "'card_4820.csv'.",
+                        non_empty=True,
+                    ),
+                },
+            ),
+            "request_column": ConfigField(
+                type="string",
+                description="With 'requests_from': the column, added after the others, naming the request each "
+                "row came from.",
+                non_empty=True,
+            ),
+            "max_rows": ConfigField(
+                type="integer",
+                description="Refuse a request whose answers give this many rows or more, such as 1048575, the cap "
+                "where an export stops. Left out, no limit.",
+            ),
+            "land_to": ConfigField(
+                type="string",
+                description="A folder to save every answer in exactly as it came, with a manifest.json listing "
+                "them, so a later run can replay them. On this computer or an 's3://' address.",
+                non_empty=True,
+                file_path=True,
+            ),
+            "land_name": ConfigField(
+                type="string",
+                description="With 'land_to' and one request: the landed file's name, such as 'rates.json'. "
+                "Left out, 'page-0001.json' and so on.",
+                non_empty=True,
+            ),
+            "overwrite": ConfigField(
+                type="boolean",
+                description="With 'land_to': true replaces answers already landed in the folder.",
+                default=False,
+            ),
+            "replay_from": ConfigField(
+                type="string",
+                description="A folder answers were landed in. The rows are read from its files, checked against "
+                "its manifest, and the web API is never called.",
+                non_empty=True,
+                file_path=True,
+            ),
+            **storage_settings(writes=True),
         }
 
     def help(self) -> ToolHelp:
         return ToolHelp(
             detailed_description=(
-                "Use get_api to start a flow from a web API that answers in JSON. Each request is a GET. "
-                "'records_at' says where the list of records sits in each answer. Each record becomes a row "
-                "and each key a column; a nested object's keys become columns named with dots, such as "
-                "'rate.v'. With 'paging', every page is read and the rows are stacked in page order. The "
-                "rows go to `rows`."
+                "Use get_api to start a flow from a web API that answers in JSON or CSV. Each request is a "
+                "GET, or with method: post, a POST of JSON to an address that answers a query. "
+                "'records_at' says where the list of records sits in each JSON answer. Each record becomes a "
+                "row and each key a column; a nested object's keys become columns named with dots, such as "
+                "'rate.v'. With 'paging', every page is read and the rows are stacked in page order. "
+                "'requests_from' makes one request per row of a plan table. 'land_to' saves every answer as "
+                "it came, and 'replay_from' reads them back later without calling the web API. The rows go "
+                "to `rows`."
             ),
-            examples=(_exchange_rates_example(), _paged_example()),
+            examples=(_exchange_rates_example(), _paged_example(), _landed_plan_example(), _replay_example()),
             notes=(
                 "Give the address in 'url', or name an environment variable holding its start in 'url_from' "
                 "and the rest in 'url_path', so one file works against a test service and a live one. "
@@ -269,8 +440,8 @@ class GetApi:
                 "A credential is never written in the pipeline file. 'auth' names environment variables: "
                 "{kind: bearer, token_from: API_TOKEN} sends that token; {kind: basic, username_from, "
                 "password_from} sends a user name and password; {kind: oauth2_client_credentials, token_url, "
-                "client_id_from, client_secret_from, scope} first asks token_url for a token, the one request "
-                "that is not a GET, and then sends it. 'header_from' sends any other secret header, such as "
+                "client_id_from, client_secret_from, scope} first asks token_url for a token by a POST, and "
+                "then sends it. 'header_from' sends any other secret header, such as "
                 "an API key. A variable that is not set, or is empty, stops the run, naming it.",
                 "A secret value never appears in a message. A setting that should name a variable but holds "
                 "something else is refused without repeating it. A name with ':' in it is kept for other "
@@ -306,6 +477,61 @@ class GetApi:
                 "address with its query values hidden, and the start of the answer.",
                 "The saved run records each page: its address, its records and the SHA-256 of the answer, so "
                 "it says exactly what the figures came from.",
+                "method: post sends a POST to an address that answers a query, such as a saved report's "
+                "'/api/card/4820/query/json'. It is still reading. 'body' gives the JSON to send, as text, "
+                "and may hold ${rules.*}; 'body_from' takes it from a port holding exactly one row. The body "
+                "must be valid JSON, or the step is refused before anything is sent. It goes with "
+                "'Content-Type: application/json'. Without a body, an empty POST is sent.",
+                "A POST is never followed to another address: a redirect would send it again as a GET without "
+                "its body, so it is refused. Paging by page_param, offset_param or cursor_param works with a "
+                "POST, sending the same body each time; next_link and link_header are refused with it.",
+                "format: csv reads each answer by read_csv's rules, with a comma, UTF-8 and a header line: "
+                "types worked out from the whole answer, 'column_types' to correct them, a line with the wrong "
+                "number of fields refused. 'records_at', next_link and cursor paging read JSON and are "
+                "refused with it. An empty answer is refused, as an empty file is. Pages must have the same "
+                "columns, and are stacked as read_csv stacks files.",
+                "requests_from: {port, name_column} makes one request per row of the plan on that port, one "
+                "after another in the plan's order, each with its own paging. 'url_path_column' adds the rest "
+                "of the address, 'params' adds query parameters as [{name, column}], 'body_column' gives each "
+                "POST its body and 'land_name_column' each landed file's name. Every column named must be "
+                "text: make dates text with a formula. The rows are stacked in plan order, and "
+                "'request_column' names the request each came from, taken from 'name_column'.",
+                "A plan with no rows is refused unless allow_empty: true. A request name that is blank or "
+                "repeated, a blank value, and a body that is not JSON are refused, naming the request, before "
+                "any request is sent.",
+                "max_rows refuses a request whose pages together give that many rows or more, naming it. An "
+                "export that stops at a cap, such as 1,048,575 rows, then stops the run instead of looking "
+                "complete.",
+                "land_to: <folder> saves every answer byte for byte, as 'page-0001.json', 'page-0002.json' "
+                "and so on, or as 'land_name' (one request) or 'land_name_column' (a plan) name it. With "
+                "paging, a named request's first page takes the name and each later page adds its number "
+                "before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name "
+                "ending in .json or .csv as 'format' says; two requests naming one file are refused before "
+                "any request.",
+                "manifest.json lists each landed file under its name, so read_json with key_column: file "
+                "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
+                "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
+                "'sha256', 'rows' and 'page'. landing.json beside it keeps the method, format and records_at, "
+                "and each request's name and the SHA-256 of its body.",
+                "The answers are written first, landing.json next and manifest.json last, only once every "
+                "answer has been read and turned into rows. A run that fails leaves no manifest, so it can "
+                "never be replayed by mistake. A folder already holding a manifest is refused unless "
+                "overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an "
+                "answer that holds a secret value itself is refused, not saved. The folder is made if its "
+                "parent exists.",
+                "A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real "
+                "run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and "
+                "set overwrite: true while trying a flow out, or a later run is refused for the manifest the "
+                "preview left.",
+                "replay_from: <folder> reads the answers landed there instead of calling the web API: no "
+                "request is made and no credential or address variable is read. Each file is checked against "
+                "the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built "
+                "exactly as the live call built them, by the step's records_at, format, column_types and "
+                "max_rows.",
+                "A replay is refused when the folder was landed with another method, format or records_at, "
+                "or for other requests: a different number, a different name, or a different body. "
+                "'replay_from' with 'land_to' is refused.",
+                *STORAGE_WRITE_NOTES,
             ),
             field_help={
                 "url": "For example 'https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json'. It may hold "
@@ -321,11 +547,24 @@ class GetApi:
                 "paging": "For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.",
                 "column_types": "For example [{column: d, type: Date}, {column: FXUSDCAD.v, type: Decimal, "
                 "places: 4}].",
+                "body": "For example '{\"parameters\": [{\"type\": \"date\", \"value\": \"${rules.period}\"}]}'.",
+                "body_from": "For example {port: query, column: body}, the body built by a formula.",
+                "requests_from": "For example {port: windows, name_column: window, params: [{name: start, column: "
+                "start}, {name: end, column: end}], land_name_column: file}.",
+                "request_column": "For example 'window'.",
+                "max_rows": "For example 1048575.",
+                "land_to": "For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.",
+                "land_name": "For example 'rates.json'.",
+                "replay_from": "For example 'landed/${rules.period}/rates', the folder a run landed in.",
+                **storage_field_help(writes=True),
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
-        """Refuse an address set twice or not at all, a bad paging or auth setting, and bad column_types."""
+        """Refuse an address set twice or not at all, a bad paging or auth setting, and bad column_types.
+
+        Then the settings for a POST, a CSV answer, a plan table, landing and replay, each against the others.
+        """
         url, url_from, url_path = config["url"], config["url_from"], config["url_path"]
         if (url is None) == (url_from is None):
             raise ConfigError(f"{_TOOL} needs exactly one of 'url' and 'url_from'")
@@ -353,9 +592,23 @@ class GetApi:
                 f"{_TOOL} with allow_empty: true needs 'column_types' listing every column, so an empty "
                 "answer still gives the table its columns"
             )
+        if config["max_rows"] is not None and config["max_rows"] < 1:
+            raise ConfigError(f"config field 'max_rows' must be at least 1, got {config['max_rows']}")
+        _check_method(config)
+        _check_format(config)
+        _check_plan_settings(config)
+        _check_landing_settings(config)
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
-        """Refuse a missing environment variable, and an address from one that is not safe, before any request."""
+        """Refuse a bad plan or body, a missing environment variable, an unsafe address, and a folder in the way.
+
+        All of it before any request, so nothing is asked of the web API when the run could not finish.
+        A replay reads no variable and no address: it never calls the web API.
+        """
+        _requests(inputs, config)
+        if config["replay_from"] is not None:
+            refuse_unlanded_folder(_TOOL, config["replay_from"], config)
+            return
         _first_address(config)
         for index, entry in enumerate(config["header_from"] or []):
             from_environment(entry["env"], f"header_from[{index}].env")
@@ -364,8 +617,11 @@ class GetApi:
             for name in ("token_from", "username_from", "password_from", "client_id_from", "client_secret_from"):
                 if auth.get(name) is not None:
                     from_environment(auth[name], f"auth.{name}")
+        if config["land_to"] is not None:
+            refuse_landed_folder(_TOOL, config["land_to"], config["overwrite"], config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
+        requests = _requests(inputs, config)
         client = Client(
             _TOOL,
             timeout=config["timeout"],
@@ -373,21 +629,497 @@ class GetApi:
             max_wait=config["max_wait"],
             secrets=Secrets(),
         )
-        first = _first_address(config)
-        headers = {entry["name"]: entry["value"] for entry in config["headers"] or []}
-        headers.update(credential_headers(client, config["auth"], config["header_from"] or []))
-        records: list[Any] = []
-        pages: list[FileRead] = []
-        for page in _pages(client, first, headers, config):
-            records.extend(page.records)
-            pages.append(file_read(f"page {page.number}: {shown(page.response.url)}", page.response.body, len(page.records)))
-        if not records and not config["allow_empty"]:
-            raise client.refusal(
-                f"got no records from {shown(first)} over {len(pages)} page(s). If none is a correct answer, set "
-                "allow_empty: true and list every column in column_types"
+        if config["replay_from"] is not None:
+            reads = _replayed_reads(client, requests, config)
+            first = None
+        else:
+            first = _first_address(config)
+            reads = _live_reads(client, first, requests, config)
+        frame = _frame(client, reads, requests, first, config)
+        if config["land_to"] is not None:
+            _land(client, reads, requests, config)
+        return Ports({"rows": frame}, files_read=[read.file for read in reads])
+
+
+# ---------------------------------------------------------------------------
+# Settings checked together
+# ---------------------------------------------------------------------------
+
+
+def _check_method(config: Mapping[str, Any]) -> None:
+    """Refuse a body with a GET, two bodies, a body that is not JSON, and paging a POST cannot follow."""
+    plan = config["requests_from"] or {}
+    sources = [
+        (field, value)
+        for field, value in (("body", config["body"]), ("body_from", config["body_from"]), ("requests_from.body_column", plan.get("body_column")))
+        if value is not None
+    ]
+    if config["method"] == _GET:
+        if sources:
+            raise ConfigError(
+                f"{_TOOL} sends config field {sources[0][0]!r} only with method: post; a GET sends no body. Add "
+                "method: post, or leave it out"
             )
-        frame = records_frame(_TOOL, records, config["column_types"] or [], config["allow_empty"], source="response")
-        return Ports({"rows": frame}, files_read=pages)
+        return
+    if len(sources) > 1:
+        raise ConfigError(f"{_TOOL} takes one body, and was given {' and '.join(repr(field) for field, _ in sources)}")
+    if config["body"] is not None:
+        _check_body(config["body"], "config field 'body'")
+    paging = config["paging"] or {}
+    for field in (_NEXT_LINK, _LINK_HEADER):
+        if paging.get(field) is not None:
+            raise ConfigError(
+                f"{_TOOL} cannot page a POST by paging.{field}: the next page's address would be asked by GET, without "
+                "the body. Use page_param, offset_param or cursor_param, which send the same body each time"
+            )
+
+
+def _check_body(text: str, where: str) -> bytes:
+    """``text`` as the bytes sent, refused when it is not JSON. Bodies are not secret, but are not repeated."""
+    try:
+        parse(text)
+    except json.JSONDecodeError as error:
+        raise ConfigError(
+            f"{_TOOL} {where} is not valid JSON: {error.msg} at line {error.lineno}, column {error.colno}"
+        ) from None
+    except (ValueError, RecursionError) as error:
+        raise ConfigError(f"{_TOOL} {where} is not valid JSON: {error}") from None
+    return text.encode("utf-8")
+
+
+def _check_format(config: Mapping[str, Any]) -> None:
+    """Refuse settings that read an answer as JSON when it is CSV."""
+    if config["format"] != _CSV:
+        return
+    if config["records_at"] is not None:
+        raise ConfigError(
+            f"{_TOOL} with format: csv has no 'records_at': every line of a CSV answer after its header is a record"
+        )
+    paging = config["paging"] or {}
+    for field in (_NEXT_LINK, "cursor_at"):
+        if paging.get(field) is not None:
+            raise ConfigError(
+                f"{_TOOL} with format: csv cannot page by paging.{field}, which is read from a JSON answer. Use "
+                "link_header, page_param or offset_param"
+            )
+
+
+def _check_plan_settings(config: Mapping[str, Any]) -> None:
+    """Refuse plan settings without a plan, a plan with the single-request settings, and a parameter set twice."""
+    plan = config["requests_from"]
+    if plan is None:
+        if config["request_column"] is not None:
+            raise ConfigError(
+                f"{_TOOL} takes 'request_column' only with 'requests_from'; one request needs no column naming it"
+            )
+        return
+    if config["body_from"] is not None:
+        raise ConfigError(
+            f"{_TOOL} takes 'body_from' only for one request; with 'requests_from', name the column holding each "
+            "body in requests_from.body_column"
+        )
+    if config["land_name"] is not None:
+        raise ConfigError(
+            f"{_TOOL} takes 'land_name' only for one request; with 'requests_from', name the column holding each "
+            "landed file's name in requests_from.land_name_column"
+        )
+    if plan.get("land_name_column") is not None and config["land_to"] is None and config["replay_from"] is None:
+        raise ConfigError(
+            f"{_TOOL} takes requests_from.land_name_column only with 'land_to', the folder it names files in, or "
+            "'replay_from'"
+        )
+    if config["request_column"] is None:
+        raise ConfigError(
+            f"{_TOOL} with 'requests_from' needs 'request_column', the column naming the request each row came from"
+        )
+    if plan.get("url_path_column") is not None and config["url_path"] is None and config["url"] is None:
+        raise ConfigError(f"{_TOOL} needs 'url' or 'url_from' for requests_from.url_path_column to add to")
+    named = {entry["name"]: "params" for entry in config["params"] or []}
+    paging = config["paging"] or {}
+    for field in ("cursor_param", "page_param", "offset_param", "limit_param"):
+        if paging.get(field) is not None:
+            named.setdefault(paging[field], f"paging.{field}")
+    for index, entry in enumerate(plan.get("params") or []):
+        if entry["name"] in named:
+            raise ConfigError(
+                f"query parameter {entry['name']!r} is set both by requests_from.params[{index}] and by "
+                f"{named[entry['name']]}; a parameter is set once"
+            )
+        named[entry["name"]] = f"requests_from.params[{index}]"
+
+
+def _check_landing_settings(config: Mapping[str, Any]) -> None:
+    """Refuse landing and replay together, a landing setting without a folder, a bad name, and storage left unused."""
+    land_to, replay_from = config["land_to"], config["replay_from"]
+    if land_to is not None and replay_from is not None:
+        raise ConfigError(
+            f"{_TOOL} takes 'land_to' or 'replay_from', not both: a replay calls nothing, so it has no answers to land"
+        )
+    if land_to is None:
+        if config["overwrite"]:
+            raise ConfigError(f"{_TOOL} takes 'overwrite' only with 'land_to', the folder answers are landed in")
+        if config["land_name"] is not None and replay_from is None:
+            raise ConfigError(
+                f"{_TOOL} takes 'land_name' only with 'land_to', the folder answers are landed in, or 'replay_from'"
+            )
+    if config["land_name"] is not None:
+        check_land_name(_TOOL, "land_name", config["land_name"], config["format"])
+    for field in ("land_to", "replay_from"):
+        if config[field] is not None:
+            check_folder_setting(_TOOL, field, config[field])
+    for field in (S3_ENCRYPTION, S3_KMS_KEY_ID):
+        if config.get(field) is not None and not is_remote(land_to):
+            raise ConfigError(
+                f"{_TOOL} was given {field!r}, which says how S3 stores a landed file, but 'land_to' is not an "
+                "'s3://' address, so it would do nothing. Leave it out"
+            )
+    as_addresses = {
+        **config,
+        "land_to": None if land_to is None else joined(land_to, MANIFEST),
+        "replay_from": None if replay_from is None else joined(replay_from, MANIFEST),
+    }
+    check_addresses(_TOOL, as_addresses, ("land_to", "replay_from"), written=("land_to",))
+
+
+# ---------------------------------------------------------------------------
+# The requests a step makes: one, or one per row of a plan
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Request:
+    """One request: its name, the rest of its address, its query parameters, its body and its landed name."""
+
+    name: str | None
+    url_path: str | None
+    params: tuple[tuple[str, str], ...]
+    body: bytes | None
+    land_name: str | None
+
+    def label(self, number: int) -> str:
+        """How a refusal names one of its pages: 'page 2', or 'page 2 of request 'week 1''."""
+        return f"page {number}" if self.name is None else f"page {number} of request {self.name!r}"
+
+
+def _requests(inputs: Ports, config: Mapping[str, Any]) -> list[_Request]:
+    """The requests the step makes, every value checked, before any is sent."""
+    plan = config["requests_from"]
+    if plan is None:
+        body = None
+        if config["body"] is not None:
+            body = config["body"].encode("utf-8")
+        elif config["body_from"] is not None:
+            body = _body_from_port(inputs, config["body_from"])
+        return [_Request(None, None, (), body, config["land_name"])]
+    return _planned(inputs[plan["port"]], plan, config)
+
+
+def _body_from_port(inputs: Ports, setting: Mapping[str, Any]) -> bytes:
+    """The body held in the one row of the port 'body_from' names."""
+    port, column = setting["port"], setting["column"]
+    frame = inputs[port]
+    require_columns(frame, [column], "body_from.column", port)
+    if frame.schema[column] != pl.String:
+        raise ConfigError(
+            f"{_TOOL} body_from.column names column {column!r} of port {port!r}, which holds {frame.schema[column]}; "
+            "a body is JSON text"
+        )
+    if frame.height != 1:
+        raise ConfigError(
+            f"{_TOOL} body_from names port {port!r}, which holds {frame.height} rows; it must hold exactly one, the "
+            "row whose column holds the body"
+        )
+    text = frame[column][0]
+    if text is None or not text.strip():
+        raise ConfigError(f"{_TOOL} body_from: column {column!r} of port {port!r} holds no body")
+    return _check_body(text, f"body_from: column {column!r} of port {port!r}")
+
+
+def _planned(frame: pl.DataFrame, plan: Mapping[str, Any], config: Mapping[str, Any]) -> list[_Request]:
+    """One request per row of the plan, refusing a column that is missing or not text, and a value that cannot be used."""
+    port = plan["port"]
+    columns = {field: plan[field] for field in _PLAN_COLUMNS if plan.get(field) is not None}
+    params = list(plan.get("params") or [])
+    every = [*columns.values(), *(entry["column"] for entry in params)]
+    require_columns(frame, list(dict.fromkeys(every)), "requests_from", port)
+    for column in every:
+        if frame.schema[column] != pl.String:
+            raise ConfigError(
+                f"{_TOOL} requests_from names column {column!r} of port {port!r}, which holds {frame.schema[column]}; "
+                "each part of a request is text. Make it text in a step before this one, for example with a formula"
+            )
+    if frame.height == 0 and not config["allow_empty"]:
+        raise ConfigError(
+            f"{_TOOL} requests_from names port {port!r}, which holds no rows, so no request would be made. If no "
+            "request is a correct plan, set allow_empty: true and list every column in column_types"
+        )
+    name_column = plan["name_column"]
+    names = frame[name_column].to_list()
+    seen: set[str] = set()
+    for row, name in enumerate(names, start=1):
+        if name is None or not name.strip():
+            raise ConfigError(f"{_TOOL} requests_from: row {row} of port {port!r} has no request name in {name_column!r}")
+        if name in seen:
+            raise ConfigError(
+                f"{_TOOL} requests_from: request name {name!r} in {name_column!r} of port {port!r} is given twice; "
+                "each request needs its own name"
+            )
+        seen.add(name)
+    land_column = plan.get("land_name_column")
+    if land_column is not None:
+        check_land_names(_TOOL, frame, land_column, config["format"], port)
+
+    def value(row: Mapping[str, Any], column: str, name: str) -> str:
+        found = row[column]
+        if found is None or found == "":
+            raise ConfigError(f"{_TOOL} requests_from: request {name!r} has no value in column {column!r} of port {port!r}")
+        return found
+
+    requests: list[_Request] = []
+    for row in frame.iter_rows(named=True):
+        name = row[name_column]
+        url_path = None
+        if plan.get("url_path_column") is not None:
+            url_path = value(row, plan["url_path_column"], name)
+            if "?" in url_path or "#" in url_path:
+                raise ConfigError(
+                    f"{_TOOL} requests_from: request {name!r} has {url_path!r} in column {plan['url_path_column']!r}; "
+                    "give query parameters in requests_from.params"
+                )
+        body = None
+        if plan.get("body_column") is not None:
+            body = _check_body(value(row, plan["body_column"], name), f"requests_from: the body of request {name!r}")
+        elif config["body"] is not None:
+            body = config["body"].encode("utf-8")
+        requests.append(
+            _Request(
+                name=name,
+                url_path=url_path,
+                params=tuple((entry["name"], value(row, entry["column"], name)) for entry in params),
+                body=body,
+                land_name=None if land_column is None else row[land_column],
+            )
+        )
+    return requests
+
+
+def _request_address(first: str, request: _Request) -> str:
+    """One request's first address: the step's address, with the request's path and parameters added."""
+    parts = urllib.parse.urlsplit(first)
+    path = parts.path
+    if request.url_path is not None:
+        path = path.rstrip("/") + "/" + request.url_path.lstrip("/")
+    query = "&".join(part for part in (parts.query, urllib.parse.urlencode(request.params)) if part)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, ""))
+
+
+# ---------------------------------------------------------------------------
+# Reading the answers, live or landed
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Read:
+    """One answer read: whose it is, its rows (records or a frame), what to land, and what the run records."""
+
+    request: int
+    page: int
+    body: bytes
+    records: list[Any] | None
+    frame: pl.DataFrame | None
+    rows: int
+    file: FileRead
+    method: str = ""
+    source: str = ""
+    status: int = 0
+    received_at: str = ""
+
+
+def _live_reads(client: Client, first: str, requests: Sequence[_Request], config: Mapping[str, Any]) -> list[_Read]:
+    """Every page of every request, asked in order, one request after another."""
+    headers: dict[str, str] = {"Accept": "text/csv"} if config["format"] == _CSV else {}
+    headers.update({entry["name"]: entry["value"] for entry in config["headers"] or []})
+    headers.update(credential_headers(client, config["auth"], config["header_from"] or []))
+    reads: list[_Read] = []
+    for index, request in enumerate(requests):
+        total = 0
+        for page in _pages(client, _request_address(first, request), headers, config, request):
+            prefix = "" if request.name is None else f"request {request.name!r}, "
+            reads.append(
+                _Read(
+                    request=index,
+                    page=page.number,
+                    body=page.response.body,
+                    records=page.parsed.records,
+                    frame=page.parsed.frame,
+                    rows=page.parsed.rows,
+                    file=file_read(f"{prefix}page {page.number}: {shown(page.response.url)}", page.response.body, page.parsed.rows),
+                    method=config["method"].upper(),
+                    source=client.secrets.clean(shown(page.asked)),
+                    status=page.response.status,
+                    received_at=page.received_at,
+                )
+            )
+            total += page.parsed.rows
+            _refuse_max_rows(client, request, total, config)
+    return reads
+
+
+def _replayed_reads(client: Client, requests: Sequence[_Request], config: Mapping[str, Any]) -> list[_Read]:
+    """Every landed answer, read back as the live call read it. Nothing is asked of the web API."""
+    folder = config["replay_from"]
+    settings = {"method": config["method"], "format": config["format"], "records_at": config["records_at"]}
+    landed = replayed(_TOOL, folder, settings, [(request.name, request.body) for request in requests], config)
+    reads: list[_Read] = []
+    totals = [0] * len(requests)
+    for item in landed:
+        request = requests[item.request]
+        parsed = _parse(client, item.body, config, f"landed file '{item.file}'", None, "")
+        if parsed.rows != item.rows:
+            raise client.refusal(
+                f"read {parsed.rows} rows from landed file '{item.file}' in '{folder}', and its manifest says it gave "
+                f"{item.rows}; the replay would not give the rows the landing did"
+            )
+        reads.append(
+            _Read(
+                request=item.request,
+                page=item.page,
+                body=item.body,
+                records=parsed.records,
+                frame=parsed.frame,
+                rows=parsed.rows,
+                file=file_read(f"landed {joined(folder, item.file)}", item.body, parsed.rows),
+            )
+        )
+        totals[item.request] += parsed.rows
+        _refuse_max_rows(client, request, totals[item.request], config)
+    return reads
+
+
+def _refuse_max_rows(client: Client, request: _Request, total: int, config: Mapping[str, Any]) -> None:
+    """Refuse a request whose answers have reached max_rows: an export stopped at a cap looks complete."""
+    limit = config["max_rows"]
+    if limit is None or total < limit:
+        return
+    named = "the request" if request.name is None else f"request {request.name!r}"
+    raise client.refusal(
+        f"got {total} rows for {named}, reaching max_rows ({limit}). An answer stopped at a cap looks complete when it "
+        "is not. Ask for less in each request, such as a shorter window, or raise max_rows"
+    )
+
+
+@dataclass(frozen=True)
+class _Parsed:
+    """One answer read: its document (JSON only), its records or its frame, and how many rows it gave."""
+
+    document: Any
+    records: list[Any] | None
+    frame: pl.DataFrame | None
+    rows: int
+
+
+def _parse(client: Client, body: bytes, config: Mapping[str, Any], label: str, url: str | None, kind: str) -> _Parsed:
+    """One answer's rows, by the step's format. ``label`` and ``url`` say where it came from in a refusal."""
+    if config["format"] == _CSV:
+        named = label if url is None else f"{label} ({shown(url)})"
+        frame = csv_frame(_TOOL, body, named, {**_CSV_SETTINGS, "column_types": config["column_types"] or []})
+        return _Parsed(None, None, frame, frame.height)
+    try:
+        document = parse(body)
+    except (ValueError, RecursionError):
+        if url is None:
+            raise client.refusal(f"read {label}, which is not JSON: {excerpt(body, client.secrets) or '(empty)'}") from None
+        raise client.refusal(
+            f"got an answer to {label} from {shown(url)} that is not JSON ({kind}): {excerpt(body, client.secrets) or '(empty)'}"
+        ) from None
+    where = label if url is None else f"{label} ({shown(url)})"
+    records = _records(client, document, config["records_at"], where)
+    return _Parsed(document, records, None, len(records))
+
+
+def _frame(
+    client: Client, reads: Sequence[_Read], requests: Sequence[_Request], first: str | None, config: Mapping[str, Any]
+) -> pl.DataFrame:
+    """Every answer's rows stacked in request and page order, with the request column when there is a plan."""
+    total = sum(read.rows for read in reads)
+    if total == 0 and not config["allow_empty"]:
+        source = (
+            f"{shown(first)} over {len(reads)} page(s)"
+            if first is not None and config["requests_from"] is None
+            else f"{len(requests)} request(s) over {len(reads)} page(s)"
+            if first is not None
+            else f"the {len(reads)} answer(s) landed in '{config['replay_from']}'"
+        )
+        raise client.refusal(
+            f"got no records from {source}. If none is a correct answer, set allow_empty: true and list every column "
+            "in column_types"
+        )
+    column_types = config["column_types"] or []
+    if config["format"] == _CSV:
+        frame = _csv_rows(reads, requests, column_types, config["allow_empty"])
+    else:
+        records = [record for read in reads for record in read.records or []]
+        frame = records_frame(_TOOL, records, column_types, config["allow_empty"], source="response")
+    column = config["request_column"]
+    if column is None:
+        return frame
+    check_output_column(frame, column, "request_column", replace=None)
+    names = [requests[read.request].name for read in reads for _ in range(read.rows)]
+    return frame.with_columns(pl.Series(column, names, dtype=pl.String))
+
+
+def _csv_rows(
+    reads: Sequence[_Read], requests: Sequence[_Request], column_types: Sequence[Mapping[str, Any]], allow_empty: bool
+) -> pl.DataFrame:
+    """CSV answers stacked as read_csv stacks files; with allow_empty, every column declared, in column_types' order."""
+    declared = {entry["column"]: entry for entry in column_types}
+    if not reads:
+        return records_frame(_TOOL, [], column_types, True, source="response")
+    frames = [(requests[read.request].label(read.page), read.frame) for read in reads]
+    first_name, first = frames[0]
+    for name, frame in frames[1:]:
+        if frame is not None and first is not None and set(frame.columns) != set(first.columns):
+            raise ConfigError(
+                f"{_TOOL} refuses {name}: its columns ({', '.join(frame.columns)}) differ from those of {first_name} "
+                f"({', '.join(first.columns)}). Every answer must have the same columns"
+            )
+    assert first is not None
+    marker = "\0request"
+    stacked = stacked_files(_TOOL, [(name, frame) for name, frame in frames if frame is not None], marker).drop(marker)
+    if allow_empty:
+        undeclared = [name for name in stacked.columns if name not in declared]
+        if undeclared:
+            raise ConfigError(
+                f"{_TOOL} with allow_empty: true needs every column in column_types, so an empty response gives "
+                f"the same columns; not listed: {', '.join(undeclared)}"
+            )
+        stacked = stacked.select(list(declared))
+    return stacked
+
+
+def _land(client: Client, reads: Sequence[_Read], requests: Sequence[_Request], config: Mapping[str, Any]) -> None:
+    """Land every answer read, once all of them have been turned into rows. A secret is never saved."""
+    answers = [
+        Answer(read.request, requests[read.request].name, read.page, read.method, read.source, read.status, read.received_at, read.body, read.rows)
+        for read in reads
+    ]
+    named = [request.land_name for request in requests]
+    names = file_names(answers, named if requests and all(name is not None for name in named) else None, config["format"])
+    for name, read in zip(names, reads):
+        if client.secrets.found_in(read.body):
+            raise client.refusal(
+                f"refuses to land {requests[read.request].label(read.page)} as '{name}': the answer holds a secret "
+                "value this step sent, and a secret is never saved. Nothing was landed"
+            )
+    settings = landing_settings(
+        config["method"], config["format"], config["records_at"], [(request.name, request.body) for request in requests]
+    )
+    land(_TOOL, config["land_to"], answers, names, settings, config)
+
+
+# ---------------------------------------------------------------------------
+# Paging
+# ---------------------------------------------------------------------------
 
 
 def _check_paging(paging: Mapping[str, Any] | None, params: Sequence[Mapping[str, Any]]) -> None:
@@ -448,12 +1180,16 @@ def _with_params(url: str, extra: Sequence[tuple[str, str]]) -> str:
 @dataclass(frozen=True)
 class _Page:
     number: int
+    asked: str
     response: Response
-    records: list[Any]
+    parsed: "_Parsed"
+    received_at: str
 
 
-def _pages(client: Client, first: str, headers: Mapping[str, str], config: Mapping[str, Any]) -> Iterator[_Page]:
-    """Every page in order, asking for the next until the paging says there is none."""
+def _pages(
+    client: Client, first: str, headers: Mapping[str, str], config: Mapping[str, Any], request: _Request
+) -> Iterator[_Page]:
+    """Every page of one request in order, asking for the next until the paging says there is none."""
     paging = config["paging"] or {}
     max_pages = config["max_pages"]
     page_number = paging.get("start") if paging.get("start") is not None else 1
@@ -464,36 +1200,43 @@ def _pages(client: Client, first: str, headers: Mapping[str, str], config: Mappi
     number = 0
     while True:
         if number == max_pages:
+            named = "" if request.name is None else f" for request {request.name!r}"
             raise client.refusal(
-                f"reached max_pages ({max_pages}) and {shown(url)} still has a next page. Raise max_pages, "
+                f"reached max_pages ({max_pages}){named} and {shown(url)} still has a next page. Raise max_pages, "
                 "or ask for fewer records with 'params'; the rows are never cut short"
             )
         number += 1
+        label = request.label(number)
         asked.add(url)
-        response = client.get(url, headers, f"page {number}")
-        document = _parsed(client, response, number)
-        records = _records(client, document, config["records_at"], number, response.url)
-        yield _Page(number, response, records)
+        if config["method"] == _POST:
+            response = client.post_json(url, request.body or b"", headers, label)
+        else:
+            response = client.get(url, headers, label)
+        received_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        kind = response.headers.get("Content-Type", "no content type")
+        parsed = _parse(client, response.body, config, label, response.url, kind)
+        yield _Page(number, url, response, parsed, received_at)
         if not paging:
             return
+        document = parsed.document
         if paging.get(_NEXT_LINK) is not None or paging.get(_LINK_HEADER):
             link = (
-                _value_at(document, paging[_NEXT_LINK], "paging.next_link", client, number)
+                _value_at(document, paging[_NEXT_LINK], "paging.next_link", client, label)
                 if paging.get(_NEXT_LINK) is not None
                 else _link_header_next(response)
             )
             if link is None:
                 return
-            url = _next_address(client, first, response.url, link, asked, number)
+            url = _next_address(client, first, response.url, link, asked, label)
         elif paging.get("cursor_param") is not None:
-            cursor = _value_at(document, paging["cursor_at"], "paging.cursor_at", client, number)
+            cursor = _value_at(document, paging["cursor_at"], "paging.cursor_at", client, label)
             if cursor is None:
                 return
             url = _paged_address(first, paging, page_number, offset, cursor)
             if url in asked:
-                raise client.refusal(f"page {number} gave back a cursor already used; the paging would never end")
+                raise client.refusal(f"{label} gave back a cursor already used; the paging would never end")
         else:
-            if not records:
+            if not parsed.rows:
                 return
             page_number += 1
             offset += paging.get("limit") or 0
@@ -510,17 +1253,17 @@ def _paged_address(first: str, paging: Mapping[str, Any], page_number: int, offs
     return first
 
 
-def _next_address(client: Client, first: str, current: str, link: str, asked: set[str], number: int) -> str:
+def _next_address(client: Client, first: str, current: str, link: str, asked: set[str], label: str) -> str:
     """The next page's address from a link, checked: safe, the same host as the first, not asked before."""
     target = urllib.parse.urljoin(current, link)
-    check_address(target, f"the next page named by page {number}")
+    check_address(target, f"the next page named by {label}")
     if not same_place(first, target):
         raise client.refusal(
-            f"page {number} names its next page at {shown(target)}, another host than {shown(first)}; it is not "
+            f"{label} names its next page at {shown(target)}, another host than {shown(first)}; it is not "
             "followed, so credentials stay with the address named"
         )
     if target in asked:
-        raise client.refusal(f"page {number} names a next page already read, {shown(target)}; the paging would never end")
+        raise client.refusal(f"{label} names a next page already read, {shown(target)}; the paging would never end")
     return target
 
 
@@ -534,31 +1277,18 @@ def _link_header_next(response: Response) -> str | None:
     return None
 
 
-def _parsed(client: Client, response: Response, number: int) -> Any:
-    """The answer read as JSON, every decimal kept exactly as written."""
-    try:
-        return parse(response.body)
-    except (ValueError, RecursionError):
-        kind = response.headers.get("Content-Type", "no content type")
-        raise client.refusal(
-            f"got an answer to page {number} from {shown(response.url)} that is not JSON ({kind}): "
-            f"{excerpt(response.body) or '(empty)'}"
-        ) from None
-
-
-def _value_at(document: Any, path: str, field: str, client: Client, number: int) -> str | None:
+def _value_at(document: Any, path: str, field: str, client: Client, label: str) -> str | None:
     """The text at ``path``, or None when it is missing, null or empty: the paging has ended."""
     found, value = found_at(document, path)
     if not found or value is None or value == "":
         return None
     if isinstance(value, bool) or not isinstance(value, str | int):
-        raise client.refusal(f"{field} {path!r} holds {kind_of(value)} on page {number}, not a link or cursor")
+        raise client.refusal(f"{field} {path!r} holds {kind_of(value)} on {label}, not a link or cursor")
     return str(value)
 
 
-def _records(client: Client, document: Any, records_at: str | None, number: int, url: str) -> list[Any]:
+def _records(client: Client, document: Any, records_at: str | None, where: str) -> list[Any]:
     """The list of records in one answer, refused when it is not there or is not a list."""
-    where = f"page {number} ({shown(url)})"
     if records_at is None:
         if not isinstance(document, list):
             keys = ", ".join(document) if isinstance(document, dict) else ""
@@ -630,7 +1360,7 @@ _INVOICE_PAGES: Final[dict[str, bytes]] = {
 @contextmanager
 def _example_server(**variables: str) -> Iterator[None]:
     """Serve the examples' answers on this computer, with RATES_API_URL naming the server, for the block."""
-    handler = type("Handler", (_ExampleHandler,), {"answers": {"/valet/observations/FXUSDCAD/json?start_date=2026-01-01": _RATES_ANSWER, **_INVOICE_PAGES}})
+    handler = type("Handler", (_ExampleHandler,), {"answers": {"/valet/observations/FXUSDCAD/json?start_date=2026-01-01": _RATES_ANSWER, **_INVOICE_PAGES, **_WEEKLY_ANSWERS}})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     thread.start()
@@ -703,6 +1433,123 @@ def _paged_example() -> WorkedExample:
         ),
         check_row_order=True,
         setup=lambda: _example_server(**{_EXAMPLE_TOKEN_VARIABLE: "example-token"}),
+    )
+
+
+_WEEKLY_ANSWERS: Final[dict[str, bytes]] = {
+    "/valet/observations/FXUSDCAD/json?start_date=2026-01-01&end_date=2026-01-07": json.dumps(
+        {"observations": [{"d": "2026-01-02", "FXUSDCAD": {"v": "1.3708"}}, {"d": "2026-01-05", "FXUSDCAD": {"v": "1.3721"}}]}
+    ).encode(),
+    "/valet/observations/FXUSDCAD/json?start_date=2026-01-08&end_date=2026-01-14": json.dumps(
+        {"observations": [{"d": "2026-01-08", "FXUSDCAD": {"v": "1.3695"}}]}
+    ).encode(),
+}
+
+
+def _landed_plan_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="one request per week, every answer landed",
+        configuration={
+            "url_from": _EXAMPLE_VARIABLE,
+            "url_path": "valet/observations/FXUSDCAD/json",
+            "requests_from": {
+                "port": "weeks",
+                "name_column": "week",
+                "params": [{"name": "start_date", "column": "start"}, {"name": "end_date", "column": "end"}],
+                "land_name_column": "file",
+            },
+            "request_column": "week",
+            "records_at": "observations",
+            "column_types": [
+                {"column": "d", "type": "Date"},
+                {"column": "FXUSDCAD.v", "type": "Decimal", "places": 4},
+            ],
+            "land_to": f"{SCRATCH_TOKEN}/rates_2026-01",
+        },
+        explanation="The plan on 'weeks' asks for one week at a time, in its order. Each answer is saved as it came, "
+        "under the name in 'file', with manifest.json listing them, so a later run can replay them with "
+        "replay_from instead of calling the API again. 'week' says which request each row came from.",
+        inputs=Ports(
+            {
+                "weeks": pl.DataFrame(
+                    {
+                        "week": ["2026-01 week 1", "2026-01 week 2"],
+                        "start": ["2026-01-01", "2026-01-08"],
+                        "end": ["2026-01-07", "2026-01-14"],
+                        "file": ["rates_week_1.json", "rates_week_2.json"],
+                    }
+                )
+            }
+        ),
+        outputs=Ports(
+            {
+                "rows": pl.DataFrame(
+                    {
+                        "d": pl.Series(["2026-01-02", "2026-01-05", "2026-01-08"]).str.to_date(),
+                        "FXUSDCAD.v": pl.Series(
+                            [decimal.Decimal("1.3708"), decimal.Decimal("1.3721"), decimal.Decimal("1.3695")],
+                            dtype=pl.Decimal(38, 4),
+                        ),
+                        "week": ["2026-01 week 1", "2026-01 week 1", "2026-01 week 2"],
+                    }
+                )
+            }
+        ),
+        check_row_order=True,
+        setup=_example_server,
+    )
+
+
+_REPLAYED_CSV: Final[bytes] = b"region,amount\nNorth,1234.56\nSouth,100.10\n"
+_REPLAY_FOLDER: Final[str] = f"{SCRATCH_TOKEN}/landed_2026-01"
+
+
+@contextmanager
+def _landed_folder() -> Iterator[None]:
+    """Land one CSV answer in the example's scratch folder, as a run with 'land_to' would have."""
+    answer = Answer(
+        request=0,
+        name=None,
+        page=1,
+        method="POST",
+        source="https://reports.example.com/api/card/4820/query/csv",
+        status=200,
+        received_at="2026-02-01T06:00:00Z",
+        body=_REPLAYED_CSV,
+        rows=2,
+    )
+    settings = landing_settings(_POST, _CSV, None, [(None, None)])
+    land(_TOOL, str(scratch_path(_REPLAY_FOLDER)), [answer], ["card_4820.csv"], settings, {})
+    yield
+
+
+def _replay_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="replay landed answers without calling the API",
+        configuration={
+            "url_from": _EXAMPLE_QUERY_VARIABLE,
+            "url_path": "api/card/4820/query/csv",
+            "method": "post",
+            "format": "csv",
+            "column_types": [{"column": "amount", "type": "Decimal", "places": 2}],
+            "replay_from": _REPLAY_FOLDER,
+        },
+        explanation="A month-end run landed this saved report's CSV answer. The replay reads card_4820.csv from the "
+        "folder, checks it against the SHA-256 in manifest.json, and reads it exactly as the live answer was read. "
+        "No request is made, so REPORTS_API_URL and any credential need not be set.",
+        inputs=Ports({}),
+        outputs=Ports(
+            {
+                "rows": pl.DataFrame(
+                    {
+                        "region": ["North", "South"],
+                        "amount": pl.Series([decimal.Decimal("1234.56"), decimal.Decimal("100.10")], dtype=pl.Decimal(38, 2)),
+                    }
+                )
+            }
+        ),
+        check_row_order=True,
+        setup=_landed_folder,
     )
 
 

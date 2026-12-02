@@ -2,13 +2,14 @@
 
 # `get_api`
 
-*input tool.* Read records from a web API that answers in JSON, following its pages, into a table.
+*input tool.* Read records from a web API that answers in JSON or CSV, following its pages, into a table.
 
-Use get_api to start a flow from a web API that answers in JSON. Each request is a GET. 'records_at' says where the list of records sits in each answer. Each record becomes a row and each key a column; a nested object's keys become columns named with dots, such as 'rate.v'. With 'paging', every page is read and the rows are stacked in page order. The rows go to `rows`.
+Use get_api to start a flow from a web API that answers in JSON or CSV. Each request is a GET, or with method: post, a POST of JSON to an address that answers a query. 'records_at' says where the list of records sits in each JSON answer. Each record becomes a row and each key a column; a nested object's keys become columns named with dots, such as 'rate.v'. With 'paging', every page is read and the rows are stacked in page order. 'requests_from' makes one request per row of a plan table. 'land_to' saves every answer as it came, and 'replay_from' reads them back later without calling the web API. The rows go to `rows`.
 
 ## Ports
 
 - **Reads:** nothing
+  (a step reads the ports its own settings name; these are the example's)
 - **Gives:** `rows`
 
 ## Settings
@@ -57,6 +58,30 @@ Use get_api to start a flow from a web API that answers in JSON. Each request is
 | `column_types[].places` | integer | optional |  | Only with type 'Decimal', and required there: the digits after the point, from 0 to 38, such as 2. |
 | `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, year-month-day. |
 | `allow_empty` | boolean | default `false` |  | true: no records is a correct answer, giving a table with no rows. 'column_types' must then list every column. |
+| `method` | string | default `get` | `get`, `post` | 'get' (left out) or 'post', for an address that answers a query sent as JSON, such as a saved report's. |
+| `body` | string | optional |  | With method post: the JSON to send, as text. It may hold ${rules.*}. Left out, nothing is sent. |
+| `body_from` | object | optional |  | With method post: the JSON to send, built in the flow: a port holding one row, and its text column holding the JSON. |
+| `body_from.port` | string | required |  | The input port. |
+| `body_from.column` | string | required |  | The text column holding the JSON. |
+| `format` | string | default `json` | `json`, `csv` | What each answer is: 'json' (left out) or 'csv', read as read_csv reads a file. |
+| `requests_from` | object | optional |  | One request per row of a plan table on an input port, in order. Each row's columns may give the request its name, the rest of its address, query parameters, body and landed file name. |
+| `requests_from.port` | string | required |  | The input port holding the plan. |
+| `requests_from.name_column` | string | required |  | The text column naming each request, such as 'window'. Each name must be different. It goes in 'request_column' on every row the request gives. |
+| `requests_from.url_path_column` | string | optional |  | A text column holding the rest of each request's address, added after 'url', or after 'url_from' and 'url_path'. |
+| `requests_from.params` | array | optional |  | Query parameters taken from the plan, each a name and the text column holding its value. They are added after 'params'. |
+| `requests_from.params[].name` | string | required |  | The parameter's name. |
+| `requests_from.params[].column` | string | required |  | The text column holding its value. |
+| `requests_from.body_column` | string | optional |  | With method post: a text column holding each request's JSON body. |
+| `requests_from.land_name_column` | string | optional |  | With 'land_to': a text column naming each request's landed file, such as 'card_4820.csv'. |
+| `request_column` | string | optional |  | With 'requests_from': the column, added after the others, naming the request each row came from. |
+| `max_rows` | integer | optional |  | Refuse a request whose answers give this many rows or more, such as 1048575, the cap where an export stops. Left out, no limit. |
+| `land_to` | string | optional |  | A folder to save every answer in exactly as it came, with a manifest.json listing them, so a later run can replay them. On this computer or an 's3://' address. |
+| `land_name` | string | optional |  | With 'land_to' and one request: the landed file's name, such as 'rates.json'. Left out, 'page-0001.json' and so on. |
+| `overwrite` | boolean | default `false` |  | With 'land_to': true replaces answers already landed in the folder. |
+| `replay_from` | string | optional |  | A folder answers were landed in. The rows are read from its files, checked against its manifest, and the web API is never called. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
+| `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
+| `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
 
 More on some settings:
 
@@ -70,12 +95,23 @@ More on some settings:
 - `records_at`: For example 'observations', or 'data.items'.
 - `paging`: For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.
 - `column_types`: For example [{column: d, type: Date}, {column: FXUSDCAD.v, type: Decimal, places: 4}].
+- `body`: For example '{"parameters": [{"type": "date", "value": "${rules.period}"}]}'.
+- `body_from`: For example {port: query, column: body}, the body built by a formula.
+- `requests_from`: For example {port: windows, name_column: window, params: [{name: start, column: start}, {name: end, column: end}], land_name_column: file}.
+- `request_column`: For example 'window'.
+- `max_rows`: For example 1048575.
+- `land_to`: For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.
+- `land_name`: For example 'rates.json'.
+- `replay_from`: For example 'landed/${rules.period}/rates', the folder a run landed in.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
+- `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
+- `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
 
 ## Notes
 
 - Give the address in 'url', or name an environment variable holding its start in 'url_from' and the rest in 'url_path', so one file works against a test service and a live one. 'params' adds query parameters.
 - Only https:// is used, so nothing travels unencrypted. Plain http:// is refused, except to this computer (localhost). An address holding a user name or password is refused.
-- A credential is never written in the pipeline file. 'auth' names environment variables: {kind: bearer, token_from: API_TOKEN} sends that token; {kind: basic, username_from, password_from} sends a user name and password; {kind: oauth2_client_credentials, token_url, client_id_from, client_secret_from, scope} first asks token_url for a token, the one request that is not a GET, and then sends it. 'header_from' sends any other secret header, such as an API key. A variable that is not set, or is empty, stops the run, naming it.
+- A credential is never written in the pipeline file. 'auth' names environment variables: {kind: bearer, token_from: API_TOKEN} sends that token; {kind: basic, username_from, password_from} sends a user name and password; {kind: oauth2_client_credentials, token_url, client_id_from, client_secret_from, scope} first asks token_url for a token by a POST, and then sends it. 'header_from' sends any other secret header, such as an API key. A variable that is not set, or is empty, stops the run, naming it.
 - A secret value never appears in a message. A setting that should name a variable but holds something else is refused without repeating it. A name with ':' in it is kept for other stores later; only environment variables are supported yet.
 - A redirect is followed only to the same host. One to another host is refused, so a credential is never handed to a place the file does not name.
 - Paging: {next_link: links.next} follows the address each answer gives; {link_header: true} follows the Link header's next page; {cursor_param, cursor_at} sends back the cursor each answer gives. These stop when the answer gives no next page. {page_param: page, start: 1} counts pages, and {offset_param, limit_param, limit} steps by 'limit'; these stop at the first page with no records.
@@ -88,6 +124,25 @@ More on some settings:
 - Each answer is waited for up to 'timeout' seconds. 'too many requests' (429) and a server failure (500, 502, 503, 504) are asked again up to 'retries' times, waiting as long as the Retry-After header says, or 1, 2, 4 seconds without it. A wait longer than 'max_wait' stops the run.
 - Any other HTTP error, or an answer that is not JSON, stops the run, naming the status, the address with its query values hidden, and the start of the answer.
 - The saved run records each page: its address, its records and the SHA-256 of the answer, so it says exactly what the figures came from.
+- method: post sends a POST to an address that answers a query, such as a saved report's '/api/card/4820/query/json'. It is still reading. 'body' gives the JSON to send, as text, and may hold ${rules.*}; 'body_from' takes it from a port holding exactly one row. The body must be valid JSON, or the step is refused before anything is sent. It goes with 'Content-Type: application/json'. Without a body, an empty POST is sent.
+- A POST is never followed to another address: a redirect would send it again as a GET without its body, so it is refused. Paging by page_param, offset_param or cursor_param works with a POST, sending the same body each time; next_link and link_header are refused with it.
+- format: csv reads each answer by read_csv's rules, with a comma, UTF-8 and a header line: types worked out from the whole answer, 'column_types' to correct them, a line with the wrong number of fields refused. 'records_at', next_link and cursor paging read JSON and are refused with it. An empty answer is refused, as an empty file is. Pages must have the same columns, and are stacked as read_csv stacks files.
+- requests_from: {port, name_column} makes one request per row of the plan on that port, one after another in the plan's order, each with its own paging. 'url_path_column' adds the rest of the address, 'params' adds query parameters as [{name, column}], 'body_column' gives each POST its body and 'land_name_column' each landed file's name. Every column named must be text: make dates text with a formula. The rows are stacked in plan order, and 'request_column' names the request each came from, taken from 'name_column'.
+- A plan with no rows is refused unless allow_empty: true. A request name that is blank or repeated, a blank value, and a body that is not JSON are refused, naming the request, before any request is sent.
+- max_rows refuses a request whose pages together give that many rows or more, naming it. An export that stops at a cap, such as 1,048,575 rows, then stops the run instead of looking complete.
+- land_to: <folder> saves every answer byte for byte, as 'page-0001.json', 'page-0002.json' and so on, or as 'land_name' (one request) or 'land_name_column' (a plan) name it. With paging, a named request's first page takes the name and each later page adds its number before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name ending in .json or .csv as 'format' says; two requests naming one file are refused before any request.
+- manifest.json lists each landed file under its name, so read_json with key_column: file reads it as a table: 'request' (its name, or null for one request), 'source' (the method's address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', 'sha256', 'rows' and 'page'. landing.json beside it keeps the method, format and records_at, and each request's name and the SHA-256 of its body.
+- The answers are written first, landing.json next and manifest.json last, only once every answer has been read and turned into rows. A run that fails leaves no manifest, so it can never be replayed by mistake. A folder already holding a manifest is refused unless overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an answer that holds a secret value itself is refused, not saved. The folder is made if its parent exists.
+- A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and set overwrite: true while trying a flow out, or a later run is refused for the manifest the preview left.
+- replay_from: <folder> reads the answers landed there instead of calling the web API: no request is made and no credential or address variable is read. Each file is checked against the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built exactly as the live call built them, by the step's records_at, format, column_types and max_rows.
+- A replay is refused when the folder was landed with another method, format or records_at, or for other requests: a different number, a different name, or a different body. 'replay_from' with 'land_to' is refused.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Writing to an 's3://' address builds the same file a local write makes, byte for byte, then uploads it. Every check comes first: an object already there needs 'overwrite', 'clear_matching_files' removes the matching objects, and nothing is uploaded until every check has passed.
+- No ACL is set on an upload: the bucket's own policy decides who may open the file. 'permissions: owner_only' is refused with an 's3://' address for that reason.
+- 's3_encryption' sets how S3 encrypts each file: 'aws:kms', with 's3_kms_key_id' to name a key, or 'AES256'. Left out, the bucket's own default applies. A bucket that insists on KMS refuses AES256.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
 
 ## Example 1
 
@@ -160,6 +215,87 @@ Rows out:
 | INV-2 | Partner B | 100.10 |
 
 Pages 1, 2 and 3 are asked for; page 3 has no records, so the paging stops there. The token is read from the environment variable INVOICES_API_TOKEN and sent as 'Authorization: Bearer'.
+
+## Example 3
+
+one request per week, every answer landed
+
+```yaml fragment
+tool: get_api
+config:
+  url_from: RATES_API_URL
+  url_path: valet/observations/FXUSDCAD/json
+  requests_from:
+    port: weeks
+    name_column: week
+    params:
+    - name: start_date
+      column: start
+    - name: end_date
+      column: end
+    land_name_column: file
+  request_column: week
+  records_at: observations
+  column_types:
+  - column: d
+    type: Date
+  - column: FXUSDCAD.v
+    type: Decimal
+    places: 4
+  land_to: '{scratch}/rates_2026-01'
+```
+
+Rows in:
+
+`weeks`
+
+| week | start | end | file |
+|---|---|---|---|
+| 2026-01 week 1 | 2026-01-01 | 2026-01-07 | rates_week_1.json |
+| 2026-01 week 2 | 2026-01-08 | 2026-01-14 | rates_week_2.json |
+
+Rows out:
+
+`rows`
+
+| d | FXUSDCAD.v | week |
+|---|---|---|
+| 2026-01-02 | 1.3708 | 2026-01 week 1 |
+| 2026-01-05 | 1.3721 | 2026-01 week 1 |
+| 2026-01-08 | 1.3695 | 2026-01 week 2 |
+
+The plan on 'weeks' asks for one week at a time, in its order. Each answer is saved as it came, under the name in 'file', with manifest.json listing them, so a later run can replay them with replay_from instead of calling the API again. 'week' says which request each row came from.
+
+## Example 4
+
+replay landed answers without calling the API
+
+```yaml fragment
+tool: get_api
+config:
+  url_from: REPORTS_API_URL
+  url_path: api/card/4820/query/csv
+  method: post
+  format: csv
+  column_types:
+  - column: amount
+    type: Decimal
+    places: 2
+  replay_from: '{scratch}/landed_2026-01'
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| region | amount |
+|---|---|
+| North | 1234.56 |
+| South | 100.10 |
+
+A month-end run landed this saved report's CSV answer. The replay reads card_4820.csv from the folder, checks it against the SHA-256 in manifest.json, and reads it exactly as the live answer was read. No request is made, so REPORTS_API_URL and any credential need not be set.
 
 ---
 
