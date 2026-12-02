@@ -1,0 +1,659 @@
+"""``dantron-etl repair-pivots``: find workbooks whose pivot caches link to another cache's rows, and repair them.
+
+openpyxl, saving a workbook of several pivot caches, links every cache to the first cache's rows
+while each cache's own rows stay in the file. The broken files here are made that way: a correct
+workbook is built, opened in openpyxl and saved, as this library did before 0.20.3. Others are made
+by editing a file's parts directly, for the shapes openpyxl does not produce.
+
+The rules pinned here, each with its mirror:
+
+- A cache's own rows are the part numbered like it, when that part holds as many rows as the cache
+  says, each with one value per field it holds. A field the spreadsheet derives (databaseField="0",
+  a date grouping) holds no value. Its mirror: a part with the right number of rows but the wrong
+  number of values does not fit.
+- When the numbering does not fit, the one part that does is used. Its mirror: when two parts fit,
+  or none does, the file is refused, named, and left byte for byte as it was. A cache that links,
+  alone, to rows that fit while the part numbered like it fits too is refused as well.
+- A cache that keeps no rows (saveData="0") is fine as it is.
+- A repair changes only each wrong cache's link, keeping an absolute or relative Target as it was,
+  and adds a content type only when the part has none. Every other part keeps its bytes, its place
+  in the zip and its compression. Read back, in openpyxl and by reading the XML, each cache has its
+  own rows.
+- A correct workbook is reported fine and never rewritten, by --in-place or --out.
+- --check changes nothing and exits 0 when no workbook is affected, 1 when one is, 2 when a file
+  cannot be read.
+- --in-place replaces a file only once its repaired copy is written and checked: a failure part
+  way leaves the original and no temporary file. A copy that differs in any other part is refused.
+- --out never replaces a copy already there unless --overwrite, nor the workbook itself, and keeps a
+  file's subfolder below the folder named. Exactly one of --check, --out and --in-place.
+"""
+
+import io
+import os
+import re
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from xml.etree import ElementTree
+
+import openpyxl
+import pytest
+
+from dantron_etl import repair_pivots
+from dantron_etl.cli import main
+from dantron_etl.repair_pivots import diagnose
+
+FIXTURE = Path(__file__).parent.parent / "fixtures" / "pivot_saved_by_excel.xlsx"
+
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_TYPES = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_REGION = (4, 6, 8)  # North, South, East in the fixture's shared strings
+_PRODUCT = (5, 7)  # Widget, Gadget
+_QUARTERS = (
+    b'<cacheField name="Quarters" numFmtId="0" databaseField="0"><fieldGroup base="0">'
+    b'<rangePr groupBy="quarters" startDate="2026-01-05T00:00:00" endDate="2026-04-01T00:00:00"/>'
+    b'<groupItems count="6"><s v="&lt;2026-01-05"/><s v="Qtr1"/><s v="Qtr2"/><s v="Qtr3"/><s v="Qtr4"/><s v="&gt;2026-04-01"/></groupItems>'
+    b"</fieldGroup></cacheField>"
+)
+
+
+@dataclass(frozen=True)
+class Cache:
+    """One pivot cache of a test workbook: the tab it reads and how many rows it keeps."""
+
+    sheet: str
+    rows: int
+    refresh_on_load: bool = False
+    derived_field: bool = False
+    save_data: bool = True
+
+
+def build(path: Path, caches: list[Cache]) -> Path:
+    """A correct workbook from the fixture: one data tab per sheet named, one Pivot tab per cache.
+
+    Cache k is pivotCacheDefinitionk.xml, read by tab Pivotk, and its rows are pivotCacheRecordsk.xml.
+    The last value of each row is k * 1000 + its row number, so each cache's rows can be told apart.
+    """
+    with zipfile.ZipFile(FIXTURE) as source:
+        parts = {name: source.read(name) for name in source.namelist()}
+    head, _, rest = parts["xl/worksheets/sheet1.xml"].partition(b'<row r="2" ')
+    tail = rest[rest.index(b"</sheetData>") :]
+    records_xml = parts["xl/pivotCache/pivotCacheRecords1.xml"]
+    records_head = records_xml[: records_xml.index(b"<r>")]
+    kept = ("_rels/.rels", "xl/theme/theme1.xml", "xl/styles.xml", "xl/sharedStrings.xml", "docProps/core.xml", "docProps/app.xml")
+    out = {name: parts[name] for name in kept}
+    tabs: list[tuple[str, str]] = []
+    overrides, workbook_rels, caches_xml = [], [], []
+    for sheet in dict.fromkeys(cache.sheet for cache in caches):
+        count = max(cache.rows for cache in caches if cache.sheet == sheet)
+        part = f"sheet{len(tabs) + 1}.xml"
+        rows = "".join(
+            f'<row r="{i + 2}" spans="1:4"><c r="A{i + 2}" s="1"><v>{46027 + i % 90}</v></c><c r="B{i + 2}" t="s"><v>{_REGION[i % 3]}</v></c>'
+            f'<c r="C{i + 2}" t="s"><v>{_PRODUCT[i % 2]}</v></c><c r="D{i + 2}" s="2"><v>{1234.56 + i}</v></c></row>'
+            for i in range(count)
+        )
+        out[f"xl/worksheets/{part}"] = head.replace(b'<dimension ref="A1:D21"/>', f'<dimension ref="A1:D{count + 1}"/>'.encode()) + rows.encode() + tail
+        tabs.append((sheet, part))
+        overrides.append(f'<Override PartName="/xl/worksheets/{part}" ContentType="{_TYPES}.worksheet+xml"/>')
+    for k, cache in enumerate(caches, 1):
+        part = f"sheet{len(tabs) + 1}.xml"
+        tabs.append((f"Pivot{k}", part))
+        out[f"xl/worksheets/{part}"] = parts["xl/worksheets/sheet2.xml"].replace(b' tabSelected="1"', b"")
+        out[f"xl/worksheets/_rels/{part}.rels"] = parts["xl/worksheets/_rels/sheet2.xml.rels"].replace(b"pivotTable1.xml", f"pivotTable{k}.xml".encode())
+        table = parts["xl/pivotTables/pivotTable1.xml"].replace(b'cacheId="6"', f'cacheId="{10 + k}"'.encode())
+        table = table.replace(b'name="PivotTable1"', f'name="PivotTable{k}"'.encode())
+        if cache.derived_field:
+            table = table.replace(b'<pivotFields count="4">', b'<pivotFields count="5">')
+            table = table.replace(b"</pivotFields>", b'<pivotField showAll="0" defaultSubtotal="0"/></pivotFields>')
+        out[f"xl/pivotTables/pivotTable{k}.xml"] = table
+        out[f"xl/pivotTables/_rels/pivotTable{k}.xml.rels"] = parts["xl/pivotTables/_rels/pivotTable1.xml.rels"].replace(
+            b"pivotCacheDefinition1.xml", f"pivotCacheDefinition{k}.xml".encode()
+        )
+        overrides.append(
+            f'<Override PartName="/xl/worksheets/{part}" ContentType="{_TYPES}.worksheet+xml"/>'
+            f'<Override PartName="/xl/pivotTables/pivotTable{k}.xml" ContentType="{_TYPES}.pivotTable+xml"/>'
+            f'<Override PartName="/xl/pivotCache/pivotCacheDefinition{k}.xml" ContentType="{_TYPES}.pivotCacheDefinition+xml"/>'
+        )
+        definition = parts["xl/pivotCache/pivotCacheDefinition1.xml"].replace(b'recordCount="20"', f'recordCount="{cache.rows}"'.encode())
+        definition = definition.replace(b'refreshedDate="46357.689683680554"', f'refreshedDate="{46357 + k}.5"'.encode())
+        definition = definition.replace(
+            b'<worksheetSource ref="A1:D21" sheet="Data"/>', f'<worksheetSource ref="A1:D{cache.rows + 1}" sheet="{cache.sheet}"/>'.encode()
+        )
+        if not cache.refresh_on_load:
+            definition = definition.replace(b' refreshOnLoad="1"', b"")
+        if cache.derived_field:
+            definition = definition.replace(b'<cacheFields count="4">', b'<cacheFields count="5">').replace(b"</cacheFields>", _QUARTERS + b"</cacheFields>")
+        if cache.save_data:
+            body = "".join(f'<r><x v="{i % 20}"/><x v="{i % 3}"/><x v="{i % 2}"/><n v="{k * 1000 + i}.25"/></r>' for i in range(cache.rows))
+            out[f"xl/pivotCache/pivotCacheRecords{k}.xml"] = records_head.replace(b'count="20"', f'count="{cache.rows}"'.encode()) + body.encode() + b"</pivotCacheRecords>"
+            out[f"xl/pivotCache/_rels/pivotCacheDefinition{k}.xml.rels"] = parts["xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels"].replace(
+                b"pivotCacheRecords1.xml", f"pivotCacheRecords{k}.xml".encode()
+            )
+            overrides.append(f'<Override PartName="/xl/pivotCache/pivotCacheRecords{k}.xml" ContentType="{_TYPES}.pivotCacheRecords+xml"/>')
+        else:
+            definition = definition.replace(b' r:id="rId1"', b' saveData="0"')
+        out[f"xl/pivotCache/pivotCacheDefinition{k}.xml"] = definition
+        caches_xml.append(f'<pivotCache cacheId="{10 + k}" r:id="rIdC{k}"/>')
+        workbook_rels.append(f'<Relationship Id="rIdC{k}" Type="{_REL}/pivotCacheDefinition" Target="pivotCache/pivotCacheDefinition{k}.xml"/>')
+    sheets = "".join(f'<sheet name="{name}" sheetId="{i}" r:id="rIdS{i}"/>' for i, (name, _) in enumerate(tabs, 1))
+    workbook = re.sub(rb"<sheets>.*</sheets>", f"<sheets>{sheets}</sheets>".encode(), parts["xl/workbook.xml"]).replace(b'activeTab="1"', b'activeTab="0"')
+    out["xl/workbook.xml"] = re.sub(rb"<pivotCaches>.*</pivotCaches>", f"<pivotCaches>{''.join(caches_xml)}</pivotCaches>".encode(), workbook)
+    workbook_rels += [f'<Relationship Id="rIdS{i}" Type="{_REL}/worksheet" Target="worksheets/{part}"/>' for i, (_, part) in enumerate(tabs, 1)]
+    workbook_rels += [
+        f'<Relationship Id="rIdX{i}" Type="{_REL}/{kind}" Target="{target}"/>'
+        for i, (kind, target) in enumerate([("sharedStrings", "sharedStrings.xml"), ("styles", "styles.xml"), ("theme", "theme/theme1.xml")])
+    ]
+    out["xl/_rels/workbook.xml.rels"] = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(workbook_rels).encode()
+        + b"</Relationships>"
+    )
+    types = re.sub(rb'<Override PartName="/xl/(worksheets/|pivot)[^"]*"[^>]*/>', b"", parts["[Content_Types].xml"])
+    made = io.BytesIO()
+    with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as target:
+        target.writestr("[Content_Types].xml", types.replace(b"</Types>", "".join(overrides).encode() + b"</Types>"))
+        for name, data in out.items():
+            target.writestr(name, data)
+    path.write_bytes(made.getvalue())
+    return path
+
+
+def saved_by_openpyxl(tmp_path: Path, caches: list[Cache], name: str = "broken.xlsx") -> Path:
+    """A correct workbook, opened in openpyxl and saved: every cache now links to the first one's rows."""
+    good = build(tmp_path / f"good_{name}", caches)
+    book = openpyxl.load_workbook(good)
+    broken = tmp_path / name
+    book.save(broken)
+    book.close()
+    return broken
+
+
+def parts_of(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as book:
+        return {item.filename: book.read(item) for item in book.infolist()}
+
+
+def rezip(path: Path, changes: dict[str, bytes | None], target: Path | None = None, *, stored: tuple[str, ...] = ()) -> Path:
+    """`path`'s zip with some parts replaced, added (at the end) or, with None, removed; `stored` parts uncompressed."""
+    parts = parts_of(path)
+    for name, data in changes.items():
+        if data is None:
+            parts.pop(name, None)
+        else:
+            parts[name] = data
+    made = io.BytesIO()
+    with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as out:
+        for name, data in parts.items():
+            out.writestr(name, data, zipfile.ZIP_STORED if name in stored else zipfile.ZIP_DEFLATED)
+    target = target or path
+    target.write_bytes(made.getvalue())
+    return target
+
+
+def call(argv: list[str]) -> int:
+    try:
+        return main(argv)
+    except SystemExit as stop:
+        return stop.code if isinstance(stop.code, int) else 1
+
+
+def rels(number: int) -> str:
+    return f"xl/pivotCache/_rels/pivotCacheDefinition{number}.xml.rels"
+
+
+def linked_rows(path: Path) -> dict[str, str]:
+    """Each definition's rows part, found by reading the XML alone: no code under test, no openpyxl."""
+    found = {}
+    with zipfile.ZipFile(path) as book:
+        for name in book.namelist():
+            match = re.fullmatch(r"xl/pivotCache/_rels/(pivotCacheDefinition\d+\.xml)\.rels", name)
+            if match:
+                for relation in ElementTree.fromstring(book.read(name)):
+                    if relation.get("Type", "").endswith("/pivotCacheRecords"):
+                        target = relation.get("Target", "")
+                        found[f"xl/pivotCache/{match.group(1)}"] = target[1:] if target.startswith("/") else f"xl/pivotCache/{target}"
+    return found
+
+
+def assert_each_cache_reads_its_own_rows(path: Path, caches: list[Cache]) -> None:
+    """Checked twice: by reading the XML, and in openpyxl, the reader that made the fault."""
+    links = linked_rows(path)
+    with zipfile.ZipFile(path) as book:
+        names = set(book.namelist())
+        seen = set()
+        for definition, part in links.items():
+            assert part in names, f"{definition} links to {part}, which is not in the file"
+            root = ElementTree.fromstring(book.read(definition))
+            rows = ElementTree.fromstring(book.read(part)).findall(f"{_MAIN}r")
+            assert len(rows) == int(root.get("recordCount", "-1")), f"{definition} reads {part}, of another row count"
+            owners = {int(float(row.findall(f"{_MAIN}n")[-1].get("v", "0"))) // 1000 for row in rows}
+            assert len(owners) == 1, f"{part} mixes the rows of caches {owners}"
+            seen.add(part)
+        assert len(seen) == len(links), "two caches link to one part of rows"
+    book = openpyxl.load_workbook(path)
+    try:
+        for k, cache in enumerate(caches, 1):
+            [pivot] = book[f"Pivot{k}"]._pivots
+            if not cache.save_data:
+                assert pivot.cache.records is None
+                continue
+            values = {[value.v for value in row._fields if type(value).__name__ == "Number"][-1] for row in pivot.cache.records.r}
+            assert values == {k * 1000 + i + 0.25 for i in range(cache.rows)}, f"Pivot{k} reads another cache's rows"
+    finally:
+        book.close()
+
+
+# ---------------------------------------------------------------------------
+# The shapes a consumer found, broken by openpyxl's save and repaired
+# ---------------------------------------------------------------------------
+
+SHAPES = {
+    "two caches over one tab, different ranges": [Cache("North", 12), Cache("North", 5)],
+    "two caches over two tabs": [Cache("North", 8), Cache("South", 6)],
+    "four caches over two tabs, some refreshed on open": [
+        Cache("North", 12),
+        Cache("North", 5, refresh_on_load=True),
+        Cache("South", 7, refresh_on_load=True),
+        Cache("South", 3),
+    ],
+    "a cache with a grouped date field": [Cache("North", 9, derived_field=True), Cache("South", 4)],
+    "a cache that keeps no rows between two that do": [Cache("North", 6), Cache("North", 4, save_data=False), Cache("South", 5)],
+    "two caches of the same shape": [Cache("North", 6), Cache("South", 6)],
+}
+
+
+class TestTheShapesFound:
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_openpyxls_save_is_found_and_listed_cache_by_cache(self, shape: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        caches = SHAPES[shape]
+        broken = saved_by_openpyxl(tmp_path, caches)
+        before = broken.read_bytes()
+        assert call(["repair-pivots", "--check", str(broken)]) == 1
+        printed = capsys.readouterr().out
+        for k, cache in enumerate(caches, 1):
+            if not cache.save_data:
+                assert f"pivotCacheDefinition{k}.xml keeps no rows in the file; fine as it is" in printed
+                continue
+            assert f"pivotCacheDefinition{k}.xml links to xl/pivotCache/pivotCacheRecords1.xml" in printed
+            if k > 1:
+                assert f"its own is xl/pivotCache/pivotCacheRecords{k}.xml" in printed
+        assert broken.read_bytes() == before, "--check changed the file"
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_the_repaired_copy_reads_each_caches_own_rows(self, shape: str, tmp_path: Path) -> None:
+        caches = SHAPES[shape]
+        broken = saved_by_openpyxl(tmp_path, caches)
+        with pytest.raises(AssertionError):
+            assert_each_cache_reads_its_own_rows(broken, caches)
+        assert call(["repair-pivots", str(broken), "--out", str(tmp_path / "repaired")]) == 0
+        assert_each_cache_reads_its_own_rows(tmp_path / "repaired" / "broken.xlsx", caches)
+        assert call(["repair-pivots", "--check", str(tmp_path / "repaired")]) == 0
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    def test_only_the_wrong_links_change_and_every_other_part_keeps_its_bytes_place_and_compression(self, shape: str, tmp_path: Path) -> None:
+        caches = SHAPES[shape]
+        broken = rezip(saved_by_openpyxl(tmp_path, caches), {}, stored=("docProps/app.xml", "xl/styles.xml"))
+        original = tmp_path / "original.xlsx"
+        original.write_bytes(broken.read_bytes())
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 0
+        wrong = {rels(k) for k, cache in enumerate(caches, 1) if cache.save_data and k > 1}
+        old, new = parts_of(original), parts_of(broken)
+        assert list(old) == list(new), "the parts are not in the same order"
+        changed = {name for name in old if old[name] != new[name]}
+        assert changed == wrong
+        for name in wrong:
+            assert re.sub(rb'pivotCacheRecords\d+\.xml', b"", old[name]) == re.sub(rb'pivotCacheRecords\d+\.xml', b"", new[name])
+        with zipfile.ZipFile(original) as a, zipfile.ZipFile(broken) as b:
+            assert [item.compress_type for item in a.infolist()] == [item.compress_type for item in b.infolist()]
+            assert zipfile.ZIP_STORED in {item.compress_type for item in b.infolist()}
+
+
+# ---------------------------------------------------------------------------
+# How a cache's own rows are found, and when the file is refused instead
+# ---------------------------------------------------------------------------
+
+
+def renamed_rows(path: Path, numbers: dict[int, int], link_all_to: int | None = None) -> Path:
+    """`path` with pivotCacheRecords{old}.xml renamed to pivotCacheRecords{new}.xml, and every link to `link_all_to`."""
+    parts = parts_of(path)
+    changes: dict[str, bytes | None] = {}
+    for old, new in numbers.items():
+        changes[f"xl/pivotCache/pivotCacheRecords{old}.xml"] = None
+        changes[f"xl/pivotCache/pivotCacheRecords{new}.xml"] = parts[f"xl/pivotCache/pivotCacheRecords{old}.xml"]
+    types = parts["[Content_Types].xml"]
+    for old, new in numbers.items():
+        types = types.replace(f"pivotCacheRecords{old}.xml".encode(), f"pivotCacheRecords{new}.xml#".encode())
+    changes["[Content_Types].xml"] = types.replace(b".xml#", b".xml")
+    for number in range(1, 10):
+        if rels(number) in parts:
+            target = link_all_to if link_all_to is not None else numbers.get(number, number)
+            changes[rels(number)] = re.sub(rb"pivotCacheRecords\d+\.xml", f"pivotCacheRecords{target}.xml".encode(), parts[rels(number)])
+    return rezip(path, changes)
+
+
+class TestFindingTheOwnRows:
+    def test_the_numbering_decides_when_it_fits(self, tmp_path: Path) -> None:
+        caches = [Cache("North", 6), Cache("South", 6)]
+        diagnosis = diagnose(saved_by_openpyxl(tmp_path, caches))
+        assert diagnosis.refusal is None
+        assert [cache.own for cache in diagnosis.caches] == ["xl/pivotCache/pivotCacheRecords1.xml", "xl/pivotCache/pivotCacheRecords2.xml"]
+
+    def test_when_nothing_is_numbered_alike_the_one_part_that_fits_is_used(self, tmp_path: Path) -> None:
+        caches = [Cache("North", 12), Cache("South", 5)]
+        broken = renamed_rows(saved_by_openpyxl(tmp_path, caches), {1: 7, 2: 9}, link_all_to=7)
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 0
+        assert linked_rows(broken) == {
+            "xl/pivotCache/pivotCacheDefinition1.xml": "xl/pivotCache/pivotCacheRecords7.xml",
+            "xl/pivotCache/pivotCacheDefinition2.xml": "xl/pivotCache/pivotCacheRecords9.xml",
+        }
+        assert_each_cache_reads_its_own_rows(broken, caches)
+
+    def test_when_the_numbered_part_does_not_fit_the_one_that_does_is_used(self, tmp_path: Path) -> None:
+        # The two parts of rows swap names: each cache's numbered part now holds the other's rows.
+        caches = [Cache("North", 12), Cache("South", 5)]
+        broken = saved_by_openpyxl(tmp_path, caches)
+        parts = parts_of(broken)
+        one, two = (parts[f"xl/pivotCache/pivotCacheRecords{n}.xml"] for n in (1, 2))
+        rezip(broken, {"xl/pivotCache/pivotCacheRecords1.xml": two, "xl/pivotCache/pivotCacheRecords2.xml": one})
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 0
+        assert linked_rows(broken) == {
+            "xl/pivotCache/pivotCacheDefinition1.xml": "xl/pivotCache/pivotCacheRecords2.xml",
+            "xl/pivotCache/pivotCacheDefinition2.xml": "xl/pivotCache/pivotCacheRecords1.xml",
+        }
+        assert_each_cache_reads_its_own_rows(broken, caches)
+
+    def test_two_parts_that_both_fit_refuse_the_file_and_leave_it_as_it_was(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        broken = renamed_rows(saved_by_openpyxl(tmp_path, [Cache("North", 6), Cache("South", 6)]), {1: 7, 2: 9}, link_all_to=7)
+        before = broken.read_bytes()
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 1
+        printed = capsys.readouterr().out
+        assert "cannot be repaired" in printed and "pivotCacheRecords7.xml and xl/pivotCache/pivotCacheRecords9.xml each hold that" in printed
+        assert broken.read_bytes() == before
+        assert call(["repair-pivots", "--check", str(broken)]) == 1
+
+    def test_no_part_that_fits_refuses_the_file_naming_what_each_part_holds(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        definition = parts_of(broken)["xl/pivotCache/pivotCacheDefinition2.xml"]
+        rezip(broken, {"xl/pivotCache/pivotCacheDefinition2.xml": definition.replace(b'recordCount="5"', b'recordCount="99"')})
+        before = broken.read_bytes()
+        assert call(["repair-pivots", str(broken), "--out", str(tmp_path / "out")]) == 1
+        printed = capsys.readouterr().out
+        assert "pivotCacheDefinition2.xml needs 99 rows of 4 values, and no part of rows holds that" in printed
+        assert "pivotCacheRecords2.xml holds 5 rows of 4 values" in printed
+        assert broken.read_bytes() == before
+        assert not (tmp_path / "out").exists()
+
+    def test_rows_of_the_right_count_but_the_wrong_number_of_values_do_not_fit(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        definition = parts_of(broken)["xl/pivotCache/pivotCacheDefinition2.xml"]
+        # The Amount field marked derived: the cache now holds three values a row, its rows hold four.
+        amount = re.search(rb'<cacheField name="Amount"[^>]*>', definition)
+        assert amount is not None
+        tag = re.sub(rb' databaseField="1"', b"", amount.group(0)).replace(b'name="Amount"', b'name="Amount" databaseField="0"')
+        narrowed = definition.replace(amount.group(0), tag)
+        assert narrowed != definition
+        rezip(broken, {"xl/pivotCache/pivotCacheDefinition2.xml": narrowed})
+        assert call(["repair-pivots", "--check", str(broken)]) == 1
+        assert "needs 5 rows of 3 values, and no part of rows holds that" in capsys.readouterr().out
+        assert diagnose(broken).refusal is not None
+
+    def test_a_cache_alone_on_rows_that_fit_while_its_numbered_part_fits_too_is_refused(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        # Each cache links to the other's part, and both parts fit both caches: which is right cannot be told.
+        good = build(tmp_path / "good.xlsx", [Cache("North", 6), Cache("South", 6)])
+        crossed = rezip(good, {rels(1): parts_of(good)[rels(2)], rels(2): parts_of(good)[rels(1)]})
+        before = crossed.read_bytes()
+        assert call(["repair-pivots", "--check", str(crossed)]) == 1
+        assert "but xl/pivotCache/pivotCacheRecords1.xml also holds 6 rows of 4 values" in capsys.readouterr().out
+        assert call(["repair-pivots", str(crossed), "--in-place"]) == 1
+        assert crossed.read_bytes() == before
+
+    def test_crossed_links_whose_rows_differ_are_repaired(self, tmp_path: Path) -> None:
+        # The mirror: the rows tell the caches apart, so each goes back to its own.
+        caches = [Cache("North", 12), Cache("South", 5)]
+        good = build(tmp_path / "good.xlsx", caches)
+        crossed = rezip(good, {rels(1): parts_of(good)[rels(2)], rels(2): parts_of(good)[rels(1)]}, tmp_path / "crossed.xlsx")
+        assert call(["repair-pivots", str(crossed), "--in-place"]) == 0
+        assert parts_of(crossed) == parts_of(good)
+
+    def test_two_caches_whose_only_fit_is_one_part_are_refused(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 6), Cache("South", 6)])
+        rezip(broken, {"xl/pivotCache/pivotCacheRecords2.xml": None})
+        assert call(["repair-pivots", "--check", str(broken)]) == 1
+        assert "would all use xl/pivotCache/pivotCacheRecords1.xml" in capsys.readouterr().out
+
+    def test_a_relative_link_stays_relative_and_an_absolute_one_absolute(self, tmp_path: Path) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5), Cache("South", 3)])
+        parts = parts_of(broken)
+        assert b'Target="/xl/pivotCache/pivotCacheRecords1.xml"' in parts[rels(2)]
+        relative = parts[rels(3)].replace(b'Target="/xl/pivotCache/pivotCacheRecords1.xml"', b"Target='pivotCacheRecords1.xml'")
+        rezip(broken, {rels(3): relative})
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 0
+        repaired = parts_of(broken)
+        assert repaired[rels(2)] == parts[rels(2)].replace(b"pivotCacheRecords1.xml", b"pivotCacheRecords2.xml")
+        assert repaired[rels(3)] == relative.replace(b"pivotCacheRecords1.xml", b"pivotCacheRecords3.xml")
+
+    def test_a_part_of_rows_with_no_content_type_gets_one(self, tmp_path: Path) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        types = parts_of(broken)["[Content_Types].xml"]
+        without = re.sub(rb'<Override PartName="/xl/pivotCache/pivotCacheRecords2.xml"[^>]*/>', b"", types)
+        assert without != types
+        rezip(broken, {"[Content_Types].xml": without})
+        diagnosis = diagnose(broken)
+        assert set(diagnosis.edits) == {rels(2), "[Content_Types].xml"}
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 0
+        repaired = parts_of(broken)["[Content_Types].xml"]
+        assert repaired.replace(f'<Override PartName="/xl/pivotCache/pivotCacheRecords2.xml" ContentType="{_TYPES}.pivotCacheRecords+xml"/>'.encode(), b"") == without
+
+    def test_a_cache_that_keeps_no_rows_is_fine_as_it_is(self, tmp_path: Path) -> None:
+        good = build(tmp_path / "good.xlsx", [Cache("North", 6, save_data=False), Cache("South", 4, save_data=False)])
+        diagnosis = diagnose(good)
+        assert not diagnosis.affected and not diagnosis.edits
+        assert [cache.keeps_rows for cache in diagnosis.caches] == [False, False]
+
+    def test_a_cache_that_keeps_no_rows_is_fine_even_with_a_stale_link(self, tmp_path: Path) -> None:
+        # saveData="0" with its old link to the first cache's rows left in place: not a second user of those rows.
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 6), Cache("South", 6)])
+        definition = parts_of(broken)["xl/pivotCache/pivotCacheDefinition2.xml"]
+        rezip(broken, {"xl/pivotCache/pivotCacheDefinition2.xml": definition.replace(b"<pivotCacheDefinition ", b'<pivotCacheDefinition saveData="0" ', 1), "xl/pivotCache/pivotCacheRecords2.xml": None})
+        assert call(["repair-pivots", "--check", str(broken)]) == 0
+
+
+# ---------------------------------------------------------------------------
+# A correct workbook is left alone
+# ---------------------------------------------------------------------------
+
+
+class TestACorrectWorkbook:
+    @pytest.mark.parametrize("which", ["saved by a spreadsheet", "four caches, built correctly", "repaired already"])
+    def test_is_reported_fine_and_never_rewritten(self, which: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        if which == "saved by a spreadsheet":
+            path = tmp_path / "book.xlsx"
+            path.write_bytes(FIXTURE.read_bytes())
+        elif which == "four caches, built correctly":
+            path = build(tmp_path / "book.xlsx", SHAPES["four caches over two tabs, some refreshed on open"])
+        else:
+            path = saved_by_openpyxl(tmp_path, SHAPES["two caches over two tabs"], name="book.xlsx")
+            assert call(["repair-pivots", str(path), "--in-place"]) == 0
+        before, modified = path.read_bytes(), path.stat().st_mtime_ns
+        capsys.readouterr()
+        assert call(["repair-pivots", "--check", str(path)]) == 0
+        assert "0 to repair, 1 fine" in capsys.readouterr().out
+        assert call(["repair-pivots", str(path), "--in-place"]) == 0
+        assert call(["repair-pivots", str(path), "--out", str(tmp_path / "out")]) == 0
+        assert path.read_bytes() == before and path.stat().st_mtime_ns == modified
+        assert not (tmp_path / "out").exists()
+        assert sorted(item.name for item in tmp_path.iterdir() if item.name.startswith(".")) == []
+
+    def test_a_workbook_without_pivots_is_fine(self, tmp_path: Path) -> None:
+        book = openpyxl.Workbook()
+        book.active["A1"] = "Partner A"
+        book.save(tmp_path / "plain.xlsx")
+        assert call(["repair-pivots", "--check", str(tmp_path / "plain.xlsx")]) == 0
+
+
+# ---------------------------------------------------------------------------
+# --check and its exit status
+# ---------------------------------------------------------------------------
+
+
+class TestCheck:
+    def test_a_folder_is_searched_with_its_subfolders_for_xlsx_and_xlsm(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        folder = tmp_path / "reports"
+        (folder / "2026-01").mkdir(parents=True)
+        saved_by_openpyxl(folder / "2026-01", [Cache("North", 12), Cache("South", 5)], name="pack.xlsm")
+        build(folder / "fine.xlsx", [Cache("North", 6)])
+        (folder / "~$pack.xlsx").write_bytes(b"lock")
+        (folder / "notes.txt").write_bytes(b"not a workbook")
+        before = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+        assert call(["repair-pivots", "--check", str(folder)]) == 1
+        printed = capsys.readouterr().out
+        assert "pack.xlsm: pivot caches link to rows not their own" in printed
+        assert "fine.xlsx:" not in printed and "~$" not in printed and "notes" not in printed
+        assert "1 to repair, 2 fine" in printed
+        assert before == {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+    def test_exit_status_is_0_none_affected_1_some_2_unreadable(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        fine = build(tmp_path / "fine.xlsx", [Cache("North", 6), Cache("South", 4)])
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        unreadable = tmp_path / "unreadable.xlsx"
+        unreadable.write_bytes(b"this is not a zip")
+        assert call(["repair-pivots", "--check", str(fine)]) == 0
+        assert call(["repair-pivots", "--check", str(fine), str(broken)]) == 1
+        assert call(["repair-pivots", "--check", str(fine), str(broken), str(unreadable)]) == 2
+        assert call(["repair-pivots", "--check", str(tmp_path / "missing.xlsx")]) == 2
+        assert call(["repair-pivots", "--check", str(tmp_path / "notes.csv")]) == 2
+        printed = capsys.readouterr().out
+        assert f"{unreadable}: cannot be read as a workbook" in printed
+        assert "missing.xlsx: no such file" in printed and "notes.csv: not a .xlsx or .xlsm file" in printed
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [["book.xlsx"], ["--check", "--in-place", "book.xlsx"], ["--out", "out", "--in-place", "book.xlsx"], ["--check", "--out", "out", "book.xlsx"]],
+    )
+    def test_exactly_one_of_check_out_and_in_place(self, arguments: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)], name="book.xlsx")
+        before = broken.read_bytes()
+        assert call(["repair-pivots", *arguments]) == 2
+        assert broken.read_bytes() == before and not (tmp_path / "out").exists()
+
+    def test_overwrite_goes_with_out_only(self, tmp_path: Path) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        before = broken.read_bytes()
+        assert call(["repair-pivots", str(broken), "--in-place", "--overwrite"]) == 2
+        assert broken.read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# --in-place: replaced only once the repaired copy is written and checked
+# ---------------------------------------------------------------------------
+
+
+class TestInPlace:
+    @pytest.mark.parametrize("fails_in", ["copying a part", "checking the copy", "renaming it into place"])
+    def test_a_failure_part_way_leaves_the_original_and_no_temporary_file(
+        self, fails_in: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        before = broken.read_bytes()
+        listing = sorted(item.name for item in tmp_path.iterdir())
+        calls = {"count": 0}
+
+        def failing(*args: object, **kwargs: object) -> None:
+            calls["count"] += 1
+            raise OSError("disk full")
+
+        if fails_in == "copying a part":
+            real = repair_pivots.shutil.copyfileobj
+
+            def copy_then_fail(*args: object, **kwargs: object) -> None:
+                calls["count"] += 1
+                if calls["count"] == 5:
+                    raise OSError("disk full")
+                real(*args, **kwargs)  # type: ignore[arg-type]
+
+            monkeypatch.setattr(repair_pivots.shutil, "copyfileobj", copy_then_fail)
+        elif fails_in == "checking the copy":
+            monkeypatch.setattr(repair_pivots, "_check_copy", failing)
+        else:
+            monkeypatch.setattr(repair_pivots.os, "replace", failing)
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 1
+        assert calls["count"] >= 1
+        assert "not repaired" in capsys.readouterr().out
+        assert broken.read_bytes() == before
+        assert sorted(item.name for item in tmp_path.iterdir()) == listing
+
+    def test_a_copy_that_differs_in_another_part_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        before = broken.read_bytes()
+        real = repair_pivots._write_copy
+
+        def write_then_spoil(source: Path, target: Path, edits: dict[str, bytes]) -> None:
+            real(source, target, {**edits, "docProps/app.xml": b"<Properties/>"})
+
+        monkeypatch.setattr(repair_pivots, "_write_copy", write_then_spoil)
+        with pytest.raises(repair_pivots.PivotRepairError, match="docProps/app.xml changed in the repaired copy"):
+            repair_pivots.repair(diagnose(broken), broken)
+        assert broken.read_bytes() == before
+
+    def test_a_copy_whose_caches_still_disagree_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        before = broken.read_bytes()
+        diagnosis = diagnose(broken)
+        unchanged = repair_pivots.Diagnosis(diagnosis.path, diagnosis.caches, None, {rels(2): parts_of(broken)[rels(2)]})
+        with pytest.raises(repair_pivots.PivotRepairError, match="still has caches linking to rows not their own"):
+            repair_pivots.repair(unchanged, broken)
+        assert broken.read_bytes() == before
+        assert [item.name for item in tmp_path.iterdir() if item.name.startswith(".")] == []
+
+    def test_the_repaired_file_keeps_its_permissions(self, tmp_path: Path) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        broken.chmod(0o640)
+        assert call(["repair-pivots", str(broken), "--in-place"]) == 0
+        if os.name != "nt":  # Windows keeps no such permissions
+            assert broken.stat().st_mode & 0o777 == 0o640
+
+
+# ---------------------------------------------------------------------------
+# --out: never replaces what is there unless told to
+# ---------------------------------------------------------------------------
+
+
+class TestOut:
+    def test_a_copy_already_there_is_not_replaced_without_overwrite(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        caches = [Cache("North", 12), Cache("South", 5)]
+        broken = saved_by_openpyxl(tmp_path, caches)
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "broken.xlsx").write_bytes(b"an earlier copy")
+        assert call(["repair-pivots", str(broken), "--out", str(out)]) == 1
+        assert "is there already; add --overwrite to replace it" in capsys.readouterr().out
+        assert (out / "broken.xlsx").read_bytes() == b"an earlier copy"
+        assert call(["repair-pivots", str(broken), "--out", str(out), "--overwrite"]) == 0
+        assert_each_cache_reads_its_own_rows(out / "broken.xlsx", caches)
+
+    def test_out_never_replaces_the_workbook_itself(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        broken = saved_by_openpyxl(tmp_path, [Cache("North", 12), Cache("South", 5)])
+        before = broken.read_bytes()
+        assert call(["repair-pivots", str(broken), "--out", str(tmp_path), "--overwrite"]) == 1
+        assert "use --in-place for that" in capsys.readouterr().out
+        assert broken.read_bytes() == before
+
+    def test_a_copy_keeps_its_subfolder_so_two_of_one_name_stay_apart(self, tmp_path: Path) -> None:
+        folder = tmp_path / "reports"
+        for month, caches in (("2026-01", [Cache("North", 12), Cache("South", 5)]), ("2026-02", [Cache("North", 7), Cache("South", 3)])):
+            (folder / month).mkdir(parents=True)
+            saved_by_openpyxl(folder / month, caches, name="pack.xlsx")
+        assert call(["repair-pivots", str(folder), "--out", str(tmp_path / "out")]) == 0
+        assert_each_cache_reads_its_own_rows(tmp_path / "out" / "2026-01" / "pack.xlsx", [Cache("North", 12), Cache("South", 5)])
+        assert_each_cache_reads_its_own_rows(tmp_path / "out" / "2026-02" / "pack.xlsx", [Cache("North", 7), Cache("South", 3)])
+
+    def test_two_files_named_alike_and_given_by_name_are_not_written_to_one_copy(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        paths = []
+        for month in ("2026-01", "2026-02"):
+            (tmp_path / month).mkdir()
+            paths.append(str(saved_by_openpyxl(tmp_path / month, [Cache("North", 12), Cache("South", 5)], name="pack.xlsx")))
+        assert call(["repair-pivots", *paths, "--out", str(tmp_path / "out")]) == 1
+        assert "is written to" in capsys.readouterr().out
+        assert [item.name for item in (tmp_path / "out").iterdir()] == ["pack.xlsx"]

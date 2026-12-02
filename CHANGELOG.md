@@ -7,6 +7,19 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-02
+
+A command to repair existing workbooks whose pivot caches read another cache's rows.
+
+### Added
+
+- **`dantron-etl repair-pivots` mends workbooks whose pivot caches read another cache's rows.**
+  openpyxl's save, and this library before 0.20.3, wrote a workbook of several pivot caches with
+  every cache linked to the first cache's rows, so a spreadsheet asked to repair it or showed a pivot
+  built on the wrong rows. `--check` lists the workbooks affected and changes nothing; `--out` writes
+  repaired copies and `--in-place` repairs the files themselves. Only the links change. A workbook
+  whose rows cannot be matched to their cache for certain is named and left alone.
+
 ## [0.20.3] - 2026-12-02
 
 Templates with pivot caches: each cache linked to its own rows, and pivot rows copied instead of read,
@@ -1194,7 +1207,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.4...HEAD
+[0.20.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...v0.20.4
 [0.20.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.2...v0.20.3
 [0.20.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...v0.20.1
