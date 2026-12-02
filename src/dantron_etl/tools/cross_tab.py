@@ -1,12 +1,14 @@
 """CrossTab: turn a long frame wide: one row per 'by' key, one column per value of a key column.
 
-The new columns are sorted as text, and the key column must already be text. A cell with no rows is
+The new columns are sorted as text, or by the value of another column ('names_order_from'), and the
+key column must already be text. A cell with no rows is
 null, never zero. The aggregates are group_by's, imported, not copied.
 
 Why: docs/design/tools.md#cross_tab
 """
 
 from collections.abc import Mapping, Sequence
+from datetime import date
 from typing import Any
 
 
@@ -93,6 +95,15 @@ class CrossTab:
                 non_empty=True,
                 items=ConfigField(type="string", description="One column heading, as 'names_from' holds it.", non_empty=True),
             ),
+            "names_order_from": ConfigField(
+                type="string",
+                description="A column that sets the order of the new columns, such as a month's first "
+                "day beside its 'Mar 2026' label. The columns are sorted by its value, as its own type "
+                "sorts: a date as a date. Each value of 'names_from' must have one value here. Left "
+                "out, the columns are sorted as text.",
+                required=False,
+                non_empty=True,
+            ),
             "fraction": ConfigField(
                 type="number",
                 description="For 'quantile' only, and required there: the fraction from 0 to 1, such as "
@@ -107,10 +118,16 @@ class CrossTab:
                 "Use cross_tab to turn a long table into a grid, like a pivot table: one row per "
                 "customer and one column per month, say. `rows` has the 'by' columns first, in the "
                 "order each combination first appears, then one column per value of 'names_from', "
-                "sorted as text, or the 'names' listed, in that order. Each cell holds the 'function' of 'values_from' over its rows. Every "
+                "sorted as text, or the 'names' listed, in that order, or sorted by 'names_order_from'. Each cell holds the 'function' of 'values_from' over its rows. Every "
                 "other column is dropped, so this is usually the last step before a report."
             ),
-            examples=(_totals_by_period_example(), _counts_by_period_example(), _joined_notes_example(), _listed_months_example()),
+            examples=(
+                _totals_by_period_example(),
+                _counts_by_period_example(),
+                _joined_notes_example(),
+                _listed_months_example(),
+                _ordered_months_example(),
+            ),
             notes=(
                 "A cell with no rows under it is null, and there is no setting to make it zero. A "
                 "zero would look like a measured amount.",
@@ -142,6 +159,14 @@ class CrossTab:
                 "'names_from' that is not listed stops the run, naming it, rather than being dropped. "
                 "Names are matched exactly, capitals included.",
                 "With 'names', a table with no rows still gives every listed column, with no rows.",
+                "'names_order_from' sorts the new columns by another column's value, such as a date "
+                "beside each 'Mar 2026' label, so they come Jan, Feb, Mar rather than Feb, Jan, Mar. "
+                "That column is not in the output.",
+                "With 'names_order_from', each value of 'names_from' must have exactly one order "
+                "value, across all rows. A label with two, or a row whose order value is null, stops "
+                "the run, naming them. Two labels with the same order value come in text order.",
+                "'names_order_from' cannot be used with 'names', which already sets the order, and "
+                "cannot be a 'by', 'names_from' or 'values_from' column.",
                 "'quantile' reads 'fraction', from 0 to 1. Leave 'fraction' out for every other "
                 "function; it is refused there, not ignored.",
                 "'mean', 'median', 'std', 'quantile', 'last', 'last_non_null', 'any_true' and "
@@ -154,6 +179,7 @@ class CrossTab:
                 "values_from": "For example 'amount'.",
                 "function": "For example 'sum'. The list is the same as group_by's.",
                 "names": "For example ['2026-01', '2026-02', '2026-03'] for a quarter.",
+                "names_order_from": "For example 'month_start', a Date beside a 'month' label such as 'Mar 2026'.",
                 "fraction": "For example 0.9, beside function: quantile, for the 90th percentile.",
             },
         )
@@ -181,6 +207,7 @@ class CrossTab:
             raise ConfigError(
                 f"config field 'names' lists {clash[0]!r}, which is also a 'by' column; one of the two columns would be lost"
             )
+        _refuse_unusable_order(config, by_columns)
         problem = fraction_problem(config["function"], config.get("fraction"), "fraction")
         if problem is not None:
             raise ConfigError(problem)
@@ -194,6 +221,16 @@ class CrossTab:
         require_columns(frame, _by_columns(config), "by", "rows")
         require_columns(frame, [config["names_from"]], "names_from", "rows")
         require_columns(frame, [config["values_from"]], "values_from", "rows")
+        order = config.get("names_order_from")
+        if order is not None:
+            require_columns(frame, [order], "names_order_from", "rows")
+            order_dtype = frame.schema[order]
+            if order_dtype.is_nested() or order_dtype in (pl.Object, pl.Null):
+                raise ConfigError(
+                    f"config field 'names_order_from' names column {order!r}, which holds {order_dtype}; "
+                    f"the new columns are sorted by its values, so it must hold something that sorts, "
+                    f"such as a date, a number or text"
+                )
 
         key = config["names_from"]
         key_dtype = frame.schema[key]
@@ -230,8 +267,12 @@ class CrossTab:
         key = config["names_from"]
 
         _refuse_unusable_keys(frame, key)
-        found = frame.get_column(key).unique().to_list()
-        names = list(config["names"]) if config.get("names") else sorted(found)
+        if config.get("names"):
+            names = list(config["names"])
+        elif config.get("names_order_from") is not None:
+            names = _names_in_order(frame, key, config["names_order_from"])
+        else:
+            names = sorted(frame.get_column(key).unique().to_list())
         _refuse_unlisted(frame, key, names)
         _refuse_collisions(names, key, by_columns)
 
@@ -264,6 +305,57 @@ def _refuse_unusable_keys(frame: pl.DataFrame, key: str) -> None:
             offending=offending,
             total=frame.height,
         )
+
+
+def _refuse_unusable_order(config: Mapping[str, Any], by_columns: set[str]) -> None:
+    """Refuse 'names_order_from' beside 'names', or naming a column that already has another job."""
+    order = config.get("names_order_from")
+    if order is None:
+        return
+    if config.get("names"):
+        raise ConfigError(
+            f"config field 'names_order_from' names column {order!r}, and config field 'names' is set "
+            f"too; 'names' already fixes the columns and their order, so use one or the other"
+        )
+    if order in by_columns:
+        raise ConfigError(
+            f"config field 'names_order_from' names column {order!r}, which is also in 'by'; a 'by' "
+            f"column can hold several values for one new column, so the order would be ambiguous"
+        )
+    for name in ("names_from", "values_from"):
+        if config[name] == order:
+            raise ConfigError(
+                f"config field 'names_order_from' names column {order!r}, which is also the {name!r} "
+                f"column; name a separate column that holds the order, such as a month's first day"
+            )
+
+
+def _names_in_order(frame: pl.DataFrame, key: str, order: str) -> list[str]:
+    """The values of `key`, sorted by the one value of `order` each has, then as text on a tie.
+
+    A row with no order value, or a key with two, stops the run: the order would be a guess.
+    """
+    missing = frame.filter(pl.col(order).is_null())
+    if missing.height:
+        raise DataError(
+            f"config field 'names_order_from' names column {order!r}, which is null on some rows, so "
+            f"the new column {missing[key][0]!r} has no place in the order; fill or drop those rows "
+            f"before this step",
+            offending=missing,
+            total=frame.height,
+        )
+    pairs = frame.select(key, order).unique().sort([key, order])
+    twice = pairs.filter(pl.col(key).is_duplicated())
+    if twice.height:
+        name, first, second = twice[key][0], twice[order][0], twice[order][1]
+        raise DataError(
+            f"config field 'names_order_from' names column {order!r}, and column {key!r} holds "
+            f"{name!r} with two different values there, {first!r} and {second!r}; each new column "
+            f"needs exactly one order value. Correct those rows before this step",
+            offending=frame.filter(pl.col(key) == name),
+            total=frame.height,
+        )
+    return pairs.sort([order, key])[key].to_list()
 
 
 def _refuse_unlisted(frame: pl.DataFrame, key: str, names: Sequence[str]) -> None:
@@ -491,6 +583,42 @@ def _listed_months_example() -> WorkedExample:
         },
         explanation="No row is in 2026-02, but 'names' lists it, so its column is there, all null. A later "
         "step can read [2026-02] every quarter.",
+        inputs=inputs,
+        outputs=outputs,
+    )
+
+
+def _ordered_months_example() -> WorkedExample:
+    inputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {
+                    "code": ["A", "A", "B"],
+                    "month": ["Mar 2026", "Jan 2026", "Feb 2026"],
+                    "month_start": [date(2026, 3, 1), date(2026, 1, 1), date(2026, 2, 1)],
+                    "amount": [5.0, 10.0, 7.0],
+                }
+            )
+        }
+    )
+    outputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {"code": ["A", "B"], "Jan 2026": [10.0, None], "Feb 2026": [None, 7.0], "Mar 2026": [5.0, None]},
+            )
+        }
+    )
+    return WorkedExample(
+        scenario="month labels in calendar order, not text order",
+        configuration={
+            "by": ["code"],
+            "names_from": "month",
+            "values_from": "amount",
+            "function": "sum",
+            "names_order_from": "month_start",
+        },
+        explanation="Sorted as text the columns would be Feb, Jan, Mar. Sorted by 'month_start', a date, they "
+        "are Jan, Feb, Mar. 'month_start' itself is not in the grid.",
         inputs=inputs,
         outputs=outputs,
     )
