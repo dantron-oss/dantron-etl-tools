@@ -14,7 +14,8 @@ Every request goes to a server on this computer. The rules pinned here, each wit
   (Authorization, Cookie) is refused; a header sent twice is refused.
 - A variable that is not set, or empty, is refused naming it, before any request. A setting holding
   ':' is refused as another store; one that is not a variable name is refused without repeating it.
-- No secret value appears in any refusal, even when the server echoes it back.
+- No secret value appears in any refusal, even when the server echoes it back, and not even part of
+  one when it straddles the point where the quoted body is cut.
 - A redirect to the same host is followed; to another host it is refused.
 - 429 and 503 are asked again after a wait (Retry-After, or 1, 2, 4 seconds); a wait over max_wait,
   retries used up, and retries: 0 are refused; a 404 is never asked again.
@@ -264,6 +265,21 @@ class TestSecretsFromTheEnvironment:
         }
         message = refused(config)
         assert "HTTP 401" in message and "bad token Bearer [hidden] for key [hidden]" in message
+
+    @pytest.mark.parametrize("before", [_http.BODY_SHOWN - 5, _http.BODY_SHOWN - 1, _http.BODY_SHOWN - len(TOKEN)])
+    def test_a_token_across_the_cut_leaves_no_part_of_itself(self, api_server: Any, secrets: None, before: int) -> None:
+        body = b"x" * before + TOKEN.encode() + b"y" * 400
+        api_server.answer("/x", raw=body, status=401)
+        message = refused({"url": api_server.url("/x"), "auth": {"kind": "bearer", "token_from": "API_TOKEN"}})
+        assert "HTTP 401" in message
+        for size in range(4, len(TOKEN) + 1):
+            assert all(TOKEN[start:start + size] not in message for start in range(len(TOKEN) - size + 1))
+
+    def test_a_token_across_the_cut_of_an_answer_that_is_not_json_is_hidden(self, api_server: Any, secrets: None) -> None:
+        body = b"x" * (_http.BODY_SHOWN - 5) + TOKEN.encode()
+        api_server.answer("/x", raw=body)
+        message = refused({"url": api_server.url("/x"), "auth": {"kind": "bearer", "token_from": "API_TOKEN"}})
+        assert "not JSON" in message and TOKEN[:5] not in message
 
     def test_a_basic_password_echoed_encoded_is_hidden(self, api_server: Any, secrets: None) -> None:
         encoded = base64.b64encode(f"Example Payroll Inc:{PASSWORD}".encode()).decode()

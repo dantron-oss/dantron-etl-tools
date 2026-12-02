@@ -624,6 +624,78 @@ refused. To keep the address out of the file, for a test service and a live one,
 `auth: {kind: bearer, token_from: API_TOKEN}`, with the token in the environment variable
 `API_TOKEN`, never in the file.
 
+## Land API answers and replay them
+
+A month-end run should read a web API once. Every later run, a rerun or an audit, should read the
+same answers again without calling the API. `land_to` saves every answer as it came, and
+`replay_from` reads them back.
+
+Here a saved report answers a POST with CSV. A plan of weeks makes one request per week, so no
+answer comes near the report's row cap, and `max_rows` stops the run if one does.
+
+```yaml
+name: Weekly invoices, landed
+
+steps:
+  - id: weeks
+    tool: read_csv
+    why: One row per week of the month, with the landed file's name for each.
+    config:
+      path: plans/weeks_2026-01.csv
+      column_types:
+        - {column: start, type: String}
+        - {column: end, type: String}
+
+  - id: invoices
+    tool: get_api
+    why: The saved report, one week at a time, every answer kept for later runs.
+    config:
+      url_from: REPORTS_API_URL
+      url_path: api/card/4820/query/csv
+      method: post
+      format: csv
+      header_from: [{name: x-api-key, env: REPORTS_API_KEY}]
+      requests_from:
+        port: weeks
+        name_column: week
+        params:
+          - {name: start, column: start}
+          - {name: end, column: end}
+        land_name_column: file
+      request_column: week
+      max_rows: 1048575
+      column_types:
+        - {column: amount, type: Decimal, places: 2}
+      land_to: landed/2026-01/invoices
+    inputs: {weeks: weeks.rows}
+
+  - id: save
+    tool: write_csv
+    config: {path: output/invoices_2026-01.csv, overwrite: true}
+    inputs: {rows: invoices.rows}
+```
+
+The plan file holds `week,start,end,file` lines such as `2026-01 week 1,2026-01-01,2026-01-07,
+week_1.csv`. Each week's answer is saved in `landed/2026-01/invoices` under its `file` name, and a
+week that runs to a second page is saved beside it as `week_1.p0002.csv`. `manifest.json` lists
+every file with its request, its address without query values, the time it arrived, its size, its
+SHA-256 and its rows. No key, token or header is ever written there. Read it as a table with
+`read_json` and `key_column: file`.
+
+To replay, change one line of the step: `land_to:` becomes `replay_from:`.
+
+```yaml fragment
+      replay_from: landed/2026-01/invoices
+```
+
+The replay makes no request and needs neither `REPORTS_API_URL` nor the key. It checks each file
+against its SHA-256 and builds the rows exactly as the live run did. A file edited since, a plan with
+other weeks, or another `method`, `format` or `records_at` is refused. A folder that already holds a
+manifest is refused for a new landing unless `overwrite: true`, so the answers a month-end was built
+on are not replaced by accident. Put the period in the folder's name with `${rules.period}`, so each
+month lands in its own folder. A preview runs get_api too, so it lands too: while trying a flow out,
+set `overwrite: true`.
+
 ## Read from and write to S3
 
 Any file tool's `path` can be an address in Amazon S3, and so can a pattern. Sign in first, as for

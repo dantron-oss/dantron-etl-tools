@@ -1062,9 +1062,9 @@ must run after one writing `stage/bank_w1.csv`.
 
 ## get_api
 
-**One input tool for a JSON web API, GET only.** It is Alteryx's Download tool for the common case:
-ask a service for records and get a table. Sending data (PUT, POST) is a separate tool when it is
-needed, because a step that changes another system is an output, not an input. No tool runs a shell
+**One input tool for a web API.** It is Alteryx's Download tool for the common case: ask a service
+for records and get a table. Sending data that changes another system is a separate tool, because
+a step that changes another system is an output, not an input. No tool runs a shell
 command.
 
 **Standard library only.** `urllib` and `json` cover a GET over https with headers, so no HTTP
@@ -1102,6 +1102,33 @@ searched.
 **Zero records is refused unless `allow_empty`.** An empty answer usually means a wrong address or
 filter. When it is right, `column_types` must list every column, so the empty table has the same
 columns as a full one.
+
+**A POST that asks a question is still reading.** Many reporting services answer a saved query only
+by POST (`/api/card/<n>/query/json`). Sending JSON to ask is not changing the other system, so it
+stays in this input tool. A POST is never followed through a redirect, because urllib would send it
+again as a GET without its body and quietly ask a different question.
+
+**A CSV answer is read by read_csv's own code.** The parser moved to `tools/_csv_text.py`, so a
+figure read from a web answer and from a file follow one set of rules. Only read_csv's defaults are
+used (comma, UTF-8, a header line); a service that answers otherwise is rare enough to wait for.
+
+**A plan table, not a placeholder syntax.** `requests_from` names a port, and each setting names
+the column it takes (`url_path_column`, `params: [{name, column}]`, `body_column`,
+`land_name_column`). A `{column}` placeholder inside a body would clash with JSON's own braces.
+Every column must be text, so a date's spelling is decided in a visible step, not here.
+
+**Landing and replay are for month-ends that must never ask twice.** `land_to` writes each answer
+as it came, then `landing.json`, then `manifest.json` last, and only after every answer has become
+rows, so a failed run leaves no manifest and cannot be replayed by mistake. The manifest is keyed by
+file name so `read_json` with `key_column` reads it as a table; the replay settings live in their
+own small file for the same reason. A replay is refused when the method, format, records_at or the
+requests (names, bodies) differ, because the answers would then be to another question. Query
+values are never recorded, because they can hold a key, so a replay cannot check them; the request
+names usually carry the window and are checked instead.
+
+**A preview lands too.** A step cannot tell a preview from a real run, and a preview runs every
+reader. Landing in the step's own folder is harmless; the refusal of a folder that already holds a
+manifest is what protects a month-end's answers, and `overwrite: true` is the way to try a flow out.
 
 ## read_json
 

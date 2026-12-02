@@ -10,7 +10,7 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 
 | tool | what it does |
 |---|---|
-| [`get_api`](get_api.md) | Read records from a web API that answers in JSON, following its pages, into a table. |
+| [`get_api`](get_api.md) | Read records from a web API that answers in JSON or CSV, following its pages, into a table. |
 | [`list_files`](list_files.md) | Make a table of the files a pattern matches: path, name, folder, size and when each changed. |
 | [`list_to_rows`](list_to_rows.md) | Make a table from a list: one row per item, from a run setting or typed text. |
 | [`read_csv`](read_csv.md) | Read a CSV or other delimited text file into a table. |
