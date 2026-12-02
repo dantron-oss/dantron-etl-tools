@@ -34,6 +34,7 @@ from ..authoring import (
     scratch_path,
 )
 from ._receipts import REMOVED, SKIPPED, WRITTEN
+from ._storage import is_remote
 
 _ON_EXISTING: Final[tuple[str, ...]] = ("refuse", "new_version")
 _PERMISSIONS: Final[tuple[str, ...]] = ("owner_only",)
@@ -109,6 +110,9 @@ class PackageFiles:
             ),
             examples=(_bundle_example(), _empty_folder_example()),
             notes=(
+                "package_files works on this computer only, for now. A 'folder' or a file on the 'files' port "
+                "that is an address in storage, such as 's3://bucket/key', is refused. Package the files "
+                "locally, then write the zip where it is needed.",
                 "Every file is checked before anything is copied: it is there and is a file; a workbook, "
                 "document or zip opens as one; a PDF starts and ends as one; its name holds its "
                 "'must_contain' text, which catches a file left from another period; and no two files "
@@ -149,6 +153,11 @@ class PackageFiles:
             raise ConfigError(
                 "package_files cannot set 'permissions: owner_only' on Windows, which has no owner-only setting "
                 "for a folder; run the flow on Linux or macOS, or leave 'permissions' out"
+            )
+        if is_remote(config["folder"]):
+            raise ConfigError(
+                f"package_files makes its bundle on this computer only, for now, but config field 'folder' is "
+                f"'{config['folder']}', an address in storage. Name a folder in the project"
             )
         folder = Path(config["folder"])
         if not folder.parent.is_dir():
@@ -274,6 +283,13 @@ def _planned(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str | None,
             inside = _empty_folder(row, files)
             source_text = f"the empty folder '{inside}'"
             offending = files.filter(no_path & (pl.col("folder") == row["folder"]))
+        elif is_remote(row["path"]):
+            raise DataError(
+                f"package_files copies files from this computer only, for now, but port 'files' names "
+                f"'{row['path']}', an address in storage. Write that file to a local path for the bundle",
+                offending=files.filter(pl.col("path") == row["path"]),
+                total=files.height,
+            )
         else:
             source = Path(row["path"])
             inside = _inside(row, source)

@@ -30,6 +30,7 @@ More on some settings:
 
 ## Notes
 
+- package_files works on this computer only, for now. A 'folder' or a file on the 'files' port that is an address in storage, such as 's3://bucket/key', is refused. Package the files locally, then write the zip where it is needed.
 - Every file is checked before anything is copied: it is there and is a file; a workbook, document or zip opens as one; a PDF starts and ends as one; its name holds its 'must_contain' text, which catches a file left from another period; and no two files land on one name, capitals ignored.
 - A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it did not write, is left out.
 - A bundle already there is never replaced. on_existing: new_version makes the next free '<folder>_v2', '_v3' and so on instead of stopping.

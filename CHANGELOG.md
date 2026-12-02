@@ -7,6 +7,29 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **Read records from a web API with `get_api`.** It asks a service that answers in JSON, such as
+  the Bank of Canada's exchange rates, and gives a table. `records_at` finds the list, nested keys
+  become columns named with dots, and `paging` follows every page: a next link (OData's included),
+  page numbers, offsets, a cursor or the Link header. Needing more than `max_pages` stops the run;
+  it never cuts the rows short. Busy or failing servers are retried, honouring Retry-After.
+- **Credentials come only from environment variables.** `auth` takes `bearer`, `basic` or
+  `oauth2_client_credentials`, and `header_from` sends an API key. A secret never appears in a
+  message. Plain http is refused except to this computer, and a redirect to another host is refused.
+- **A `Decimal` from an API is exact.** `column_types` builds it from the number as the answer
+  wrote it, never through a float. Too many places is refused, as in read_csv.
+- **Files in Amazon S3.** read_csv, read_excel, list_files, write_csv, write_excel (and its
+  template) and write_pdf take an `s3://bucket/key` address wherever they take a path or a pattern.
+  A write uploads the same bytes a local write makes, after the same checks. Sign in with
+  `aws sso login` and name the profile in `aws_profile`. A pipeline never holds a key. Install the
+  `s3` extra.
+- **S3 encryption is the bucket's unless you ask.** `s3_encryption: aws:kms` (with `s3_kms_key_id`)
+  or `AES256` sets it per upload. No upload sets an ACL, and `permissions: owner_only` is refused
+  with an S3 path.
+- **Some things stay local for now.** package_files and write_pdf's logo refuse an S3 address.
+  Other storage (`gs://`, `az://`) is refused, naming what is supported.
+
 ## [0.18.4] - 2026-12-02
 
 A bare date read as midnight, and one PDF that some weeks is not written. One receipt status is new: see Changed.

@@ -32,6 +32,16 @@ from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refus
 from ._files import refuse_to_overwrite, require_output_folder
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, name_key, named, split
 from ._receipts import REMOVED, SKIPPED, WRITTEN, WRITTEN_PORT, receipt
+from ._storage import (
+    STORAGE_WRITE_NOTES,
+    check_addresses,
+    is_remote,
+    refuse_to_overwrite_object,
+    storage_field_help,
+    storage_settings,
+    remove_if_there,
+    stored_size,
+)
 
 _PAGE_SIZES: Final[tuple[str, ...]] = ("letter", "a4")
 _ORIENTATIONS: Final[tuple[str, ...]] = ("portrait", "landscape")
@@ -314,6 +324,7 @@ class WritePdf:
                     },
                 ),
             ),
+            **storage_settings(writes=True),
         }
 
     def help(self) -> ToolHelp:
@@ -387,12 +398,16 @@ class WritePdf:
                 "Without 'file_name_from', 'allow_empty: true' writes no PDF when every port has no rows. A PDF "
                 "left at 'path' by last run is removed (it needs 'overwrite'), so it cannot stand in for this "
                 "run's, and 'written' says 'removed'; with none there, 'skipped'.",
+                *STORAGE_WRITE_NOTES,
+                "The logo is read from this computer only; a 'logo' in storage, such as an 's3://' address, is "
+                "refused. Keep the logo in the project.",
             ),
             field_help={
                 "path": "For example 'out/invoices/*.pdf' with file_name_from: invoice_file.",
                 "logo": "For example 'config/assets/logo.png'.",
                 "logo_width": "For example 1.5, with 'logo_height' left out to keep the picture's shape.",
                 "allow_empty": "Set it when a month may have no documents, such as no partner owed a statement.",
+                **storage_field_help(writes=True),
             },
         )
 
@@ -400,6 +415,12 @@ class WritePdf:
         """Refuse a path that is not a PDF, a logo that is missing with nothing to draw instead, and a
         block whose settings do not fit its kind, and owner-only permissions on Windows."""
         refuse_owner_only_on_windows("write_pdf", config)
+        if is_remote(config.get("logo")):
+            raise ConfigError(
+                f"write_pdf reads 'logo' from this computer only, but it is '{config['logo']}', an address in "
+                f"storage. Keep the logo in the project and name it there, such as 'config/assets/logo.png'"
+            )
+        check_addresses("write_pdf", config, ("path",), written=("path",))
         path, column = config["path"], config.get(FILE_NAME_FROM)
         if not path.lower().endswith(".pdf"):
             raise ConfigError(f"write_pdf writes .pdf files; got path '{path}'")
@@ -486,19 +507,26 @@ class WritePdf:
         """Draw every document in memory, checking every column, row and width; nothing is written."""
         documents = _documents(inputs, config)
         if config.get(FILE_NAME_FROM) is not None:
-            check_folder("write_pdf", config["path"], [Path(path) for path, _ in documents], config["overwrite"], config[CLEAR_MATCHING_FILES])
+            written = [Path(path) for path, _ in documents]
+            check_folder("write_pdf", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES], config)
+        elif is_remote(config["path"]):
+            refuse_to_overwrite_object("write_pdf", config["path"], "overwrite", config["overwrite"], config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         documents = _documents(inputs, config)
         if config.get(FILE_NAME_FROM) is not None and config[CLEAR_MATCHING_FILES]:
-            clear(config["path"])
+            clear(config["path"], config, "write_pdf")
         for path, data in documents:
-            write_file(path, data, config)
+            write_file(path, data, config, "write_pdf")
         if not documents:
-            if config.get(FILE_NAME_FROM) is None and Path(config["path"]).is_file():
+            path = config["path"]
+            if config.get(FILE_NAME_FROM) is None and is_remote(path) and stored_size("write_pdf", "path", path, config) is not None:
                 # Not written this run, so last run's document must not stand in for it.
-                Path(config["path"]).unlink()
-                return Ports({WRITTEN_PORT: receipt([(config["path"], REMOVED)])})
+                remove_if_there("write_pdf", path, config)
+                return Ports({WRITTEN_PORT: receipt([(path, REMOVED)])})
+            if config.get(FILE_NAME_FROM) is None and not is_remote(path) and Path(path).is_file():
+                Path(path).unlink()
+                return Ports({WRITTEN_PORT: receipt([(path, REMOVED)])})
             return Ports({WRITTEN_PORT: receipt([(config["path"], SKIPPED)])})
         return Ports({WRITTEN_PORT: receipt([(path, WRITTEN) for path, _ in documents])})
 

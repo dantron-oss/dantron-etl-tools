@@ -8,16 +8,18 @@ files already in the folder.
 Why: docs/design/tools.md#one-file-per-value
 """
 
+import posixpath
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import polars as pl
 
 from ..authoring import ConfigError, DataError, require_columns
 from ._files import LOCK_FILE_START
+from ._storage import delete_objects, is_remote, objects_in_folder
 
 FILE_NAME_FROM: Final[str] = "file_name_from"
 CLEAR_MATCHING_FILES: Final[str] = "clear_matching_files"
@@ -133,7 +135,9 @@ def name_key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool, clear: bool) -> None:
+def check_folder(
+    tool: str, path: str, written: Sequence[Path], overwrite: bool, clear: bool, config: Mapping[str, Any] | None = None
+) -> None:
     """Refuse what is already in the folder that this run would leave behind, replace unasked, or trip on.
 
     Names are compared as Windows and macOS compare them, ignoring capitals and accent forms. A file
@@ -142,8 +146,12 @@ def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool,
     this run writes again, with exactly its name, needs ``overwrite`` (or ``clear``). Refused always: a
     folder or a link where a file would be, which the write would fail on or follow out of the folder
     after other files were already written, and a spreadsheet's lock file, left while someone has a
-    workbook open.
+    workbook open. In storage such as S3, ``config`` holds the sign-in, and the same rules hold for the
+    objects directly in the address's folder.
     """
+    if is_remote(path):
+        _check_stored_folder(tool, path, [found.name for found in written], overwrite, clear, config or {})
+        return
     folder = Path(path).parent
     if not folder.is_dir():
         raise ConfigError(
@@ -182,6 +190,45 @@ def check_folder(tool: str, path: str, written: Sequence[Path], overwrite: bool,
         )
 
 
+def _check_stored_folder(tool: str, path: str, written: Sequence[str], overwrite: bool, clear: bool, config: Mapping[str, Any]) -> None:
+    """check_folder for an address in storage: the same refusals, in the same words, for the objects in its folder."""
+    folder, pattern = posixpath.split(path)
+    stored = [posixpath.basename(found.key) for found in objects_in_folder(tool, path, config)]
+    present = [name for name in stored if _name_fits(pattern, name)]
+    wanted = {name_key(LOCK_FILE_START + name) for name in [*present, *written]}
+    wanted |= {name_key(LOCK_FILE_START + name[2:]) for name in [*present, *written]}
+    locked = sorted(name for name in stored if name.startswith(LOCK_FILE_START) and name_key(name) in wanted)
+    if locked:
+        raise ConfigError(
+            f"{tool} found {', '.join(map(repr, locked))} in '{folder}': a spreadsheet program leaves that "
+            f"lock file while someone has the workbook open. Close it and run again"
+        )
+    if clear:
+        return
+    names = set(written)
+    leftover = sorted(name for name in present if name not in names)
+    if leftover:
+        shown = ", ".join(map(repr, leftover[:5])) + (f" and {len(leftover) - 5} more" if len(leftover) > 5 else "")
+        raise ConfigError(
+            f"{tool} refuses to write beside {shown} in '{folder}': they match '{pattern}' but this run "
+            f"does not write them, so they would look like part of this run. Move them, write to a new "
+            f"folder, or add '{CLEAR_MATCHING_FILES}: true' to remove every matching file first"
+        )
+    again = sorted(name for name in present if name in names)
+    if again and not overwrite:
+        raise ConfigError(
+            f"{tool} refuses to overwrite {', '.join(map(repr, again[:5]))} in '{folder}'. A flow that runs again "
+            f"writes the same files again, so to replace them on every run, add 'overwrite: true'"
+        )
+
+
+def _name_fits(pattern: str, name: str) -> bool:
+    """Whether a file name fits the one '*' in a path's file name, ignoring capitals."""
+    before, after = (name_key(part) for part in pattern.split("*", 1))
+    folded = name_key(name)
+    return folded.startswith(before) and folded.endswith(after) and len(folded) > len(before) + len(after)
+
+
 def _lock_files(folder: Path, names: Sequence[str]) -> list[str]:
     """The lock files in ``folder`` for any of ``names``: '~$' and the name, or the name less its first two letters."""
     wanted = {name_key(LOCK_FILE_START + name) for name in names} | {name_key(LOCK_FILE_START + name[2:]) for name in names}
@@ -194,6 +241,9 @@ def _lock_files(folder: Path, names: Sequence[str]) -> list[str]:
 
 def fits(path: str, file: str) -> bool:
     """Whether ``file`` is in the path's folder and its name fits the path's pattern, ignoring capitals."""
+    if is_remote(path) or is_remote(file):
+        same_folder = posixpath.dirname(path) == posixpath.dirname(file)
+        return same_folder and _name_fits(posixpath.basename(path), posixpath.basename(file))
     before, after = (name_key(part) for part in Path(path).name.split("*", 1))
     name = name_key(Path(file).name)
     return (
@@ -212,8 +262,16 @@ def matching(path: str) -> list[Path]:
     return sorted(found for found in folder.iterdir() if fits(path, str(found)))
 
 
-def clear(path: str) -> None:
-    """Remove every file matching the path's pattern. Called only after every check has passed."""
+def clear(path: str, config: Mapping[str, Any] | None = None, tool: str = "the step") -> None:
+    """Remove every file matching the path's pattern. Called only after every check has passed.
+
+    In storage such as S3, ``config`` holds the sign-in, and every matching object in the folder is removed.
+    """
+    if is_remote(path):
+        pattern = posixpath.basename(path)
+        stored = objects_in_folder(tool, path, config or {})
+        delete_objects(tool, path, [found.key for found in stored if _name_fits(pattern, posixpath.basename(found.key))], config or {})
+        return
     for found in matching(path):
         if found.is_file() and not found.is_symlink():
             found.unlink()

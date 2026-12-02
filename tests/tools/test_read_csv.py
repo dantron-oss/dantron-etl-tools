@@ -963,6 +963,7 @@ class TestReadCsvInTheCatalog:
             "has_header",
             "skip_rows",
             "column_types",
+            "aws_profile",
         }
         assert template["path"].type == "string"
         assert template["path"].required is False, "'path' or 'paths_matching', and naming neither is refused"

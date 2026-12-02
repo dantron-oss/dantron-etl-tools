@@ -6,6 +6,8 @@
 - ``fixture_flow_sandbox``: a folder to run ``pipelines/fixture.yaml`` in, so its sinks never
   write into the checkout.
 - ``chain_project``: a project folder to build pipelines and chains in, for the chain tests.
+- ``api_server``: a web server on this computer answering fixed JSON, for the get_api tests. No test
+  reaches the internet.
 
 Markers (registered in ``pyproject.toml``):
 
@@ -14,10 +16,13 @@ Markers (registered in ``pyproject.toml``):
 - ``slow`` marks a test that takes seconds on its own. Run ``pytest -m "not slow"`` to leave them out.
 """
 
+import json
 import os
 import shutil
+import threading
 from collections.abc import Callable, Iterator
 from functools import cache
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -273,3 +278,79 @@ class ChainProject:
 def chain_project(tmp_path: Path) -> ChainProject:
     """An empty project folder with ``pipelines/`` and ``chains/``. See :class:`ChainProject`."""
     return ChainProject(tmp_path / "project")
+
+
+# ---------------------------------------------------------------------------
+# A web API on this computer
+# ---------------------------------------------------------------------------
+
+
+class ApiServer:
+    """A small web server on 127.0.0.1 that answers each address with what a test told it to.
+
+    ``answer(target, ...)`` sets the answer for one path and query, such as ``/rates?page=1``. Several
+    answers for one target are given in turn, the last repeated. Every request is kept in
+    ``requests`` as (method, target, headers, body), so a test can see what was sent.
+    """
+
+    def __init__(self) -> None:
+        self.routes: dict[str, list[tuple[int, dict[str, str], bytes]]] = {}
+        self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
+        server = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _reply(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length else b""
+                server.requests.append((self.command, self.path, dict(self.headers.items()), body))
+                queue = server.routes.get(self.path)
+                if not queue:
+                    status, headers, answer = 404, {}, b"no such address"
+                else:
+                    status, headers, answer = queue.pop(0) if len(queue) > 1 else queue[0]
+                self.send_response(status)
+                headers = {"Content-Type": "application/json", **headers}
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            do_GET = _reply  # noqa: N815 - the name http.server calls
+            do_POST = _reply  # noqa: N815
+
+            def log_message(self, *args: Any) -> None:
+                return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self._thread.start()
+
+    @property
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self._server.server_port}"
+
+    def url(self, target: str = "") -> str:
+        return self.base + target
+
+    def answer(
+        self, target: str, body: Any = None, *, status: int = 200, headers: dict[str, str] | None = None, raw: bytes | None = None
+    ) -> None:
+        """Add an answer for ``target``: ``body`` as JSON, or ``raw`` bytes as they are."""
+        payload = raw if raw is not None else json.dumps(body).encode()
+        self.routes.setdefault(target, []).append((status, headers or {}, payload))
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+
+@pytest.fixture
+def api_server() -> Iterator[ApiServer]:
+    """A web server on this computer for one test. See :class:`ApiServer`."""
+    server = ApiServer()
+    try:
+        yield server
+    finally:
+        server.close()

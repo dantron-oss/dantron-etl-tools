@@ -582,3 +582,88 @@ steps:
 Read the amounts as `Decimal`. A `Float64` amount is refused, because totals of decimal-point
 numbers do not add up exactly. To allow a cent either way, add `tolerance: 0.01`. A wider window or
 a larger `max_parts` finds more sets, and so more payments that add up two ways.
+
+## Read exchange rates from the Bank of Canada
+
+The Bank of Canada's Valet API gives daily exchange rates as JSON, with no sign-in. One request can
+ask for several series: here US dollars and euros against the Canadian dollar, from the start of
+2026.
+
+```yaml
+name: Daily exchange rates
+
+steps:
+  - id: rates
+    tool: get_api
+    why: The daily USD and EUR rates against CAD since the start of the year.
+    config:
+      url: https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json
+      params:
+        - {name: start_date, value: "2026-01-01"}
+      records_at: observations
+      column_types:
+        - {column: d, type: Date}
+        - {column: FXUSDCAD.v, type: Decimal, places: 4}
+        - {column: FXEURCAD.v, type: Decimal, places: 4}
+
+  - id: save
+    tool: write_csv
+    config: {path: output/rates.csv, overwrite: true}
+    inputs: {rows: rates.rows}
+```
+
+Each answer looks like `{"seriesDetail": {...}, "observations": [{"d": "2026-01-02",
+"FXUSDCAD": {"v": "1.3708"}, ...}]}`. `records_at: observations` picks the list, and each nested
+rate becomes a column named with a dot, `FXUSDCAD.v`. The rates arrive as text, so `column_types`
+reads them as exact decimals and `d` as a date. Leave a rate out of `column_types` and it stays text.
+
+A quoted `"2026-01-01"` stays text; unquoted, YAML would read it as a date and the setting would be
+refused. To keep the address out of the file, for a test service and a live one, use
+`url_from: RATES_API_URL` with `url_path: observations/FXUSDCAD,FXEURCAD/json`, and set
+`RATES_API_URL` to `https://www.bankofcanada.ca/valet`. An API that needs a token takes
+`auth: {kind: bearer, token_from: API_TOKEN}`, with the token in the environment variable
+`API_TOKEN`, never in the file.
+
+## Read from and write to S3
+
+Any file tool's `path` can be an address in Amazon S3, and so can a pattern. Sign in first, as for
+the AWS command line, and name the profile on each step that reaches S3:
+
+```bash
+aws sso login --profile reporting
+```
+
+```yaml
+name: Monthly ledger from S3
+
+steps:
+  - id: ledger
+    tool: read_csv
+    why: Every partner's ledger for the month, stacked, with the file each row came from.
+    config:
+      paths_matching: s3://example-bucket/in/2026-11/ledger_*.csv
+      file_column: file
+      aws_profile: reporting
+
+  - id: report
+    tool: write_excel
+    config:
+      path: s3://example-bucket/out/2026-11/ledger.xlsx
+      template: s3://example-bucket/templates/ledger.xlsx
+      sheets: [{port: ledger, sheet: Ledger}]
+      overwrite: true
+      aws_profile: reporting
+      s3_encryption: aws:kms
+    inputs: {ledger: ledger.rows}
+
+  - id: local_copy
+    tool: write_csv
+    config: {path: output/ledger_2026-11.csv, overwrite: true}
+    inputs: {rows: ledger.rows}
+```
+
+Install the `s3` extra for this (`uv add "dantron-etl-tools[s3]"`). Loading the pipeline reaches no
+AWS: the sign-in, the bucket and an object already at `path` are checked when the step runs, before
+anything is uploaded. The workbook uploaded is the same file, byte for byte, that a local `path`
+would get. Leave `s3_encryption` out to use the bucket's own default. When the sign-in has expired,
+the step stops and says to run `aws sso login --profile reporting` again.

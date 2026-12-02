@@ -542,13 +542,19 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.label.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Without file_name_from, a workbook left at 'path' by last run is removed (it needs 'overwrite') and the receipt says 'removed'. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
+| `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
+| `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
 
 More on some settings:
 
 - `path`: For example 'output/monthly_report.xlsx'. The folder must already exist.
 - `sheets`: For example {port: summary, sheet: Summary}. Each port named here becomes an input of this step.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
-- `template`: For example 'templates/report.xlsx'. It is never written to, so the same template works again next run.
+- `template`: For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. It is never written to, so the same template works again next run.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
+- `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
+- `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
 
 ## Notes
 
@@ -690,6 +696,14 @@ More on some settings:
 - With 'streaming', a tab is one table under its title rows. 'template', 'blocks', 'cells', 'header_band', 'heading_labels', 'heading_labels_from', 'orientation: columns', 'kind: notes' and 'kind: fields' are refused, and so is every formula but 'value', and 'refs': each of those reads the whole tab, other rows or other tabs.
 - 'overflow' carries rows past the most a tab holds (1,048,575 under a heading in row 1) on to new tabs: {sheet: 'Ledger *', start: 2} names them 'Ledger 2', 'Ledger 3' and so on. Each new tab repeats the title rows and headings and has the same look; 'fit_widths' measures every row, so all of them share the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.
 - 'overflow' needs 'streaming'. It cannot be used with 'sheet_name_from', or with a table 'name', since each new tab needs a table of its own name.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Writing to an 's3://' address builds the same file a local write makes, byte for byte, then uploads it. Every check comes first: an object already there needs 'overwrite', 'clear_matching_files' removes the matching objects, and nothing is uploaded until every check has passed.
+- No ACL is set on an upload: the bucket's own policy decides who may open the file. 'permissions: owner_only' is refused with an 's3://' address for that reason.
+- 's3_encryption' sets how S3 encrypts each file: 'aws:kms', with 's3_kms_key_id' to name a key, or 'AES256'. Left out, the bucket's own default applies. A bucket that insists on KMS refuses AES256.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
+- 'template' may be an 's3://' address too. It is fetched for each run and only read, never written, so 'path' may not name the same address.
 
 ## Example 1
 
