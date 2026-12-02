@@ -328,6 +328,23 @@ SUMIFS, some times a rate) is fixed by the library, so no formula text comes fro
 keeps the check against the flow's figure. A line's text is flattened, -(t1)-(t2-(t3)) written
 -t1-t2+t3: the same value, and the readers check the value and the SUMIFS inside, not the brackets.
 
+**Text functions are allowed where a spreadsheet counts the same way** (owner, 2026-12-01). len, left,
+right and concat are written LEN, LEFT, RIGHT and &. Three cases differ, and each is refused rather
+than written: a negative count (the language reads it as SQL does, all but that many; LEFT refuses
+it), a character past U+FFFF under a counting function (a spreadsheet counts UTF-16 units, so an emoji
+is two), and text such as _x0041_, which the file format reads back as one character. Text sits only
+inside these four functions: a bare text cell in a formula shows 0 when it is empty.
+
+**A weighted average over weights that add up to 0 may be blank** (owner, 2026-12-01). A share of
+revenue in a quarter with no revenue has no figure. 'zero_weight: blank' writes =IF(<weights>=0,"",...)
+on just those cells, so the others read as before, and asks the flow for an empty figure there: a
+figure would be a number the workbook does not show.
+
+**A total row under a table is a block and 'sum_of'** (owner, 2026-12-01). The flow works out the
+total, so it stays a figure a run can explain; the block puts it one blank row under the table; and
+'sum_of' makes its cell =SUM over the table's column, checked against that figure. No new layout
+setting was needed.
+
 **A width is what the reader sees.** A spreadsheet stores a column's width with a few pixels of
 padding, so a column stored as 14 shows 13.29 characters. openpyxl writes the number it is given;
 xlsxwriter and pandas add the padding. Compared with a workbook pandas wrote, every column came out
@@ -336,6 +353,45 @@ is added when it is stored: 14 is stored as 14.71, as those libraries store it.
 
 **Tab names are refused, not repaired.** People write dates with slashes and headings with colons
 into tab names. Renaming quietly delivers a tab nobody can find under the name the flow uses.
+
+### Filling a template tab
+
+Partners send fixed templates whose tabs hold their own cells, formulas, pictures, conditional
+formats, dropdowns and pivots around the rows a flow writes. Replacing such a tab whole loses all of
+that, so the owner approved filling it in place (2026-12-01): `template_tab: fill`, with `clear`
+naming the ranges whose values go first. He did not approve patching single cells of an existing
+file; the template is still only read, and each run builds the workbook from it again.
+
+The workbook is read and written again by openpyxl, not copied byte for byte. Measured on version
+3.1.5, a tab keeps its cells, styles, merged ranges, pictures (with Pillow, which reportlab already
+brings), charts, comments, conditional formats, data validations, filters, hyperlinks, protection,
+tables, page setup and defined names. It loses text boxes and shapes, form controls, anything in the
+tab's extension block (sparklines, newer data bars, dropdowns reading another tab), header and footer
+pictures, a background picture, switched-off error warnings, a saved sort, the metadata that makes a
+formula spill, and the printer driver's own settings. On a tab to fill each of these but the last is
+refused by name, since a fill promises to keep the tab; the printer settings are not something a
+reader sees, and the page setup itself is kept. A replaced or kept tab is not checked, as before.
+
+A written cell keeps the template's style, because that is the point of a fixed template. The one
+exception is a date written into a General cell: left alone it would show a count of days.
+
+A ref to a template cell is checked against the figure the template saved there. A cell holding a
+formula is refused, because its saved figure may come from last run's rows; once
+`template_values_only` writes it as that figure, the formula and the check agree, so it is allowed.
+
+**A large tab is streamed, and gives the same cells.** The normal writer holds every cell of the
+workbook in memory before saving, several hundred bytes each, so a tab of a million rows needs
+gigabytes. 'streaming: true' (owner ruling, 2026-12-01) writes through openpyxl's write-only mode, a
+slice of rows at a time. To keep one set of styling rules, the streamed writer does not restate
+them: a data row's look depends only on its 'when' columns, so the normal writer's own code styles
+one scratch row per different set of 'when' values, on a scratch tab of the same workbook, and each
+row takes the look of its set. Headings and title rows are copied from the scratch tab; widths,
+filter and table ranges are worked out from the real rows. A test writes the same rows both ways and
+compares every cell. What needs the whole tab, other rows or other tabs (a template, blocks, fixed
+cells, header bands, notes and fields tabs, every formula but 'value', refs) is refused rather than
+approximated. The saved file is rewritten part by part, so its bytes are as stable as the normal
+writer's. 'overflow' carries rows past the most a tab holds on to numbered tabs, each laid out like
+the first, rather than refusing the run or cutting rows.
 
 ## filter
 
@@ -1096,7 +1152,20 @@ document id out of the file, so the same rows give the same bytes. The standard 
 used, so no font file has to ship.
 
 **Too wide is refused, not cut.** A table is drawn smaller, down to 6 points, and then refused,
-naming it; a column drawn off the page is a figure nobody sees.
+naming it; a column drawn off the page is a figure nobody sees. 'widths_fit: shrink' is the one
+way past it for stated widths: every stated width is narrowed by the same factor, so the columns
+keep their proportions, and the columns without a width keep the size their text needs.
+
+**Leaving out an empty column is a layout choice, not a reshape.** One flow writes a document per
+partner from one wide grid; a partner with no figures in a quarter should not get an empty
+column. select_columns' 'drop_when_empty' cannot do it, because it looks at all the rows, before
+the split. So 'drop_empty_columns' looks at each document's own rows. It only hides a column that
+is empty there: nothing is computed, and every column is still checked, so a column that could
+not be drawn is refused whether or not one document happens to leave it out.
+
+**Headings are labels, not renames.** 'heading_labels' changes only the text over a column. The
+data keeps its names, so every rule (formats, widths, styles) still names the column as the flow
+does, and a label can repeat or hold any text without clashing with another column's name.
 
 ## write_csv
 

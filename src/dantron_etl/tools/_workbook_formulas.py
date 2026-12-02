@@ -6,13 +6,14 @@ rows written, and refuses the workbook when that differs from the figure the flo
 The figure is also saved in the cell, so a program reading the file before a spreadsheet opens it
 sees it.
 
-Three kinds of rule:
+Some of the kinds of rule:
 - `value`: a formula over the same row, written in the expression language: `round([gross] * [rate], 2)`
   becomes `=ROUND(B5*C5,2)`.
 - `total`: on rows where `when` is true, `sum` or `weighted_average` (with `weight`) of the rows
   above, back to the previous such row: `=SUM(D2:D9)`.
 - `sum_from`: the sum of a column of another table in the workbook, over its rows whose `match`
   columns match this row's: `=SUMIFS('Sales log'!$D$2:$D$40,'Sales log'!$A$2:$A$40,A5)`.
+- `sum_of`: the sum of a whole column of another table in the workbook: `=SUM('Lines'!$C$2:$C$40)`.
 
 Why: docs/design/tools.md#write_excel
 """
@@ -27,14 +28,26 @@ import polars as pl
 
 from ..authoring import ConfigError, ConfigField, DataError, ExpressionError, compile_for, parse_tree
 from ..column_types import DECLARED_TYPES
+from ._workbook_fill import template_cell_at
 
 #: The language's functions a formula may use, and the spreadsheet's name for each.
 _FUNCTIONS: Final[Mapping[str, str]] = {"round": "ROUND", "abs": "ABS", "least": "MIN", "greatest": "MAX"}
+#: The language's text functions a formula may use, and the spreadsheet's name for each. concat is written with &.
+_TEXT_FUNCTIONS: Final[Mapping[str, str]] = {"len": "LEN", "left": "LEFT", "right": "RIGHT", "concat": "&"}
+#: The text functions that count characters. A spreadsheet counts a character past U+FFFF as two.
+_COUNTING: Final[tuple[str, ...]] = ("len", "left", "right")
+_PAST_FFFF: Final[str] = r"[\x{10000}-\x{10FFFF}]"
+#: Text such as _x0041_, which a spreadsheet reads back from the file as one character.
+_ESCAPE_LIKE: Final[str] = r"_x[0-9A-Fa-f]{4}_"
+#: The longest text a spreadsheet takes written inside a formula.
+_FORMULA_TEXT_LIMIT: Final[int] = 255
 _OPERATORS: Final[Mapping[type[ast.AST], tuple[str, int]]] = {
     ast.Add: ("+", 1), ast.Sub: ("-", 1), ast.Mult: ("*", 2), ast.Div: ("/", 2),
 }
 _TOTALS: Final[tuple[str, ...]] = ("sum", "weighted_average", "subtotal")
-_KINDS: Final[tuple[str, ...]] = ("value", "total", "sum_from", "row_total", "terms", "across", "average_from", "lookup", "count")
+_KINDS: Final[tuple[str, ...]] = ("value", "total", "sum_from", "row_total", "terms", "across", "average_from", "lookup", "count", "sum_of")
+#: What a weighted 'across' does where the weights add up to 0.
+_ZERO_WEIGHT: Final[tuple[str, ...]] = ("refuse", "blank")
 #: Within this of the flow's figure a formula's result counts as the same, unless 'formula_tolerance' says otherwise.
 DEFAULT_TOLERANCE: Final[float] = 0.000001
 #: Text a spreadsheet's SUMIFS reads as a pattern or a comparison rather than as itself.
@@ -160,10 +173,24 @@ def formula_fields() -> dict[str, ConfigField]:
                         description="How many rows another table in the workbook has: =ROWS(...).",
                         fields={"port": ConfigField(type="string", description="The table's port.", required=True, non_empty=True)},
                     ),
+                    "sum_of": ConfigField(
+                        type="object",
+                        description="The sum of a whole column of another table in the workbook: =SUM(...), or 0 "
+                        "when it has no rows. Such as a total row under a table.",
+                        fields={
+                            "port": ConfigField(type="string", description="The table's port.", required=True, non_empty=True),
+                            "column": ConfigField(
+                                type="string",
+                                description="Its column to add up. Left out, the column the formula is in.",
+                                non_empty=True,
+                            ),
+                        },
+                    ),
                     "refs": ConfigField(
                         type="array",
                         description="With 'value': names in the expression that stand for one cell of a table "
-                        "written in this workbook, such as a rate in a parameters table or another tab's total.",
+                        "written in this workbook, such as a rate in a parameters table or another tab's total, "
+                        "or for one cell of a template tab the step keeps.",
                         items=ConfigField(
                             type="object",
                             description="One name, and the cell it stands for.",
@@ -178,10 +205,16 @@ def formula_fields() -> dict[str, ConfigField]:
                                 "where": ConfigField(
                                     type="object",
                                     description="Column and value pairs picking exactly one row of that table, such as "
-                                    "{name: fee_rate} or {is_total: true}.",
-                                    required=True,
+                                    "{name: fee_rate} or {is_total: true}. Needed unless 'template_cell' is given.",
                                 ),
                                 "column": ConfigField(type="string", description="The column of that row. Left out with 'same_column'.", non_empty=True),
+                                "template_cell": ConfigField(
+                                    type="string",
+                                    description="Instead of a table: one cell of a template tab this step keeps or fills, "
+                                    "such as \"'Ledger'!L2\". The formula reads that cell, and is checked against the "
+                                    "figure the template last saved in it.",
+                                    non_empty=True,
+                                ),
                             },
                         ),
                     ),
@@ -260,11 +293,18 @@ def formula_fields() -> dict[str, ConfigField]:
                                 description="Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS.",
                                 non_empty=True,
                             ),
+                            "zero_weight": ConfigField(
+                                type="string",
+                                description="With 'weight': what a cell whose weights add up to 0 does. 'refuse' "
+                                "(left out) stops the run. 'blank' writes =IF(...=0,\"\",...), and the flow's figure "
+                                "there must be empty.",
+                                enum=_ZERO_WEIGHT,
+                            ),
                         },
                     ),
                     "round": ConfigField(
                         type="integer",
-                        description="With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places.",
+                        description="With any kind but 'value': round the result to this many decimal places.",
                     ),
                 },
             ),
@@ -355,6 +395,11 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
                 raise ConfigError(f"write_excel was given 'across' in {where} with {'both' if source else 'neither'} of 'sum' and 'sum_from'; give one.")
             if rule["across"]["port"] not in table_ports:
                 raise ConfigError(f"write_excel was given 'across' port {rule['across']['port']!r} in {where}, which is not a table this step writes.")
+            if rule["across"].get("zero_weight") is not None and rule["across"].get("weight") is None:
+                raise ConfigError(
+                    f"write_excel was given 'zero_weight' {rule['across']['zero_weight']!r} in {where} without 'weight'; it "
+                    f"says what a weighted average does where the weights add up to 0. Add 'weight', or take it out."
+                )
         if kind == "terms":
             if (rule["terms"].get("rate") is None) != (rule["terms"].get("rates") is None):
                 raise ConfigError(f"write_excel was given 'terms' in {where}: 'rate' and 'rates' go together.")
@@ -383,6 +428,20 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
             if unused:
                 raise ConfigError(f"write_excel was given refs {', '.join(map(repr, unused))} in {where} that the value never reads; write [{unused[0]}] in it, or take the ref out.")
             for ref in rule.get("refs") or ():
+                if ref.get("template_cell") is not None:
+                    beside = [name for name in ("port", "column", "where", "same_column") if ref.get(name) not in (None, False)]
+                    if beside:
+                        raise ConfigError(
+                            f"write_excel was given a ref {ref['name']!r} in {where} with 'template_cell' and {beside[0]!r}; a "
+                            f"template cell is one cell already, so give it with the name alone."
+                        )
+                    template_cell_at(ref["template_cell"], f"the ref {ref['name']!r} in {where}")
+                    continue
+                if ref.get("where") is None:
+                    raise ConfigError(
+                        f"write_excel was given a ref {ref['name']!r} in {where} without a 'where' or a 'template_cell'; name the "
+                        f"column and value that pick its row, or the template cell."
+                    )
                 if ref.get("same_column"):
                     if ref.get("port") is not None or ref.get("column") is not None:
                         raise ConfigError(f"write_excel was given a ref {ref['name']!r} in {where} with 'same_column' and a 'port' or 'column'; a same-column ref is in this table, in the formula's own column.")
@@ -401,7 +460,7 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
                 raise ConfigError(f"write_excel was given 'lookup' in {where}: give 'match', or both 'match_this' and 'match_other'.")
             if source.get("default_number") is not None and source.get("default_text") is not None:
                 raise ConfigError(f"write_excel was given 'lookup' in {where} with both a number and a text default; give one.")
-        if kind in ("lookup", "count", "average_from") and rule[kind]["port"] not in table_ports:
+        if kind in ("lookup", "count", "average_from", "sum_of") and rule[kind]["port"] not in table_ports:
             raise ConfigError(f"write_excel was given {kind!r} port {rule[kind]['port']!r} in {where}, which is not a table this step writes.")
         if kind in ("sum_from", "average_from"):
             source = rule[kind]
@@ -464,41 +523,145 @@ def to_formula(text: str, cell_of: Any) -> str:
     """The spreadsheet formula, without '=', for an expression over one row. `cell_of(column)` gives a cell.
 
     Only what a spreadsheet works out the same way is allowed: numbers, columns, + - * /, a minus
-    sign, and round, abs, least and greatest. Anything else is refused, naming it.
+    sign, round, abs, least and greatest, and the text functions len, left, right and concat.
+    Anything else is refused, naming it.
     """
     try:
-        body, columns, _ = parse_tree(text)
+        body, columns, literals = parse_tree(text)
     except ExpressionError as error:
         raise ConfigError(str(error)) from None
-    return _emit(body, columns, cell_of, 0)
+    return _Emitter(columns, literals, cell_of, _counts_characters(body)).emit(body, 0, text=False)
 
 
-def _emit(node: ast.AST, columns: tuple[str, ...], cell_of: Any, outer: int) -> str:
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
-        return repr(node.value).upper() if isinstance(node.value, float) else str(node.value)
+def _function_name(node: ast.AST) -> str | None:
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        name = node.func.id
+        return node.func.id
+    return None
+
+
+def _counts_characters(body: ast.AST) -> bool:
+    """Whether an expression uses len, left or right, which count characters."""
+    return any(_function_name(node) in _COUNTING for node in ast.walk(body))
+
+
+def gives_text(text: str) -> bool:
+    """Whether a 'value' expression gives text: its outermost function is left, right or concat."""
+    body, _, _ = parse_tree(text)
+    return _function_name(body) in ("left", "right", "concat")
+
+
+def _text_arguments(node: ast.AST) -> list[ast.AST]:
+    """The arguments of a text function that hold text: every one of concat's, the first of the others."""
+    name = _function_name(node)
+    if name == "concat":
+        return list(node.args)  # type: ignore[attr-defined]
+    if name in _COUNTING:
+        return list(node.args[:1])  # type: ignore[attr-defined]
+    return []
+
+
+def text_columns(text: str) -> list[str]:
+    """The columns a 'value' expression reads as text: those written straight into a text function."""
+    body, columns, _ = parse_tree(text)
+    found = [
+        columns[argument.args[0].value]  # type: ignore[attr-defined]
+        for node in ast.walk(body)
+        for argument in _text_arguments(node)
+        if _function_name(argument) == "col"
+    ]
+    return list(dict.fromkeys(found))
+
+
+def number_columns(text: str) -> list[str]:
+    """The columns a 'value' expression reads as numbers: every column not written straight into a text function."""
+    body, columns, _ = parse_tree(text)
+    in_text = {id(argument) for node in ast.walk(body) for argument in _text_arguments(node)}
+    found = [
+        columns[node.args[0].value]  # type: ignore[attr-defined]
+        for node in ast.walk(body)
+        if _function_name(node) == "col" and id(node) not in in_text
+    ]
+    return list(dict.fromkeys(found))
+
+
+@dataclass(frozen=True)
+class _Emitter:
+    """Writes one checked expression tree as a spreadsheet formula."""
+
+    columns: tuple[str, ...]
+    literals: tuple[Any, ...]
+    cell_of: Any
+    counting: bool
+
+    def emit(self, node: ast.AST, outer: int, *, text: bool) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return repr(node.value).upper() if isinstance(node.value, float) else str(node.value)
+        name = _function_name(node)
         if name == "col":
-            return cell_of(columns[node.args[0].value])  # type: ignore[attr-defined]
+            return self.cell_of(self.columns[node.args[0].value])  # type: ignore[attr-defined]
+        if name == "lit":
+            return self._text_literal(self.literals[node.args[0].value], text=text)  # type: ignore[attr-defined]
         if name in _FUNCTIONS:
-            if name == "round" and not (len(node.args) == 2 and isinstance(node.args[1], ast.Constant)):
+            if name == "round" and not (len(node.args) == 2 and isinstance(node.args[1], ast.Constant)):  # type: ignore[attr-defined]
                 raise ConfigError("round needs a whole number of places written out, such as round([amount], 2)")
-            arguments = ",".join(_emit(argument, columns, cell_of, 0) for argument in node.args)
+            arguments = ",".join(self.emit(argument, 0, text=False) for argument in node.args)  # type: ignore[attr-defined]
             return f"{_FUNCTIONS[name]}({arguments})"
-        raise ConfigError(f"a formula cannot use {name}(); it may use {', '.join(_FUNCTIONS)}, + - * / and columns")
-    if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
-        symbol, level = _OPERATORS[type(node.op)]
-        left = _emit(node.left, columns, cell_of, level)
-        # The right side of - and / needs brackets at its own level: a-(b-c) is not a-b-c.
-        right = _emit(node.right, columns, cell_of, level + (symbol in "-/"))
-        text = f"{left}{symbol}{right}"
-        return f"({text})" if level < outer else text
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
-        return f"-{_emit(node.operand, columns, cell_of, 3)}"
-    raise ConfigError(
-        "a formula may use numbers, columns, + - * /, a minus sign, and "
-        f"{', '.join(_FUNCTIONS)}; comparisons, text, dates and other functions have no spreadsheet twin here"
-    )
+        if name == "concat":
+            # & joins text as concat does. Text never meets + - * /, so no brackets are needed.
+            return "&".join(self.emit(argument, 0, text=True) for argument in node.args)  # type: ignore[attr-defined]
+        if name == "len":
+            return f"LEN({self.emit(node.args[0], 0, text=True)})"  # type: ignore[attr-defined]
+        if name in ("left", "right"):
+            subject, count = node.args  # type: ignore[attr-defined]
+            return f"{_TEXT_FUNCTIONS[name]}({self.emit(subject, 0, text=True)},{_character_count(name, count)})"
+        if name is not None:
+            raise ConfigError(
+                f"a formula cannot use {name}(); it may use {', '.join([*_FUNCTIONS, *_TEXT_FUNCTIONS])}, + - * / and columns"
+            )
+        if isinstance(node, ast.BinOp) and type(node.op) in _OPERATORS:
+            symbol, level = _OPERATORS[type(node.op)]
+            left = self.emit(node.left, level, text=False)
+            # The right side of - and / needs brackets at its own level: a-(b-c) is not a-b-c.
+            right = self.emit(node.right, level + (symbol in "-/"), text=False)
+            written = f"{left}{symbol}{right}"
+            return f"({written})" if level < outer else written
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+            return f"-{self.emit(node.operand, 3, text=False)}"
+        raise ConfigError(
+            "a formula may use numbers, columns, + - * /, a minus sign, "
+            f"{', '.join(_FUNCTIONS)}, and {', '.join(_TEXT_FUNCTIONS)} on text; comparisons, dates and other "
+            "functions have no spreadsheet twin here"
+        )
+
+    def _text_literal(self, value: Any, *, text: bool) -> str:
+        """A text written into a formula, in quotes. Only inside a text function."""
+        if not isinstance(value, str):
+            raise ConfigError(f"a formula cannot hold the value {value!r}; it may hold numbers, and text inside {', '.join(_TEXT_FUNCTIONS)}")
+        if not text:
+            raise ConfigError(f"a formula may hold text such as {value!r} only inside {', '.join(_TEXT_FUNCTIONS)}")
+        if len(value) > _FORMULA_TEXT_LIMIT:
+            raise ConfigError(f"a formula cannot hold text longer than {_FORMULA_TEXT_LIMIT} characters, which a spreadsheet refuses; {value[:40]!r}... has {len(value)}")
+        if re.search(_ESCAPE_LIKE, value) or (self.counting and any(ord(character) > 0xFFFF for character in value)):
+            raise ConfigError(
+                f"a formula cannot hold the text {value!r}: a spreadsheet reads _x0041_ as one character, and counts a "
+                f"character past U+FFFF, such as an emoji, as two"
+            )
+        return '"' + value.replace('"', '""') + '"'
+
+
+def _character_count(name: str, node: ast.AST) -> int:
+    """The count of a left or right, which must be 0 or more: a spreadsheet refuses a negative count."""
+    value = node.value if isinstance(node, ast.Constant) else None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and isinstance(node.operand, ast.Constant):
+        value = -node.operand.value
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ConfigError(f"{name} needs a whole number of characters written out, such as {name}([code], 3)")
+    if value < 0:
+        raise ConfigError(
+            f"a formula cannot use {name}() with the count {value}: the language reads a negative count as all but that "
+            f"many characters, and a spreadsheet's {_TEXT_FUNCTIONS[name]} refuses it"
+        )
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -507,16 +670,35 @@ def _emit(node: ast.AST, columns: tuple[str, ...], cell_of: Any, outer: int) -> 
 
 
 def validate_formula_columns(spec: Mapping[str, Any], written: pl.DataFrame) -> None:
-    """Refuse a formula column or a column it reads that is not a written number, and a formula that reads itself."""
+    """Refuse a formula column or a column it reads that is not a written number, and a formula that reads itself.
+
+    A 'value' giving text, through left, right or concat, goes in a text column, and the columns
+    written straight into a text function are text.
+    """
     sheet = spec["sheet"]
     for rule in _per_column(spec, written):
         reads = [rule["column"]]
+        text_result = False
         if rule.get("value") is not None:
             _, columns, _ = parse_tree(rule["value"])
             if rule["column"] in columns:
                 raise ConfigError(f"write_excel was given a formula for {rule['column']!r} on tab {sheet!r} that reads {rule['column']!r} itself.")
             named = {ref["name"] for ref in rule.get("refs") or ()}
-            reads.extend(name for name in columns if name not in named)
+            reads.extend(name for name in number_columns(rule["value"]) if name not in named)
+            for name in text_columns(rule["value"]):
+                if name not in written.columns or written.schema[name] != pl.String:
+                    raise ConfigError(
+                        f"write_excel was given a formula on tab {sheet!r} reading {name!r} as text, which is "
+                        f"{'not written there' if name not in written.columns else f'{written.schema[name]}, not text'}; "
+                        f"a formula reads cells. The tab's columns are: {', '.join(written.columns)}"
+                    )
+            text_result = gives_text(rule["value"])
+            target = written.schema.get(rule["column"])
+            if text_result and target is not None and target != pl.String:
+                raise ConfigError(
+                    f"write_excel was given the formula {rule['value']!r} for {rule['column']!r} on tab {sheet!r}: it gives "
+                    f"text, and {rule['column']!r} holds {target}."
+                )
         if rule.get("row_total") is not None and rule["row_total"].get("port") is None:
             reads.extend(_row_total_columns(rule, written))
         if rule.get("weight") is not None:
@@ -527,7 +709,7 @@ def validate_formula_columns(spec: Mapping[str, Any], written: pl.DataFrame) -> 
                     f"write_excel was given a formula on tab {sheet!r} over the column {name!r}, which is not written there; "
                     f"a formula reads cells. The tab's columns are: {', '.join(written.columns)}"
                 )
-            if not written.schema[name].is_numeric() and not (rule.get("lookup") is not None and name == rule["column"]):
+            if not written.schema[name].is_numeric() and not ((rule.get("lookup") is not None or text_result) and name == rule["column"]):
                 raise ConfigError(
                     f"write_excel was given a formula on tab {sheet!r} over the column {name!r}, which holds "
                     f"{written.schema[name]}, not numbers."
@@ -535,12 +717,17 @@ def validate_formula_columns(spec: Mapping[str, Any], written: pl.DataFrame) -> 
 
 
 def formula_cells(
-    table: Placement, spec: Mapping[str, Any], tables: Mapping[str, Placement], frames: Mapping[str, pl.DataFrame] | None = None
+    table: Placement,
+    spec: Mapping[str, Any],
+    tables: Mapping[str, Placement],
+    frames: Mapping[str, pl.DataFrame] | None = None,
+    template_cells: Mapping[str, tuple[str, float]] | None = None,
 ) -> list[Formula]:
     """Every formula cell of one table, each checked against the figure the flow gave it.
 
     `tables` holds every table in the workbook by port, for 'sum_from'; `frames` every port, for
-    'terms'. Refuses, naming the rows, a
+    'terms'; `template_cells` each template cell a ref names, as written and with its saved figure.
+    Refuses, naming the rows, a
     formula that would read an empty cell, divide by zero, total nothing, or give another figure.
     """
     cells: list[Formula] = []
@@ -561,8 +748,10 @@ def formula_cells(
                 )
         if not picked:
             continue
+        # Positions in `picked` of cells written blank on purpose, whose figure is empty.
+        blanks: list[int] = []
         if rule.get("value") is not None:
-            texts, results = _row_formulas(table, rule, picked, tables)
+            texts, results = _row_formulas(table, rule, picked, tables, template_cells or {})
         elif rule.get("total") is not None:
             texts, results = _totals(table, rule, picked)
         elif rule.get("row_total") is not None:
@@ -575,13 +764,16 @@ def formula_cells(
             texts, results = _lookup(table, rule, picked, tables)
         elif rule.get("count") is not None:
             texts, results = _count(table, rule, picked, tables)
+        elif rule.get("sum_of") is not None:
+            texts, results = _sum_of(table, rule, picked, tables)
         elif rule.get("across") is not None:
-            picked, texts, results = _across(table, rule, picked, tables)
+            # Rounds its own cells, so a blank cell's IF stays outside the ROUND.
+            picked, texts, results, blanks = _across(table, rule, picked, tables)
             if not picked:
                 continue
         else:
             texts, results = _sums_from(table, rule, picked, tables)
-        if rule.get("round") is not None:
+        if rule.get("round") is not None and rule.get("across") is None:
             texts = [f"ROUND({text},{rule['round']})" for text in texts]
             results = _spreadsheet_round(results, rule["round"])
         if len(texts) == 0:
@@ -589,8 +781,10 @@ def formula_cells(
         figures = table.written[rule["column"]].gather(picked)
         if figures.dtype != pl.String:
             figures = figures.cast(pl.Float64)
-        _refuse_other_figures(table, rule, picked, texts, results, figures, tolerance)
-        cells.extend(Formula(table.row(index), column, text, figure) for index, text, figure in zip(picked, texts, figures.to_list(), strict=True))
+        _refuse_other_figures(table, rule, picked, texts, results, figures, tolerance, blanks)
+        # A blank cell is saved as the empty text its formula gives.
+        saved = ["" if position in blanks else figure for position, figure in enumerate(figures.to_list())]
+        cells.extend(Formula(table.row(index), column, text, figure) for index, text, figure in zip(picked, texts, saved, strict=True))
     return cells
 
 
@@ -601,8 +795,13 @@ def _picked_rows(table: Placement, rule: Mapping[str, Any]) -> list[int]:
     return table.frame[rule["when"]].fill_null(False).arg_true().to_list()
 
 
-def _row_formulas(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[str], pl.Series]:
-    refs = {ref["name"]: _referenced_cell(table, ref, tables, rule["column"]) for ref in rule.get("refs") or ()}
+def _row_formulas(
+    table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement], template_cells: Mapping[str, tuple[str, float]]
+) -> tuple[list[str], pl.Series]:
+    refs = {
+        ref["name"]: template_cells[ref["template_cell"]] if ref.get("template_cell") is not None else _referenced_cell(table, ref, tables, rule["column"])
+        for ref in rule.get("refs") or ()
+    }
     _, used, _ = parse_tree(rule["value"])
     columns = tuple(name for name in used if name not in refs)
     rows = table.written[picked]
@@ -615,14 +814,39 @@ def _row_formulas(table: Placement, rule: Mapping[str, Any], picked: list[int], 
             offending=empty,
             total=len(picked),
         )
+    _refuse_text_read_differently(table, rule, rows, len(picked))
     # Each ref is the figure in its cell, the same on every row.
     rows = rows.with_columns(pl.lit(value, dtype=pl.Float64).alias(name) for name, (_, value) in refs.items())
     # with_columns, not select, so a formula of numbers only still gives one result per row.
-    results = rows.with_columns(compile_for(rows, rule["value"], "formulas").cast(pl.Float64).alias("__result"))["__result"]
+    kind = pl.String if gives_text(rule["value"]) else pl.Float64
+    results = rows.with_columns(compile_for(rows, rule["value"], "formulas").cast(kind).alias("__result"))["__result"]
     # Turned into a formula once, with a mark where each row number goes.
     template = to_formula(rule["value"], lambda name: refs[name][0] if name in refs else f"{table.letter(name)}#ROW#")
     texts = [template.replace("#ROW#", str(table.row(index))) for index in picked]
     return texts, results
+
+
+def _refuse_text_read_differently(table: Placement, rule: Mapping[str, Any], rows: pl.DataFrame, total: int) -> None:
+    """Refuse rows whose text a spreadsheet reads or counts differently from the flow.
+
+    A spreadsheet reads text such as _x0041_ in a cell as one character. Under len, left or right it
+    also counts a character past U+FFFF, such as an emoji, as two, where the flow counts one.
+    """
+    columns = text_columns(rule["value"])
+    if not columns:
+        return
+    body, _, _ = parse_tree(rule["value"])
+    marks = f"{_ESCAPE_LIKE}|{_PAST_FFFF}" if _counts_characters(body) else _ESCAPE_LIKE
+    unread = rows.filter(pl.any_horizontal(pl.col(name).str.contains(marks) for name in columns))
+    if unread.height:
+        raise DataError(
+            f"write_excel cannot write the formula {rule['value']!r} for column {rule['column']!r} on tab {table.sheet!r} "
+            f"over the text in {', '.join(map(repr, columns))} on these rows: a spreadsheet reads text such as _x0041_ as "
+            f"one character, and LEN, LEFT and RIGHT count a character past U+FFFF, such as an emoji, as two, so the "
+            f"formula would give another figure than the flow's. Write a plain value there instead",
+            offending=unread,
+            total=total,
+        )
 
 
 def _referenced_cell(table: Placement, ref: Mapping[str, Any], tables: Mapping[str, Placement], column: str) -> tuple[str, float]:
@@ -918,6 +1142,23 @@ def _count(table: Placement, rule: Mapping[str, Any], picked: list[int], tables:
     return [text] * len(picked), pl.Series([float(other.written.height)] * len(picked), dtype=pl.Float64)
 
 
+def _sum_of(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[str], pl.Series]:
+    """The sum of a whole column of another table, as =SUM(...) over its rows, or 0 when it has none."""
+    setting = rule["sum_of"]
+    other = tables.get(setting["port"])
+    where = f"the 'sum_of' for {rule['column']!r} on tab {table.sheet!r}"
+    if other is None:
+        raise ConfigError(f"write_excel was given {where} over port {setting['port']!r}, which is not one table in this workbook.")
+    if other.letters is not None:
+        raise ConfigError(f"write_excel was given {where} over port {setting['port']!r}, which is a fields list, not a table of rows.")
+    column = _numbers_column(other, setting.get("column") or rule["column"], where)
+    if (other.sheet, other.top, other.left) == (table.sheet, table.top, table.left) and column == rule["column"]:
+        raise ConfigError(f"write_excel was given {where} adding up {column!r} of its own table, a sum that would hold itself.")
+    text = f"SUM({_span(other, column)})" if other.written.height else "0"
+    figure = other.written[column].cast(pl.Float64).sum()
+    return [text] * len(picked), pl.Series([figure] * len(picked), dtype=pl.Float64)
+
+
 def _span(table: Placement, column: str) -> str:
     """A column's rows on its tab, as an absolute range a formula on any tab can use."""
     if table.written.height == 0:
@@ -1039,9 +1280,21 @@ def _terms(
     return texts, pl.Series(results, dtype=pl.Float64)
 
 
-def _across(table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]) -> tuple[list[int], list[str], pl.Series]:
+def _across(
+    table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement]
+) -> tuple[list[int], list[str], pl.Series, list[int]]:
     """Each cell's SUMIFS, or weighted average, of another table over its rows whose heading column
-    equals this cell's column heading. A row with no source keeps its plain value."""
+    equals this cell's column heading. A row with no source keeps its plain value.
+
+    Rounds each cell itself, when 'round' says so. With 'zero_weight: blank', a weighted cell whose
+    weights add up to 0 is =IF(<weights>=0,"",<weighted average>), and the flow's figure there must be
+    empty. Returns the rows kept, their formulas and results, and the positions of the blank cells.
+    """
+    places = rule.get("round")
+
+    def rounded(text: str) -> str:
+        return text if places is None else f"ROUND({text},{places})"
+
     setting = rule["across"]
     other = tables.get(setting["port"])
     if other is None:
@@ -1061,30 +1314,44 @@ def _across(table: Placement, rule: Mapping[str, Any], picked: list[int], tables
         _numbers_column(other, weight, "'across'")
     header = f"{table.letter(rule['column'])}${table.top}"
     matched = other.written.filter(_matching(other.written, heading, rule["column"]))
-    kept, texts, results = [], [], []
+    kept, texts, results, blanks = [], [], [], []
     for index, column in zip(picked, sources, strict=True):
         if column is None:
             continue
         _numbers_column(other, column, "'across'")
         if weight is None:
-            texts.append(f"SUMIFS({_span(other, column)},{_span(other, heading)},{header})")
+            texts.append(rounded(f"SUMIFS({_span(other, column)},{_span(other, heading)},{header})"))
             results.append(matched[column].cast(pl.Float64).sum() or 0.0)
         else:
             weights = matched[weight].cast(pl.Float64)
-            if not weights.sum():
+            total_weight = f"SUMIFS({_span(other, weight)},{_span(other, heading)},{header})"
+            average = f"SUMPRODUCT(({_span(other, heading)}={header})*{_span(other, column)}*{_span(other, weight)})/{total_weight}"
+            if weights.sum():
+                results.append((matched[column].cast(pl.Float64) * weights).sum() / weights.sum())
+                texts.append(rounded(average))
+            elif setting.get("zero_weight") == "blank":
+                figure = table.written[rule["column"]][index]
+                if figure is not None:
+                    raise DataError(
+                        f"write_excel was given a weighted 'across' with 'zero_weight: blank' on tab {table.sheet!r}: the weights "
+                        f"{weight!r} for column {rule['column']!r} add up to 0, so its cell on row {table.row(index)} is blank, but "
+                        f"the flow's figure there is {figure}. Make the figure empty upstream where the weights add up to 0",
+                        offending=table.frame[index : index + 1],
+                        total=len(picked),
+                    )
+                blanks.append(len(kept))
+                results.append(None)
+                texts.append(f'IF({total_weight}=0,"",{rounded(average)})')
+            else:
                 raise DataError(
                     f"write_excel was given a weighted 'across' on tab {table.sheet!r} for column {rule['column']!r}, whose weights "
-                    f"{weight!r} add up to 0, so it would divide by zero",
+                    f"{weight!r} add up to 0, so it would divide by zero. Set 'zero_weight: blank' to leave such a cell blank",
                     offending=table.frame[index : index + 1],
                     total=len(picked),
                 )
-            results.append((matched[column].cast(pl.Float64) * weights).sum() / weights.sum())
-            texts.append(
-                f"SUMPRODUCT(({_span(other, heading)}={header})*{_span(other, column)}*{_span(other, weight)})"
-                f"/SUMIFS({_span(other, weight)},{_span(other, heading)},{header})"
-            )
         kept.append(index)
-    return kept, texts, pl.Series(results, dtype=pl.Float64)
+    figures = pl.Series(results, dtype=pl.Float64)
+    return kept, texts, figures if places is None else _spreadsheet_round(figures, places), blanks
 
 
 def _spreadsheet_round(results: pl.Series, places: int) -> pl.Series:
@@ -1094,17 +1361,32 @@ def _spreadsheet_round(results: pl.Series, places: int) -> pl.Series:
 
 
 def _refuse_other_figures(
-    table: Placement, rule: Mapping[str, Any], picked: list[int], texts: list[str], results: pl.Series, figures: pl.Series, tolerance: float
+    table: Placement,
+    rule: Mapping[str, Any],
+    picked: list[int],
+    texts: list[str],
+    results: pl.Series,
+    figures: pl.Series,
+    tolerance: float,
+    blanks: Sequence[int] = (),
 ) -> None:
-    """Refuse rows where the formula gives another figure than the flow's, or divides by zero."""
-    check = pl.DataFrame({"result": results, "figure": figures})
+    """Refuse rows where the formula gives another figure than the flow's, or divides by zero.
+
+    `blanks` are the positions of cells written blank on purpose, where an empty result and an empty
+    figure agree.
+    """
+    blank = pl.Series([position in blanks for position in range(len(results))], dtype=pl.Boolean)
+    check = pl.DataFrame({"result": results, "figure": figures, "blank": blank})
     if results.dtype == pl.String:
         wrong = check.with_row_index("__i").filter(pl.col("result").ne_missing(pl.col("figure")))
     else:
         wrong = check.with_row_index("__i").filter(
-            ~pl.col("result").is_finite().fill_null(False)
-            | pl.col("figure").is_null()
-            | ((pl.col("result") - pl.col("figure")).abs() > tolerance)
+            ~(pl.col("blank") & pl.col("result").is_null() & pl.col("figure").is_null())
+            & (
+                ~pl.col("result").is_finite().fill_null(False)
+                | pl.col("figure").is_null()
+                | ((pl.col("result") - pl.col("figure")).abs() > tolerance)
+            )
         )
     if wrong.height:
         first = wrong.row(0, named=True)

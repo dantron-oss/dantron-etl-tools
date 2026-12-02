@@ -1517,7 +1517,7 @@ class TestWriteExcelInTheCatalog:
         """
         template = WriteExcel().config_template()
 
-        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty", "text_styles", "permissions", "keep_template_tabs", "template_values_only", "pivots"}
+        assert set(template) == {"path", "sheets", "template", "overwrite", "file_name_from", "clear_matching_files", "skip_file_when_empty", "text_styles", "permissions", "keep_template_tabs", "template_values_only", "template_formula_errors", "pivots", "streaming"}
         assert template["path"].type == "string"
         assert template["path"].required is True
         assert template["path"].non_empty is True, "an empty path is a value, and not one to act on"
@@ -1534,7 +1534,8 @@ class TestWriteExcelInTheCatalog:
         assert set(entry.fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height", "template_tab", "clear",
+            "fit_min_width", "notes_width", "drop_empty_columns", "heading_labels", "heading_labels_from", "orientation", "overflow",
         }
         assert entry.fields["port"].required is True and entry.fields["port"].non_empty is True
         assert entry.fields["sheet"].required is True and entry.fields["sheet"].non_empty is True
@@ -2500,7 +2501,8 @@ class TestHowNumbersAreShownIsDeclaredAndDocumented:
         assert set(entry.fields) == {
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
-            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height",
+            "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height", "template_tab", "clear",
+            "fit_min_width", "notes_width", "drop_empty_columns", "heading_labels", "heading_labels_from", "orientation", "overflow",
         }
 
         formats = entry.fields["formats"]

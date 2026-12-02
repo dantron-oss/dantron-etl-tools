@@ -396,17 +396,28 @@ def _resolved_outputs(outputs: Ports, directory: Path) -> Ports:
     return Ports(resolved)
 
 
+def _inputs_use_scratch(inputs: Ports) -> bool:
+    """Say whether any text cell of an example's input frames holds ``{scratch}``."""
+    return any(
+        _uses_scratch(value)
+        for name in inputs.names
+        for column, dtype in inputs[name].schema.items()
+        if dtype == pl.String
+        for value in inputs[name][column].to_list()
+    )
+
+
 def _check_example(tool: Tool, template: Mapping[str, ConfigField], example: WorkedExample) -> None:
-    """Check one worked example, first opening a ``{scratch}`` directory if its settings use one.
+    """Check one worked example, first opening a ``{scratch}`` directory if its settings or inputs use one.
 
     The directory is new for each call and removed afterwards. The example is checked on a copy
     whose settings have the token replaced; the example itself still reads ``{scratch}``. An
     example that deletes the directory is refused, unless the check already failed for another
-    reason.
+    reason. Inputs count because a step can be given its paths in rows, as list_files is its patterns.
 
     Why: docs/design/core.md#the-scratch-directory
     """
-    if not _uses_scratch(example.configuration):
+    if not _uses_scratch(example.configuration) and not _inputs_use_scratch(example.inputs):
         _check_example_with_setup(tool, template, example)
         return
 

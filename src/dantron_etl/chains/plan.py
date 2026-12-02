@@ -287,7 +287,8 @@ def _check(
             f"The order of {shown} does not match what its pipelines read and write. Nothing was run.\n{lines}"
         )
 
-    read_targets = [touch.target for plan in members.values() for touch in plan.reads]
+    # A read of any file, from patterns given in rows, would leave no result at all; it is left out here.
+    read_targets = [touch.target for plan in members.values() for touch in plan.reads if not touch.target.anywhere]
     results = tuple(
         (touch.target, name)
         for name, touch in written

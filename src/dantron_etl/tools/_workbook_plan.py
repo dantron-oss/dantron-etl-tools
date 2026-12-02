@@ -9,7 +9,7 @@ Why: docs/design/tools.md#write_excel
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -18,6 +18,7 @@ import polars as pl
 from ..authoring import ConfigError, DataError, require_columns
 from ._per_value import FILE_NAME_FROM, name_key, named, split
 from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
+from ._workbook_columns import label_frames, settle_columns
 
 SHEET_NAME_FROM: Final[str] = "sheet_name_from"
 
@@ -25,12 +26,18 @@ SHEET_NAME_FROM: Final[str] = "sheet_name_from"
 @dataclass(frozen=True)
 class Tab:
     """One tab to write: its sheet entry, its name, its rows (the 'when' columns still in), and the
-    rows of each of its blocks, in the order the entry lists them."""
+    rows of each of its blocks, in the order the entry lists them.
+
+    The rows have lost the columns 'drop_empty_columns' leaves out of this file, listed by port in
+    `dropped`. `labels` holds each table's heading labels by port: column name to the text shown.
+    """
 
     entry: Mapping[str, Any]
     sheet: str
     frame: pl.DataFrame
     blocks: tuple[pl.DataFrame, ...] = ()
+    labels: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    dropped: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -44,16 +51,18 @@ class Book:
 def plan(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> list[Book]:
     """Every workbook this step writes, with its tabs. Refuses a file or tab name a workbook cannot take."""
     column = config.get(FILE_NAME_FROM)
+    books: list[tuple[str, dict[str, pl.DataFrame], str | None]]
     if column is None:
-        books = [(config["path"], {port: frames[port] for port in table_ports(config)})]
+        books = [(config["path"], {port: frames[port] for port in table_ports(config)}, None)]
     else:
-        books = _per_file(config, frames, column)
+        books = list(_per_file(config, frames, column))
     planned = []
-    for path, rows in books:
+    for path, rows, value in books:
+        labels = label_frames(config, frames, column, value)
         tabs: list[Tab] = []
         for entry in config["sheets"]:
             blocks = tuple(rows[block["port"]] for block in entry.get("blocks") or ())
-            tabs.extend(_tabs_of(entry, rows[entry["port"]], path, blocks))
+            tabs.extend(settle_columns(tab, path, labels) for tab in _tabs_of(entry, rows[entry["port"]], path, blocks))
         _refuse_tabs_of_one_name(path, tabs)
         planned.append(Book(path, tuple(tabs)))
     return planned
@@ -68,8 +77,8 @@ def table_ports(config: Mapping[str, Any]) -> list[str]:
     return ports
 
 
-def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], column: str) -> list[tuple[str, dict[str, pl.DataFrame]]]:
-    """Each value of 'file_name_from' across every port, with each port's rows for it.
+def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], column: str) -> list[tuple[str, dict[str, pl.DataFrame], str]]:
+    """Each value of 'file_name_from' across every port, with its file and each port's rows for it.
 
     The values come in the order they first appear, port by port. A port with no row for a value
     gives that workbook's tab no rows.
@@ -97,7 +106,7 @@ def _per_file(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], col
         for port in table_ports(config):
             found = [part for part_value, _, part in split_ports[port] if part_value == value]
             rows[port] = found[0] if found else frames[port].drop(column).head(0)
-        books.append((named(path, value), rows))
+        books.append((named(path, value), rows, value))
     return books
 
 

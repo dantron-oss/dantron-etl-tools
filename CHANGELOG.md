@@ -7,6 +7,77 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-02
+
+What the writers still lacked to lay out every invoice, statement and workbook without a script:
+filling partners' templates in place, empty columns and blocks left out per file, heading labels,
+large tabs streamed, and more. Two changes can affect an existing flow: see Changed.
+
+### Added
+
+- **Fill a template tab in place.** `template_tab: fill` keeps a template tab's own cells, styles,
+  pictures, formulas and dropdowns, and writes the rows into it at `at`. `clear` empties last run's
+  values first, keeping their styles. Anything the tab holds that would be lost on saving, or a
+  written cell landing on a formula, a merged range, a table or a pivot, is refused by name.
+- **Formulas can read a template cell.** A `refs` entry may give `template_cell: "'Ledger'!L2"`.
+  The formula reads that cell and is checked against the figure the template saved there.
+- **Keep or blank a template's formula errors.** `template_formula_errors: keep | blank` lets
+  `template_values_only` write a saved #N/A as an error, or leave the cell empty, and the run says
+  how many on which tabs. Left out, it still refuses.
+- **Empty columns left out per file.** `drop_empty_columns` on a write_excel table, or a write_pdf
+  table block, leaves out a listed column, or every column of a listed type, that is empty in that
+  workbook, tab or document. A partner with figures for one quarter gets one quarter column. A
+  formula reading a left-out column is refused before anything is written.
+- **Empty blocks left out.** `omit_when_empty: true` on a write_excel block leaves it out where its
+  port has no rows. Later blocks move up or across.
+- **Heading labels.** `heading_labels` and `heading_labels_from` change the text of a heading cell,
+  in write_excel and write_pdf. The column keeps its name for every rule and formula. A labels port
+  is split per file when it carries the `file_name_from` column.
+- **Blocks side by side.** `columns_after_previous: N` puts a block N blank columns to the right of
+  the table before it, on the same heading row.
+- **Turned tables.** `orientation: columns` writes the column names down the first column and each
+  row in the next column along.
+- **A large tab is written a slice of rows at a time.** `write_excel` takes `streaming: true`.
+  Memory stays flat however many rows there are, and the workbook holds the same cells as without
+  it. What it cannot write the same way is refused with it, naming the setting.
+- **Rows past a tab's limit go on to new tabs.** With streaming, `overflow: {sheet: "Ledger *",
+  start: 2}` puts rows past the 1,048,575 a tab holds on `Ledger 2`, `Ledger 3` and so on, each
+  repeating the headings.
+- **Text in formulas.** A `value` formula may use `len`, `left`, `right` and `concat`, written LEN,
+  LEFT, RIGHT and &, and checked against the flow's figure. Text a spreadsheet would count or read
+  differently is refused.
+- **A blank weighted average.** `across` takes `zero_weight: blank`: a cell whose weights add up to
+  0 is written `=IF(...=0,"",...)` and shows blank. The flow's figure there must be empty.
+- **A live total under a table.** `sum_of: {port, column}` writes `=SUM` over a whole column of
+  another table in the workbook, or 0 when it has no rows. The flow works out the total; the cell
+  shows where it comes from.
+- **Columns beside a table.** `table: {exclude_columns: [...]}` writes the right-most columns
+  outside the spreadsheet table, such as a check column.
+- **Smaller write_excel layout options.** `fit_min_width`, `notes_width`, `row_height` in a text
+  style, `header: {height}`, and a header band's own `style` with `fill_unbanded`.
+- **write_pdf look and empty runs.** `blank_headings`, `heading_style`, `title_style`,
+  `widths_fit: shrink` (narrow stated widths to fit the page instead of refusing), `logo_width` and
+  `logo_height`. With `file_name_from` and no rows, `allow_empty: true` writes no PDF and hands on
+  one `skipped` row.
+- **Grid columns in calendar order.** `cross_tab` takes `names_order_from`, a column whose value
+  sets the order of the new columns, so `Jan 2026, Feb 2026, Mar 2026` no longer come out in text
+  order. Each label must have exactly one order value.
+- **List the files a table of patterns names.** `list_files` takes `patterns_from`, an input port
+  with one pattern per row; the row's other columns follow each file. Patterns that matched nothing
+  come out on a new `unmatched` port and the run goes on.
+- **Empty folders in a bundle.** A `package_files` row with no path and a `folder` makes that
+  folder, empty, in the bundle and the zip.
+- **One real run of a chain at a time.** A second real run of a chain with the same values is
+  refused, naming who started the first and when. A lock left by a killed run on the same computer
+  is cleared by the next run.
+
+### Changed
+
+- **`**` in a list_files pattern now crosses folders.** A pattern that already held `**` lists
+  more files than before. read_csv and read_excel patterns are unchanged.
+- **A ref no longer needs `where` in the pipeline file's shape**, since a `template_cell` ref has
+  none. A ref with neither is still refused.
+
 ## [0.17.0] - 2026-12-01
 
 A template's pivot tables follow the rows written and are worked out again on opening. A flow
@@ -806,7 +877,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.14.2...v0.15.0

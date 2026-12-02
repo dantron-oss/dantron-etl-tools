@@ -16,11 +16,12 @@ from ._file_access import write_file
 
 
 @contextmanager
-def opened_once(path: str, template: str | None) -> Iterator[Any]:
+def opened_once(path: str, template: str | None, *, rich_text: bool = False) -> Iterator[Any]:
     """Open the workbook every tab is written into: the template, or a new one. Always closed.
 
     The file already at `path` is never read. openpyxl is imported here, and named if missing, so
-    importing the package does not load it.
+    importing the package does not load it. With `rich_text`, text in several fonts in one cell keeps
+    its fonts, as a tab filled in place needs.
     """
     try:
         import openpyxl
@@ -31,7 +32,7 @@ def opened_once(path: str, template: str | None) -> Iterator[Any]:
         ) from error
 
     if template is not None:
-        book = openpyxl.load_workbook(template)
+        book = openpyxl.load_workbook(template, rich_text=rich_text)
     else:
         book = openpyxl.Workbook()
         # A new workbook arrives with one empty tab nobody asked for.
@@ -59,12 +60,21 @@ def kept_tabs(template_names: Sequence[str], keep: Sequence[str] | None, written
     return [name for name in template_names if name not in written and (keep is None or name in keep)]
 
 
-def stored_results(template: str, tabs: Sequence[str]) -> dict[str, dict[str, Any]]:
+class SavedError(str):
+    """An error a spreadsheet saved as a formula's result, such as #N/A, to be written as an error value."""
+
+
+#: What 'template_formula_errors' does with a formula whose saved result is an error.
+REFUSE, KEEP, BLANK = "refuse", "keep", "blank"
+
+
+def stored_results(template: str, tabs: Sequence[str], errors: str = REFUSE) -> dict[str, dict[str, Any]]:
     """Each formula cell on `tabs` of the template, with the result a spreadsheet last saved in it.
 
-    A formula with no saved result (the template was never opened and saved in a spreadsheet), or
-    whose result is an error such as #N/A, is refused, naming the tab and cell: writing it as a value
-    would freeze a blank or an error into the file.
+    A formula with no saved result (the template was never opened and saved in a spreadsheet) is
+    refused, naming the tab and cell: writing it as a value would freeze a blank into the file. A
+    result that is an error, such as #N/A, is refused too, unless `errors` is 'keep', which gives it
+    as a SavedError, or 'blank', which gives None.
     """
     import openpyxl
 
@@ -78,12 +88,16 @@ def stored_results(template: str, tabs: Sequence[str]) -> dict[str, dict[str, An
                     if cell.data_type != "f":
                         continue
                     saved = results[tab][cell.coordinate]
+                    if saved.value is not None and saved.data_type == "e" and errors != REFUSE:
+                        found.setdefault(tab, {})[cell.coordinate] = SavedError(saved.value) if errors == KEEP else None
+                        continue
                     if saved.value is None or saved.data_type == "e":
                         what = "no saved result" if saved.value is None else f"the error {saved.value}"
                         raise DataError(
                             f"write_excel was given 'template_values_only', but cell {cell.coordinate} on template tab "
                             f"{tab!r} holds a formula with {what}; open the template in a spreadsheet, check that cell, "
-                            f"and save it, so each formula keeps its result",
+                            f"and save it, so each formula keeps its result"
+                            + ("" if saved.value is None else "; or set 'template_formula_errors' to keep or blank it"),
                             offending=None,
                             total=0,
                         )
@@ -119,7 +133,7 @@ def save_stable(
     book.save(buffer)
     stable = io.BytesIO()
     with zipfile.ZipFile(buffer) as saved, zipfile.ZipFile(stable, "w", zipfile.ZIP_DEFLATED) as out:
-        parts = _sheet_parts(saved) if saved_values else {}
+        parts = sheet_parts(saved) if saved_values else {}
         for item in saved.infolist():
             data = saved.read(item.filename)
             for sheet, values in (saved_values or {}).items():
@@ -134,7 +148,7 @@ def save_stable(
     write_file(path, stable.getvalue(), access or {})
 
 
-def _sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:
+def sheet_parts(saved: zipfile.ZipFile) -> dict[str, str]:
     """Each tab's name, and the part of the zip file that holds it."""
     from xml.etree import ElementTree
 
@@ -216,13 +230,14 @@ def empty_tab(book: Any, sheet: str, *, replace: bool) -> Any:
     return book.create_sheet(sheet, where)
 
 
-def refuse_names_in_use(book: Any, tabs: Sequence[tuple[str, str | None]]) -> None:
+def refuse_names_in_use(book: Any, tabs: Sequence[tuple[str, str | None]], filled: frozenset[str] = frozenset()) -> None:
     """Refuse a table name already used on a tab this step leaves alone, or as a defined name.
 
     `tabs` holds each tab this step writes and its table's name, or None. A tab this step writes is
-    remade, so its old table names are free again.
+    remade, so its old table names are free again; a tab in `filled` is filled in place, so its
+    tables stay, and their names stay in use.
     """
-    written = {sheet for sheet, _ in tabs}
+    written = {sheet for sheet, _ in tabs} - filled
     in_use: dict[str, str] = {}
     for worksheet in book.worksheets:
         if worksheet.title in written:

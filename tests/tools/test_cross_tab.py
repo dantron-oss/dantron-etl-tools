@@ -477,8 +477,8 @@ class TestAnEmptyCellIsNull:
         assert result["rows"].filter(pl.col("code") == "c")["p3"].to_list() == [None]
 
     def test_the_configuration_offers_no_way_to_fill_an_empty_cell(self) -> None:
-        """Six fields, and none of them is a fill. 'fraction' is read only by 'quantile'; 'names' lists
-        the columns, whose empty cells stay null.
+        """Seven fields, and none of them is a fill. 'fraction' is read only by 'quantile'; 'names' lists
+        the columns and 'names_order_from' orders them; their empty cells stay null.
 
         This is the assertion that makes the ruling stick. A ``fill`` field would be a one-line
         addition with a plausible reason behind it, and the reason it is refused -- that the cell is
@@ -487,7 +487,7 @@ class TestAnEmptyCellIsNull:
         """
         template = CrossTab().config_template()
 
-        assert set(template) == {"by", "names_from", "values_from", "function", "fraction", "names"}
+        assert set(template) == {"by", "names_from", "values_from", "function", "fraction", "names", "names_order_from"}
         assert expression_fields(template) == (), "every field here names a column; none computes one"
 
 

@@ -222,6 +222,37 @@ Only the latest run of each pipeline is kept, so a later run of one pipeline on 
 run the chain linked to. The chain's record keeps its own summary, and its page says when a
 pipeline's saved run has been replaced since.
 
+### One real run at a time
+
+**Decided.** A real run of a chain takes a lock file before its first pipeline starts and removes it
+in a `finally`, so it goes whether the run finished, failed or was interrupted. The file is
+`<runs folder>/<chain>.chain/<chain>-<hash of the values>.lock`, made with `O_CREAT | O_EXCL` so of
+two runs starting together only one gets it. It holds the process number, the computer, the user and
+the start time in UTC. A second run with the same values is refused by name.
+
+**Why per values, not per chain.** Two runs of the same chain for the same week write the same files,
+and whichever ends last wins: a mix of two runs. Two runs for different weeks write different files,
+so they may go side by side. Where both write one table, the order check already makes that a
+matter for the chain file, not the lock.
+
+**A lock left behind.** On the same computer, the library asks whether the process is still there
+(`os.kill(pid, 0)` on Linux and macOS; on Windows `OpenProcess` and `GetExitCodeProcess`, never
+`os.kill`, whose signal 0 there is Ctrl+C). Gone, the lock is cleared and the run says so. Cannot be
+told, the lock is kept and the run refused. From another computer it is never cleared: this one
+cannot see that computer's processes, and a lock wrongly cleared is two runs writing the same files.
+The refusal names the file to delete.
+
+**Rejected.** Locking a preview: a chain is only ever run for real; without `--write` it is only
+checked. Locking `run_member`: a scheduler running each pipeline as its own task owns the order and
+its own limits on running twice.
+
+**A list of files whose patterns come in rows.** A `list_files` step with `patterns_from` reads
+patterns made in the flow, so what it lists is not known before it runs. It is taken to read any
+file, and so must run after every pipeline in the chain that writes one. Refusing such a pipeline
+outright would leave a supported setting unusable in a chain; treating it as reading nothing would
+miss a hand-off and let it list files mid-write. A file it may read still shows among the chain's
+results.
+
 ## Prefect
 
 **Decided.** The library never imports Prefect. A test already enforces this
