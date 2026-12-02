@@ -83,8 +83,10 @@ from ._workbook_file import (
     SavedError,
     empty_tab,
     kept_tabs,
+    load_template,
     opened_once,
     refuse_names_in_use,
+    refuse_replacing,
     save_stable,
     stored_results,
     template_tabs,
@@ -651,6 +653,8 @@ class WriteExcel:
                 "The whole template is read into memory and written out again, not copied byte for "
                 "byte. Pivot tables, charts, named ranges and the values behind a pivot's filter "
                 "dropdowns come through.",
+                "The rows a pivot table keeps from its last refresh are the exception: they are never "
+                "read, and are copied into the written workbook byte for byte.",
                 "One thing is known to be lost: a pivot cache's extension block, where a slicer link "
                 "and newer formatting options live. A slicer can come back disconnected.",
                 "Write one workbook and open it before using a template you could not rebuild.",
@@ -1250,36 +1254,50 @@ def _validate_inputs(inputs: Ports, config: Mapping[str, Any]) -> None:
 def _execute(inputs: Ports, config: Mapping[str, Any]) -> Ports:
     """WriteExcel.execute, with any template already on this computer."""
     books = plan(config, {port: inputs[port] for port in _ports(config)})
+    opened = None
     if config.get(FILE_NAME_FROM) is not None:
-        with opened_once(config["path"], config["template"]) as book:
+        if config["template"] is not None:
+            # Asked of the template before any file is removed or written. The template opened to ask
+            # is the one the first workbook is then written into, so it is not read a second time.
+            first = next((planned for planned in books if not _skipped(config, planned)), None)
+            opened = load_template(config["template"], rich_text=first is not None and bool(_filled(first.tabs)))
             every_tab = [tab for planned in books for tab in planned.tabs]
-            refuse_names_in_use(book, _named_tabs(every_tab), _filled(every_tab))
+            refuse_names_in_use(opened, _named_tabs(every_tab), _filled(every_tab))
             for sheet in dict.fromkeys(tab.sheet for tab in every_tab if not is_fill(tab.entry)):
-                empty_tab(book, sheet, replace=config["overwrite"])
+                refuse_replacing(opened, sheet, replace=config["overwrite"])
         if config[CLEAR_MATCHING_FILES]:
             clear(config["path"], config, "write_excel")
     files: list[tuple[str, str]] = []
     notes: dict[str, None] = {}
-    for planned in books:
-        if _skipped(config, planned):
-            # Not written this run, so last run's file must not stand in for it.
-            if config.get(FILE_NAME_FROM) is None and is_remote(planned.path):
-                if stored_size("write_excel", "path", planned.path, config) is not None:
-                    remove_if_there("write_excel", planned.path, config)
+    with _shared_view(config) as shared:
+        for planned in books:
+            if _skipped(config, planned):
+                # Not written this run, so last run's file must not stand in for it.
+                if config.get(FILE_NAME_FROM) is None and is_remote(planned.path):
+                    if stored_size("write_excel", "path", planned.path, config) is not None:
+                        remove_if_there("write_excel", planned.path, config)
+                        files.append((planned.path, REMOVED))
+                        continue
+                elif config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
+                    Path(planned.path).unlink()
                     files.append((planned.path, REMOVED))
                     continue
-            elif config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
-                Path(planned.path).unlink()
-                files.append((planned.path, REMOVED))
+                files.append((planned.path, SKIPPED))
                 continue
-            files.append((planned.path, SKIPPED))
-            continue
-        errors, dropped = _write_workbook(config, planned, inputs)
-        if errors:
-            notes[_errors_note(config["template_formula_errors"], errors)] = None
-        notes.update(dict.fromkeys(dropped))
-        files.append((planned.path, WRITTEN))
+            errors, dropped = _write_workbook(config, planned, inputs, shared, opened)
+            opened = None
+            if errors:
+                notes[_errors_note(config["template_formula_errors"], errors)] = None
+            notes.update(dict.fromkeys(dropped))
+            files.append((planned.path, WRITTEN))
     return Ports({WRITTEN_PORT: receipt(files)}, notes=list(notes))
+
+
+def _shared_view(config: Mapping[str, Any]) -> AbstractContextManager[TemplateView | None]:
+    """The template, for the values a spreadsheet last saved in it: read once, when first asked, for every workbook a step writes."""
+    if config["template"] is None:
+        return nullcontext(None)
+    return template_view(config["template"])
 
 
 def _dropped_notes(config: Mapping[str, Any], book: Book, view: TemplateView | None) -> list[str]:
@@ -1302,13 +1320,12 @@ def _validate_book(
     """Refuse what one workbook cannot hold: its pivots, its template's formulas, its tabs, rows and formulas."""
     check_pivots(config, sources, {tab.sheet: _pivot_columns(tab) for tab in book.tabs})
     refuse_date_headings_under_pivots([source.sheet for source in sources if source.sheet is not None], {tab.sheet: tab.entry for tab in book.tabs})
-    figures = _checked_template(config, book, view, sources) if view is not None else {}
+    figures = _checked_template(config, book, view, sources) if view is not None and _asks_of_template(config) else {}
     written = frozenset(tab.sheet for tab in book.tabs)
-    if config["template_values_only"] and written not in checked:
+    if config["template_values_only"] and view is not None and written not in checked:
         # Refused here, before any workbook is written, not part way through the run.
-        stored_results(
-            config["template"], kept_tabs(template_tabs(config["template"]), config.get("keep_template_tabs"), set(written)), config["template_formula_errors"]
-        )
+        kept = kept_tabs(view.book.sheetnames, config.get("keep_template_tabs"), set(written))
+        stored_results(view.book, view.values, kept, config["template_formula_errors"])
         checked.add(written)
     _refuse_empty_tabs(config, book)
     for tab in book.tabs:
@@ -1717,9 +1734,13 @@ def _how_to_fit_a_cell(name: str, too_long: pl.Series) -> str:
     return f"Round it with round([{name}], {places}) in a formula step before this one, {as_text}"
 
 
-def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> tuple[dict[str, int], list[str]]:
+def _write_workbook(
+    config: Mapping[str, Any], book: Book, inputs: Ports, shared: TemplateView | None = None, opened: Any = None
+) -> tuple[dict[str, int], list[str]]:
     """Build one workbook from the template, or from nothing, write every tab, and save it to its path.
 
+    `shared` gives the template's saved values, read once for every workbook of the step. `opened` is
+    the template already opened for this workbook and not yet changed, or None to open it here.
     Returns, by template tab, how many formula errors 'template_formula_errors' kept or blanked, and a
     note for each filled tab that loses what 'accept_template_losses' allows."""
     if config.get(STREAMING):
@@ -1729,14 +1750,17 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> tup
     saved_values: dict[str, dict[str, Any]] = {}
     errors: dict[str, int] = {}
     filled = _filled(book.tabs)
-    with opened_once(book.path, config["template"], rich_text=bool(filled)) as workbook:
+    with opened_once(book.path, config["template"], rich_text=bool(filled), opened=opened) as workbook:
+        template_names = list(workbook.sheetnames) if config["template"] is not None else []
+        written = {tab.sheet for tab in book.tabs}
+        kept = kept_tabs(template_names, config.get("keep_template_tabs"), written)
         # Checked on the template just opened, before a cell of it changes, so it is read from the file once.
         # Why: docs/design/tools.md#filling-a-template-tab
-        with _template_view(config, workbook) as view:
-            figures = _checked_template(config, book, view, ()) if view is not None else {}
+        with _template_view(config, workbook, shared) as view:
+            figures = _checked_template(config, book, view, ()) if view is not None and _asks_of_template(config) else {}
             dropped = _dropped_notes(config, book, view)
+            results = stored_results(view.book, view.values, kept, config["template_formula_errors"]) if view is not None and config["template_values_only"] else {}
         formulas = _formulas_of(book, inputs, figures, streamed=lambda tab: is_streamed(config, tab.entry))
-        template_names = list(workbook.sheetnames) if config["template"] is not None else []
         refuse_names_in_use(workbook, _named_tabs(book.tabs), filled)
         firsts = []
         # Why: docs/design/tools.md#one-long-tab-streamed-beside-tabs-built-in-memory
@@ -1764,14 +1788,12 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> tup
                 saved_values.setdefault(tab.sheet, {})[cell.coordinate] = formula.figure
             if tab.entry.get("first"):
                 firsts.append(worksheet)
-        written = {tab.sheet for tab in book.tabs}
-        kept = kept_tabs(template_names, config.get("keep_template_tabs"), written)
         for name in template_names:
             if name not in written and name not in kept:
                 workbook.remove(workbook[name])
         if config["template_values_only"]:
-            for name, results in stored_results(config["template"], kept, config["template_formula_errors"]).items():
-                for coordinate, value in results.items():
+            for name, found in results.items():
+                for coordinate, value in found.items():
                     cell = workbook[name][coordinate]
                     # A formula that gave empty text is written as an empty cell. It is not an error.
                     cell.value = None if value == EMPTY_TEXT else value
@@ -1805,14 +1827,20 @@ def _filled(tabs: Sequence[Tab]) -> frozenset[str]:
     return frozenset(tab.sheet for tab in tabs if is_fill(tab.entry))
 
 
-def _template_view(config: Mapping[str, Any], book: Any = None) -> AbstractContextManager[TemplateView | None]:
-    """The template, read for the checks, when a tab fills it in place or a ref names one of its cells; else None.
+def _template_view(config: Mapping[str, Any], book: Any = None, shared: TemplateView | None = None) -> AbstractContextManager[TemplateView | None]:
+    """The template, read for the checks and for 'template_values_only', when a setting asks about it; else None.
 
-    `book` is the template already open and not yet changed, read instead of opening the file again."""
+    `book` is the template already open and not yet changed, read instead of opening the file again.
+    `shared` lends the template's saved values, read once for every workbook of a step."""
     template = config["template"]
-    if template is None or not (_filled_entries(config) or template_cell_refs(_table_specs(config))):
+    if template is None or not (_asks_of_template(config) or config["template_values_only"]):
         return nullcontext(None)
-    return template_view(template, book)
+    return template_view(template, book, shared)
+
+
+def _asks_of_template(config: Mapping[str, Any]) -> bool:
+    """Whether a check reads the template's cells: a tab fills it in place, or a ref names one of its cells."""
+    return bool(_filled_entries(config) or template_cell_refs(_table_specs(config)))
 
 
 def _filled_entries(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:

@@ -600,6 +600,7 @@ More on some settings:
 - 'template_formula_errors' says what 'template_values_only' does with a formula whose saved result is an error: 'refuse' (left out) stops the run, 'keep' writes the error, such as #N/A, as the cell's value, and 'blank' leaves the cell empty. The run's note says how many, on which tabs.
 - A template tab that is replaced keeps its place among the other tabs.
 - The whole template is read into memory and written out again, not copied byte for byte. Pivot tables, charts, named ranges and the values behind a pivot's filter dropdowns come through.
+- The rows a pivot table keeps from its last refresh are the exception: they are never read, and are copied into the written workbook byte for byte.
 - One thing is known to be lost: a pivot cache's extension block, where a slicer link and newer formatting options live. A slicer can come back disconnected.
 - Write one workbook and open it before using a template you could not rebuild.
 - Formulas on a template tab come through, but their stored results are cleared. A spreadsheet recalculates when it opens the file, so a person sees the right figures.
