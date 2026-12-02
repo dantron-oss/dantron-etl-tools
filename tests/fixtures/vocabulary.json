@@ -1696,6 +1696,15 @@
           "required": false,
           "type": "string"
         },
+        "manifest_to": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "overwrite": {
           "default": false,
           "enum": null,

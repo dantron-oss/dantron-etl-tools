@@ -580,9 +580,9 @@ class GetApi:
                 "The 'land_to' folder is made when the folder it goes in exists. With make_folders: true, every "
                 "missing folder above it is made too, once every answer has come back, just before the first is saved.",
                 OWNER_ONLY_NOTE,
-                "permissions: owner_only is used only with 'land_to'. The folder it makes is the owner's alone too. "
-                "A folder already there keeps its permissions, and so do folders make_folders makes above it; the "
-                "landed answers, landing.json and the manifest are the owner's alone either way. It is refused "
+                "permissions: owner_only is used only with 'land_to'. Every folder the step makes is the owner's "
+                "alone too, the ones make_folders makes above it included. A folder already there keeps its "
+                "permissions; the landed answers, landing.json and the manifest are the owner's alone either way. It is refused "
                 "with an 's3://' land_to, where the bucket's policy decides.",
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "

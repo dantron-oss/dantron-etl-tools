@@ -3,7 +3,8 @@
 The rules pinned here, each with its mirror:
 
 - get_api's 'land_to' is a write of every file in its folder, and 'replay_from' a read of them;
-  get_api with neither touches nothing. land_files' 'folder' is a write of every file in it.
+  get_api with neither touches nothing. land_files' 'folder' is a write of every file in it, and its
+  'manifest_to' a write of that one file; without manifest_to, the folder is all it writes.
 - A pipeline that replays a landing, or reads a file or pattern inside a landed folder (read_json of
   the manifest, list_files of the files), is a hand-off from the pipeline that lands: run after it,
   the chain passes; run before it, or beside it, the chain is refused naming both pipelines.
@@ -31,10 +32,10 @@ def get_api(step: str, **config: Any) -> list[dict[str, Any]]:
     ]
 
 
-def land_files(folder: str) -> list[dict[str, Any]]:
+def land_files(folder: str, **config: Any) -> list[dict[str, Any]]:
     return [
         {"id": "list", "tool": "list_files", "config": {"paths_matching": "inbox/*.csv"}},
-        {"id": "land", "tool": "land_files", "config": {"folder": folder}, "inputs": {"files": "list.rows"}},
+        {"id": "land", "tool": "land_files", "config": {"folder": folder, **config}, "inputs": {"files": "list.rows"}},
     ]
 
 
@@ -76,6 +77,11 @@ class TestWhatAStepTouches:
         assert [(touch.step, touch.target.shown) for touch in written] == [("land", "landed/files/*")]
         assert [touch.step for touch in reads] == ["list"] and unknown == ()
 
+    def test_land_files_manifest_to_is_one_more_file_it_writes(self, in_project: Path) -> None:
+        steps = land_files("delivery", manifest_to="records/delivery.json")
+        _, written, _ = touches(load_pipeline({"name": "p", "steps": steps}), in_project)
+        assert [(touch.step, touch.target.shown) for touch in written] == [("land", "delivery/*"), ("land", "records/delivery.json")]
+
     def test_an_s3_landing_folder_is_matched_as_written(self, in_project: Path) -> None:
         _, written, _ = touches(load_pipeline({"name": "p", "steps": land_files("s3://example-bucket/landed")}), in_project)
         assert [touch.target.shown for touch in written] == ["s3://example-bucket/landed/*"]
@@ -105,6 +111,7 @@ CASES = {
         ],
     ),
     "s3": (land_files("s3://example-bucket/landed"), read_json("s3://example-bucket/landed/manifest.json")),
+    "manifest_to": (land_files("delivery", manifest_to="records/delivery.json"), read_json("records/delivery.json")),
 }
 
 

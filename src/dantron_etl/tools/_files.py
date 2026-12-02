@@ -87,16 +87,6 @@ def refuse_a_file_in_the_way(tool: str, field: str, value: str, folder: Path) ->
             )
 
 
-def make_output_folder(path: str, config: Mapping[str, object]) -> None:
-    """Make the folder ``path`` goes in, and any folder above it, when the step says 'make_folders'.
-
-    Called just before a file is written, so a step refused for any reason leaves no folder behind.
-    An address in storage needs no folder, so nothing is made for it.
-    """
-    if config.get(MAKE_FOLDERS) and not is_remote(path):
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-
-
 def refuse_to_overwrite(tool: str, path: str, field: str, allowed: bool) -> None:
     """Refuse a file already at ``path`` unless the step says, in ``field``, that it may be replaced.
 

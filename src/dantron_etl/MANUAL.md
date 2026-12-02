@@ -309,8 +309,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   step its own with `manifest: files.json`. Not a script that copies the files, whose copy no step
   records. Landed files hold the source's data: `permissions: owner_only`, on `land_files` and on
   get_api with `land_to`, makes the landing folder the step makes the owner's alone (0700) and
-  every file it lands, the manifest and `landing.json` too (0600). A folder already there keeps its
-  permissions, and so do folders `make_folders` makes above it. Refused on Windows and for `s3://`.
+  every file it lands, the manifest and `landing.json` too (0600). Every folder the step makes is
+  the owner's alone, the ones `make_folders` makes above it included; a folder already there keeps
+  its permissions. The writers and `package_files` do the same. Refused on Windows and for `s3://`.
+  To put files into a folder with nothing else added, such as a report into a delivery folder, give
+  `manifest_to: <path>.json`: the manifest is written there instead, with the same content.
 - **Rows sent to a web API** (new invoices to add, records to update in another system) — `post_api`
   to add, `put_api` to replace what is at an address such as `invoices/{invoice_id}`, filled from
   each row. Alteryx's Download tool for a POST or a PUT. One request per row, or one for all of
@@ -1468,7 +1471,7 @@ pipelines:
 - **A `list_files` step with `patterns_from`** is taken to read any file, so its pipeline must run
   after every pipeline in the chain that writes a file.
 - **A landing folder is a hand-off.** get_api's `land_to` and land_files' `folder` write every file
-  in the folder. get_api's `replay_from` reads every file in it, and so does a read of a file or a
+  in the folder, and land_files' `manifest_to` writes that one file too. get_api's `replay_from` reads every file in it, and so does a read of a file or a
   pattern inside it, such as `read_json` of its manifest. The pipeline that replays or reads must
   run after the one that lands.
 - **`max_parallel`** (default 2) is how many pipelines run at the same moment. It never changes a

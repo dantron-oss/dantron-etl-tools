@@ -90,5 +90,5 @@ def test_every_file_reading_and_writing_tool_marks_its_path_fields() -> None:
         "package_files": ["folder"],
         "write_pdf": ["logo", "path"],
         "get_api": ["land_to", "replay_from"],
-        "land_files": ["folder"],
+        "land_files": ["folder", "manifest_to"],
     }
