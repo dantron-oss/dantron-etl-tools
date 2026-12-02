@@ -105,7 +105,7 @@ from ._workbook_columns import (
     validate_columns,
     without_dropped,
 )
-from ._workbook_plan import SHEET_NAME_FROM, Book, Tab, plan
+from ._workbook_plan import SHEET_NAME_FROM, SHEET_NAME_FROM_PORT, Book, Tab, plan
 from ._workbook_stream import (
     OVERFLOW,
     STREAMING,
@@ -158,7 +158,14 @@ class WriteExcel:
         entries = config.get("sheets")
         if not isinstance(entries, list):
             return ()
-        return tuple(port for entry in entries if isinstance(entry, dict) for port in _ports_named(entry))
+        ports = [port for entry in entries if isinstance(entry, dict) for port in _ports_named(entry)]
+        # A port of tab names may serve several tabs, and may also be a table's own port.
+        for entry in entries:
+            source = entry.get(SHEET_NAME_FROM_PORT) if isinstance(entry, dict) else None
+            port = source.get("port") if isinstance(source, dict) else None
+            if isinstance(port, str) and port and port not in ports:
+                ports.append(port)
+        return tuple(ports)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
@@ -245,6 +252,15 @@ class WriteExcel:
                             description="Write one tab per value of this column: each value takes the place "
                             "of the '*' in 'sheet'. The column is not written.",
                             non_empty=True,
+                        ),
+                        SHEET_NAME_FROM_PORT: ConfigField(
+                            type="object",
+                            description="Take the tab's name from another port, so the tab is named even in a "
+                            "run where its own port has no rows: one value takes the place of the '*' in 'sheet'.",
+                            fields={
+                                "port": ConfigField(type="string", description="The port holding the name.", required=True, non_empty=True),
+                                "column": ConfigField(type="string", description="Its text column holding the name.", required=True, non_empty=True),
+                            },
                         ),
                         "allow_empty": ConfigField(
                             type="boolean",
@@ -691,6 +707,11 @@ class WriteExcel:
                 "A value that cannot name a tab is refused before anything is written: a blank, a "
                 "character a tab name cannot hold, a name over 31 characters, or two names that "
                 "differ only in capitals, which a workbook takes as one.",
+                "'sheet_name_from_port' names one tab from another port: {port: labels, column: month} with "
+                "sheet 'Billed in *' gives 'Billed in Nov'. The tab is named even in a run where its own port has "
+                "no rows, so with allow_empty it is written with headings only, never left out. The port must "
+                "give exactly one name; with file_name_from, a port carrying that column gives each workbook "
+                "its own. One port may name several tabs.",
                 "'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a "
                 "reader sees where a figure comes from. The flow still works out every figure.",
                 "A formula rule is of one kind. The commonest: 'value' is a formula over the same row in the "
@@ -892,7 +913,19 @@ class WriteExcel:
         ports: set[str] = set()
         for entry in config["sheets"]:
             port, sheet = entry["port"], entry["sheet"]
-            if entry.get(SHEET_NAME_FROM) is not None:
+            if entry.get(SHEET_NAME_FROM) is not None and entry.get(SHEET_NAME_FROM_PORT) is not None:
+                raise ConfigError(
+                    f"write_excel was given both '{SHEET_NAME_FROM}' and '{SHEET_NAME_FROM_PORT}' on tab {sheet!r}; a tab "
+                    f"takes its name from one of them. Keep one."
+                )
+            if entry.get(SHEET_NAME_FROM_PORT) is not None:
+                if sheet.count("*") != 1:
+                    raise ConfigError(
+                        f"write_excel was given '{SHEET_NAME_FROM_PORT}' on tab {sheet!r}; its 'sheet' must hold one '*', "
+                        f"which the name from port {entry[SHEET_NAME_FROM_PORT]['port']!r} takes the place of, such as 'Billed in *'"
+                    )
+                validate_tab_name(sheet.replace("*", ""))
+            elif entry.get(SHEET_NAME_FROM) is not None:
                 if sheet.count("*") != 1:
                     raise ConfigError(
                         f"write_excel was given '{SHEET_NAME_FROM}' on tab {sheet!r}; its 'sheet' must hold one '*', "
@@ -1195,8 +1228,8 @@ def _ports_named(entry: Mapping[str, Any]) -> list[str]:
 
 
 def _ports(config: Mapping[str, Any]) -> list[str]:
-    """Every port the step reads."""
-    return [port for entry in config["sheets"] for port in _ports_named(entry)]
+    """Every port the step reads, tab-name ports included."""
+    return list(WriteExcel().input_ports_for(config))
 
 
 def _table_specs(config: Mapping[str, Any]) -> list[Mapping[str, Any]]:

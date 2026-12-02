@@ -21,6 +21,7 @@ from ._spreadsheet import FORBIDDEN_SHEET_CHARACTERS, MAX_SHEET_NAME_LENGTH
 from ._workbook_columns import label_frames, settle_columns
 
 SHEET_NAME_FROM: Final[str] = "sheet_name_from"
+SHEET_NAME_FROM_PORT: Final[str] = "sheet_name_from_port"
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,10 @@ def plan(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame]) -> list[
         tabs: list[Tab] = []
         for entry in config["sheets"]:
             blocks = tuple(rows[block["port"]] for block in entry.get("blocks") or ())
+            if entry.get(SHEET_NAME_FROM_PORT) is not None:
+                sheet = _name_from_port(entry, frames, column, value, path)
+                tabs.append(settle_columns(Tab(entry, sheet, rows[entry["port"]], blocks), path, labels))
+                continue
             tabs.extend(settle_columns(tab, path, labels) for tab in _tabs_of(entry, rows[entry["port"]], path, blocks))
         _refuse_tabs_of_one_name(path, tabs)
         planned.append(Book(path, tuple(tabs)))
@@ -142,6 +147,45 @@ def _tabs_of(entry: Mapping[str, Any], frame: pl.DataFrame, path: str, blocks: t
             )
         tabs.append(Tab(entry, sheet, rows.drop(column)))
     return tabs
+
+
+def _name_from_port(entry: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], column: str | None, value: str | None, path: str) -> str:
+    """The tab's name: 'sheet' with its '*' replaced by the one value the names port gives this workbook.
+
+    With file_name_from, a names port carrying that column gives each workbook the rows of its own
+    value; otherwise every workbook reads all of its rows. Exactly one name must come out.
+    """
+    source = entry[SHEET_NAME_FROM_PORT]
+    port, name = source["port"], source["column"]
+    rows = frames[port]
+    require_columns(rows, [name], f"{SHEET_NAME_FROM_PORT}.column", port)
+    if rows.schema[name] not in (pl.String, pl.Null):
+        raise ConfigError(
+            f"config field '{SHEET_NAME_FROM_PORT}' on tab {entry['sheet']!r} names column {name!r} of port {port!r}, "
+            f"which holds {rows.schema[name]}, but a tab name is text. Make the name with a formula first"
+        )
+    if column is not None and column in rows.columns:
+        rows = rows.filter(pl.col(column) == value)
+    names = rows[name].drop_nulls().unique(maintain_order=True).to_list()
+    where = f"'{Path(path).name}'" if column is None else f"'{Path(path).name}' ({column} {value!r})"
+    if len(names) != 1 or rows[name].null_count() or not names[0].strip():
+        found = "no name" if not names else f"{len(names)} names, {names[:3]}" if len(names) > 1 else "a missing or blank name"
+        raise DataError(
+            f"write_excel cannot name tab {entry['sheet']!r} in {where} from port {port!r}: it gives {found}, and the tab "
+            f"needs exactly one",
+            offending=rows.head(5),
+            total=rows.height,
+        )
+    sheet = entry["sheet"].replace("*", names[0])
+    reason = tab_name_problem(sheet)
+    if reason is not None:
+        raise DataError(
+            f"write_excel cannot name a tab {sheet!r} in {where}, from the value {names[0]!r} of port {port!r}: {reason}. "
+            f"Make the name in a step before this one",
+            offending=rows.head(1),
+            total=rows.height,
+        )
+    return sheet
 
 
 def tab_name_problem(sheet: str) -> str | None:

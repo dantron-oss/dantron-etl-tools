@@ -30,6 +30,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].value_width` | number | optional |  | With 'kind: fields': the width of the value column, in characters. |
 | `sheets[].first` | boolean | optional |  | Set true to put this tab first in the workbook, before any template tab. |
 | `sheets[].sheet_name_from` | string | optional |  | Write one tab per value of this column: each value takes the place of the '*' in 'sheet'. The column is not written. |
+| `sheets[].sheet_name_from_port` | object | optional |  | Take the tab's name from another port, so the tab is named even in a run where its own port has no rows: one value takes the place of the '*' in 'sheet'. |
+| `sheets[].sheet_name_from_port.port` | string | required |  | The port holding the name. |
+| `sheets[].sheet_name_from_port.column` | string | required |  | Its text column holding the name. |
 | `sheets[].allow_empty` | boolean | optional |  | Set true to write a port with no rows as a tab of headings only. Left out, an empty port stops the run. |
 | `sheets[].formats` | array | optional |  | Number formats for this tab, one rule per entry, each for a type or one column. Left out, only dates are formatted. |
 | `sheets[].formats[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Apply the format to every column of this type, such as Float64. |
@@ -623,6 +626,7 @@ More on some settings:
 - 'first: true' puts a tab before every other, template tabs included.
 - 'sheet_name_from' writes one tab per value of a text column, the value taking the place of the '*' in 'sheet': 'Unmatched *' and 'Partner A' give 'Unmatched Partner A'. Tabs come in the order the values first appear. The column is not written.
 - A value that cannot name a tab is refused before anything is written: a blank, a character a tab name cannot hold, a name over 31 characters, or two names that differ only in capitals, which a workbook takes as one.
+- 'sheet_name_from_port' names one tab from another port: {port: labels, column: month} with sheet 'Billed in *' gives 'Billed in Nov'. The tab is named even in a run where its own port has no rows, so with allow_empty it is written with headings only, never left out. The port must give exactly one name; with file_name_from, a port carrying that column gives each workbook its own. One port may name several tabs.
 - 'formulas' puts a spreadsheet formula in a column's cells instead of a plain value, so a reader sees where a figure comes from. The flow still works out every figure.
 - A formula rule is of one kind. The commonest: 'value' is a formula over the same row in the expression language: round([gross] * [rate], 2) is written =ROUND(B5*C5,2). 'total' sums ('sum') or weights ('weighted_average', with 'weight') the rows above, back to the previous row its 'when' picks: =SUM(D2:D9). 'sum_from' adds up a column of another table in the workbook over its rows whose 'match' columns equal this row's: =SUMIFS(...).
 - Each formula is worked out on the rows written, as a spreadsheet would, and the step is refused, naming the row, when it gives another figure than the flow's, by more than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's figure even after a spreadsheet recalculates it.
