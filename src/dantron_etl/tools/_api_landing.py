@@ -182,8 +182,20 @@ def land(
     settings: Mapping[str, Any],
     config: Mapping[str, Any],
 ) -> None:
-    """Write each answer as it came, then the settings, then the manifest, so a failure leaves no manifest."""
+    """Write each answer as it came, then the settings, then the manifest, so a failure leaves no manifest.
+
+    A file already in the folder is replaced only when 'overwrite' is set and this step's own manifest
+    listed it, so another step's landed file, such as one from land_files, is never written over.
+    """
     remote = is_remote(folder)
+    own = set(_listed_before(tool, "land_to", folder, MANIFEST, config)) if config.get("overwrite") else set()
+    taken = [name for name in names if name not in own and holds(tool, "land_to", folder, name, config)]
+    if taken:
+        raise ConfigError(
+            f"{tool} refuses to land '{taken[0]}' in '{folder}': a file of that name is already there, and this "
+            f"step's own record does not list it, so another step or a person put it there. Name another folder "
+            f"in 'land_to', or another landed name"
+        )
     bodies = dict(zip(names, (answer.body for answer in answers)))
     entries = {
         name: manifest_entry(

@@ -534,3 +534,29 @@ class TestS3:
     def test_a_replay_folder_in_s3_with_no_manifest_is_refused(self, bucket: Any) -> None:
         message = refused({"url": "https://example.com/x", "replay_from": "s3://example-bucket/empty"})
         assert "holds no manifest.json" in message
+
+
+class TestAnotherStepsFile:
+    """A file another step landed in the folder is never written over by get_api."""
+
+    def test_a_name_land_files_used_is_refused_and_another_name_lands(self, api_server: Any, tmp_path: Path) -> None:
+        from dantron_etl.tools.land_files import LandFiles
+
+        folder = tmp_path / "landed"
+        source = tmp_path / "tracker.json"
+        source.write_bytes(b'{"issue": 27}')
+        files = pl.DataFrame({"path": [str(source)], "name": ["invoices.json"]})
+        run_tool(LandFiles(), Ports({"files": files}), {"folder": str(folder), "manifest": "files.json"})
+        before = (folder / "invoices.json").read_bytes()
+        for overwrite in (False, True):
+            with pytest.raises(ConfigError, match="already there"):
+                run({**paged(api_server, folder, land_name="invoices.json"), "overwrite": overwrite})
+            assert (folder / "invoices.json").read_bytes() == before
+        run(paged(api_server, folder, land_name="answers.json"))
+        assert (folder / "answers.json").exists() and (folder / "invoices.json").read_bytes() == before
+
+    def test_its_own_file_is_replaced_with_overwrite(self, api_server: Any, tmp_path: Path) -> None:
+        folder = tmp_path / "landed"
+        run(paged(api_server, folder, land_name="invoices.json"))
+        run({**paged(api_server, folder, land_name="invoices.json"), "overwrite": True})
+        assert "invoices.json" in manifest(folder)
