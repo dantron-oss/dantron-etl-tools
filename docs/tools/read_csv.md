@@ -26,7 +26,7 @@ Use read_csv to start a flow from a .csv or .tsv file. The whole file is read to
 | `column_types[].column` | string | required |  | The column name from the header, such as 'zip'. |
 | `column_types[].type` | string | required | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | The type, such as 'String', 'Int64', 'Float64', 'Decimal' or 'Date'. |
 | `column_types[].places` | integer | optional |  | Only with type 'Decimal', and required there: the digits after the point, from 0 to 38, such as 2. |
-| `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, year-month-day. |
+| `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, a Date reads 2026-11-30; a Datetime 2026-11-30, 2026-11-30 14:05 or 2026-11-30T14:05:09.5; a Time 14:05 or 14:05:09.5. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 
 More on some settings:
@@ -45,6 +45,7 @@ More on some settings:
 - Types are worked out from the whole file, not a sample, so a column's type does not depend on where an odd value sits.
 - 'column_types' corrects only the columns you list; every other column is read as it would be without it. A column listed twice is refused, and so is one not in the header.
 - A value that will not convert to its listed type stops the run, naming the column, the value and the type. It never becomes a silent null.
+- With no 'format', a Datetime reads 2026-11-30 (its midnight), or that date then 'T' or a space and 14:05, 14:05:09 or 14:05:09.5; a Time reads 14:05, 14:05:09 or 14:05:09.5. A fraction is cut to six digits. Text with a time zone, such as 'Z' or '+02:00', stops the run. cast_columns reads exactly the same text.
 - A column that would be read as numbers stops the run when a number would change a value: a leading zero (02134) or a whole number too big for 64 bits.
 - Settle that in 'column_types': String keeps it as written, Int64 or Float64 reads it as a number anyway.
 - A column is read as an exact Decimal only when 'column_types' says so, with its 'places'; figures are otherwise Float64. Each value must be written as plain digits, with an optional point and minus sign, and fit the places: 1.005 does not fit 2 places and stops the run. A blank field is null.

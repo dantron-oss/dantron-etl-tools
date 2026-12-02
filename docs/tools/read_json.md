@@ -24,7 +24,7 @@ Use read_json to start a flow from a .json file. 'records_at' says where the rec
 | `column_types[].column` | string | required |  | The column name, with dots for a nested key, such as 'rate.v'. |
 | `column_types[].type` | string | required | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | The type, such as 'String', 'Int64', 'Float64', 'Decimal' or 'Date'. |
 | `column_types[].places` | integer | optional |  | Only with type 'Decimal', and required there: the digits after the point, from 0 to 38, such as 2. |
-| `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, year-month-day. |
+| `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, a Date reads 2026-11-30; a Datetime 2026-11-30, 2026-11-30 14:05 or 2026-11-30T14:05:09.5; a Time 14:05 or 14:05:09.5. |
 | `allow_empty` | boolean | default `false` |  | true: no records is a correct answer, giving a table with no rows. 'column_types' must then list every column. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 

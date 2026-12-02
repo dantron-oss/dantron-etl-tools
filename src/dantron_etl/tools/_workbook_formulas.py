@@ -13,6 +13,8 @@ Some of the kinds of rule:
   above, back to the previous such row: `=SUM(D2:D9)`.
 - `sum_from`: the sum of a column of another table in the workbook, over its rows whose `match`
   columns match this row's: `=SUMIFS('Sales log'!$D$2:$D$40,'Sales log'!$A$2:$A$40,A5)`.
+- `count_from`: how many rows of another table match this row's `match` columns:
+  `=COUNTIFS('Sales log'!$A$2:$A$40,A5)`, or 0 when that table has no rows.
 - `sum_of`: the sum of a whole column of another table in the workbook: `=SUM('Lines'!$C$2:$C$40)`.
 
 Why: docs/design/tools.md#write_excel
@@ -45,7 +47,13 @@ _OPERATORS: Final[Mapping[type[ast.AST], tuple[str, int]]] = {
     ast.Add: ("+", 1), ast.Sub: ("-", 1), ast.Mult: ("*", 2), ast.Div: ("/", 2),
 }
 _TOTALS: Final[tuple[str, ...]] = ("sum", "weighted_average", "subtotal")
-_KINDS: Final[tuple[str, ...]] = ("value", "total", "sum_from", "row_total", "terms", "across", "average_from", "lookup", "count", "sum_of")
+_KINDS: Final[tuple[str, ...]] = (
+    "value", "total", "sum_from", "row_total", "terms", "across", "average_from", "lookup", "count", "sum_of", "count_from",
+)
+#: The kinds over the rows of another table that match this row's keys, and the spreadsheet function each writes.
+_MATCHED_FUNCTIONS: Final[Mapping[str, str]] = {"sum_from": "SUMIFS", "average_from": "AVERAGEIFS", "count_from": "COUNTIFS"}
+#: Of those kinds, the ones whose columns are checked as soon as the frames are known, whatever their rows.
+_MATCHED_CHECKED_EARLY: Final[tuple[str, ...]] = ("sum_from", "average_from", "count_from")
 #: What a weighted 'across' does where the weights add up to 0.
 _ZERO_WEIGHT: Final[tuple[str, ...]] = ("refuse", "blank")
 #: Within this of the flow's figure a formula's result counts as the same, unless 'formula_tolerance' says otherwise.
@@ -133,6 +141,33 @@ def formula_fields() -> dict[str, ConfigField]:
                         fields={
                             "port": ConfigField(type="string", description="The port of the other table.", required=True, non_empty=True),
                             "column": ConfigField(type="string", description="Its column to add up.", required=True, non_empty=True),
+                            "match": ConfigField(
+                                type="array",
+                                description="The columns to match, named the same on both tables.",
+                                non_empty=True,
+                                items=ConfigField(type="string", description="One column to match.", non_empty=True),
+                            ),
+                            "match_this": ConfigField(
+                                type="array",
+                                description="Instead of 'match': this table's columns, matched in order with 'match_other'.",
+                                non_empty=True,
+                                items=ConfigField(type="string", description="One column of this table.", non_empty=True),
+                            ),
+                            "match_other": ConfigField(
+                                type="array",
+                                description="The other table's columns, matched in order with 'match_this', such as "
+                                "['Debit'] for this table's ['account'].",
+                                non_empty=True,
+                                items=ConfigField(type="string", description="One column of the other table.", non_empty=True),
+                            ),
+                        },
+                    ),
+                    "count_from": ConfigField(
+                        type="object",
+                        description="How many rows of another table in the workbook match this row's 'match' columns: "
+                        "=COUNTIFS(...).",
+                        fields={
+                            "port": ConfigField(type="string", description="The port of the other table.", required=True, non_empty=True),
                             "match": ConfigField(
                                 type="array",
                                 description="The columns to match, named the same on both tables.",
@@ -462,18 +497,19 @@ def validate_formula_rules(spec: Mapping[str, Any], table_ports: Sequence[str]) 
                 raise ConfigError(f"write_excel was given 'lookup' in {where} with both a number and a text default; give one.")
         if kind in ("lookup", "count", "average_from", "sum_of") and rule[kind]["port"] not in table_ports:
             raise ConfigError(f"write_excel was given {kind!r} port {rule[kind]['port']!r} in {where}, which is not a table this step writes.")
-        if kind in ("sum_from", "average_from"):
+        if kind in _MATCHED_FUNCTIONS:
             source = rule[kind]
             pairs = source.get("match_this") is not None, source.get("match_other") is not None
             if (source.get("match") is not None) == any(pairs) or (any(pairs) and not all(pairs)):
                 raise ConfigError(
-                    f"write_excel was given 'sum_from' in {where}: give 'match', or both 'match_this' and 'match_other', never both forms."
+                    f"write_excel was given {kind!r} in {where}: give 'match', or both "
+                    f"'match_this' and 'match_other', never both forms."
                 )
             if all(pairs) and len(source["match_this"]) != len(source["match_other"]):
                 raise ConfigError(f"write_excel was given 'match_this' and 'match_other' of different lengths in {where}; they pair in order.")
-        if kind in ("sum_from", "average_from") and rule[kind]["port"] not in table_ports:
+        if kind in ("sum_from", "count_from") and rule[kind]["port"] not in table_ports:
             raise ConfigError(
-                f"write_excel was given 'sum_from' port {rule['sum_from']['port']!r} in {where}, which is not a table "
+                f"write_excel was given {kind!r} port {rule[kind]['port']!r} in {where}, which is not a table "
                 f"this step writes; the tables are from ports: {', '.join(table_ports)}"
             )
 
@@ -760,6 +796,8 @@ def formula_cells(
             texts, results = _terms(table, rule, picked, tables, frames)
         elif rule.get("average_from") is not None:
             texts, results = _sums_from(table, rule, picked, tables, "average_from")
+        elif rule.get("count_from") is not None:
+            texts, results = _sums_from(table, rule, picked, tables, "count_from")
         elif rule.get("lookup") is not None:
             texts, results = _lookup(table, rule, picked, tables)
         elif rule.get("count") is not None:
@@ -778,12 +816,18 @@ def formula_cells(
             results = _spreadsheet_round(results, rule["round"])
         if len(texts) == 0:
             continue
-        figures = table.written[rule["column"]].gather(picked)
-        if figures.dtype != pl.String:
-            figures = figures.cast(pl.Float64)
-        _refuse_other_figures(table, rule, picked, texts, results, figures, tolerance, blanks)
-        # A blank cell is saved as the empty text its formula gives.
-        saved = ["" if position in blanks else figure for position, figure in enumerate(figures.to_list())]
+        held = table.written[rule["column"]].gather(picked)
+        figures = held if held.dtype == pl.String else held.cast(pl.Float64)
+        # An exact result is compared with an exact figure as it is: two exact values of one amount can
+        # turn into floats a last place apart. Anything else is compared as floats.
+        exact = isinstance(results.dtype, pl.Decimal) and isinstance(held.dtype, pl.Decimal)
+        if isinstance(results.dtype, pl.Decimal) and not exact:
+            results = results.cast(pl.Float64)
+        _refuse_other_figures(table, rule, picked, texts, results, held if exact else figures, tolerance, blanks)
+        # A blank cell is saved as the empty text its formula gives. An exact figure is saved as held,
+        # and turned into the nearest float only as it is written.
+        kept = held if isinstance(held.dtype, pl.Decimal) else figures
+        saved = ["" if position in blanks else figure for position, figure in enumerate(kept.to_list())]
         cells.extend(Formula(table.row(index), column, text, figure) for index, text, figure in zip(picked, texts, saved, strict=True))
     return cells
 
@@ -798,8 +842,11 @@ def _picked_rows(table: Placement, rule: Mapping[str, Any]) -> list[int]:
 def _row_formulas(
     table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement], template_cells: Mapping[str, tuple[str, float]]
 ) -> tuple[list[str], pl.Series]:
+    # Each ref: its address, its figure and the type it is read as. A template cell has no column type, so it is a float.
     refs = {
-        ref["name"]: template_cells[ref["template_cell"]] if ref.get("template_cell") is not None else _referenced_cell(table, ref, tables, rule["column"])
+        ref["name"]: (*template_cells[ref["template_cell"]], pl.Float64)
+        if ref.get("template_cell") is not None
+        else _referenced_cell(table, ref, tables, rule["column"])
         for ref in rule.get("refs") or ()
     }
     _, used, _ = parse_tree(rule["value"])
@@ -815,11 +862,15 @@ def _row_formulas(
             total=len(picked),
         )
     _refuse_text_read_differently(table, rule, rows, len(picked))
-    # Each ref is the figure in its cell, the same on every row.
-    rows = rows.with_columns(pl.lit(value, dtype=pl.Float64).alias(name) for name, (_, value) in refs.items())
+    # Each ref is the figure in its cell, the same on every row, of the type of the column it is in.
+    rows = rows.with_columns(pl.lit(value, dtype=dtype).alias(name) for name, (_, value, dtype) in refs.items())
     # with_columns, not select, so a formula of numbers only still gives one result per row.
-    kind = pl.String if gives_text(rule["value"]) else pl.Float64
-    results = rows.with_columns(compile_for(rows, rule["value"], "formulas").cast(kind).alias("__result"))["__result"]
+    results = rows.with_columns(compile_for(rows, rule["value"], "formulas").alias("__result"))["__result"]
+    # An exact result stays exact, so it is compared with an exact figure without rounding either.
+    if gives_text(rule["value"]):
+        results = results.cast(pl.String)
+    elif not isinstance(results.dtype, pl.Decimal):
+        results = results.cast(pl.Float64)
     # Turned into a formula once, with a mark where each row number goes.
     template = to_formula(rule["value"], lambda name: refs[name][0] if name in refs else f"{table.letter(name)}#ROW#")
     texts = [template.replace("#ROW#", str(table.row(index))) for index in picked]
@@ -849,10 +900,14 @@ def _refuse_text_read_differently(table: Placement, rule: Mapping[str, Any], row
         )
 
 
-def _referenced_cell(table: Placement, ref: Mapping[str, Any], tables: Mapping[str, Placement], column: str) -> tuple[str, float]:
-    """The cell a ref stands for, as an absolute address on its tab, and the figure in it.
+def _referenced_cell(
+    table: Placement, ref: Mapping[str, Any], tables: Mapping[str, Placement], column: str
+) -> tuple[str, Any, pl.DataType]:
+    """The cell a ref stands for, as an absolute address on its tab, the figure in it, and its type.
 
-    A same-column ref is in this table, in `column`, the column the formula is being written in.
+    A same-column ref is in this table, in `column`, the column the formula is being written in. The
+    figure keeps the type of its column: an exact decimal stays exact, a whole number whole. A float
+    column is read as Float64.
     """
     if ref.get("same_column"):
         ref = {**ref, "column": column, "port": "(this table)"}
@@ -880,7 +935,10 @@ def _referenced_cell(table: Placement, ref: Mapping[str, Any], tables: Mapping[s
     if figure is None:
         raise DataError(f"write_excel was given {where} to an empty cell, which a spreadsheet counts as 0", offending=picked.drop("__row"), total=1)
     quoted = "'" + other.sheet.replace("'", "''") + "'!"
-    return f"{quoted}${other.letter(ref['column'])}${other.row(index)}", float(figure)
+    dtype = other.written.schema[ref["column"]]
+    if not (isinstance(dtype, pl.Decimal) or dtype.is_integer()):
+        figure, dtype = float(figure), pl.Float64
+    return f"{quoted}${other.letter(ref['column'])}${other.row(index)}", figure, dtype
 
 
 def _row_total_columns(rule: Mapping[str, Any], written: pl.DataFrame) -> list[str]:
@@ -993,37 +1051,63 @@ def _totals(table: Placement, rule: Mapping[str, Any], picked: list[int]) -> tup
     return texts, pl.Series(results, dtype=pl.Float64)
 
 
+def _matched_columns(kind: str, source: Mapping[str, Any], here: pl.DataFrame, there: pl.DataFrame, sheet: str) -> tuple[list[str], list[str]]:
+    """This table's and the other table's key columns of a 'sum_from', 'average_from' or 'count_from'.
+
+    Refuses a key or a summed column either table does not write, a summed column that is not numbers,
+    and keys of different types or of a type a spreadsheet does not match as the flow does. A count
+    adds nothing up, so it names no column.
+    """
+    keys = list(source.get("match") or source["match_this"])
+    other_keys = list(source.get("match") or source["match_other"])
+    summed = [source["column"]] if kind != "count_from" else []
+    for frame, side, names in ((here, f"tab {sheet!r}", keys), (there, f"port {source['port']!r}", [*other_keys, *summed])):
+        missing = [name for name in names if name not in frame.columns]
+        if missing:
+            raise ConfigError(f"write_excel was given {kind!r} matching on {', '.join(map(repr, missing))}, which {side} does not write.")
+    if summed and not there.schema[summed[0]].is_numeric():
+        raise ConfigError(f"write_excel was given {kind!r} adding up {summed[0]!r} of port {source['port']!r}, which is not numbers.")
+    for key, other_key in zip(keys, other_keys, strict=True):
+        this_type, other_type = here.schema[key], there.schema[other_key]
+        if this_type != other_type or not (this_type == pl.String or this_type.is_integer() or this_type == pl.Date):
+            raise ConfigError(
+                f"write_excel was given {kind!r} matching {key!r} with {other_key!r}, which hold {this_type} here and {other_type} on "
+                f"port {source['port']!r}; match on text, whole numbers or dates of one type."
+            )
+    return keys, other_keys
+
+
+def validate_matched_columns(spec: Mapping[str, Any], written: pl.DataFrame, others: Mapping[str, pl.DataFrame]) -> None:
+    """Refuse a 'sum_from', 'average_from' or 'count_from' whose columns cannot work, from the columns alone,
+    so no rows and many rows are refused alike.
+
+    `written` is this table as written; `others` each table port's columns as written. A port not
+    there is refused where the formulas are worked out.
+    """
+    for rule in spec.get("formulas") or ():
+        for kind in _MATCHED_CHECKED_EARLY:
+            source = rule.get(kind)
+            if source is not None and source["port"] in others:
+                _matched_columns(kind, source, written, others[source["port"]], spec["sheet"])
+
+
 def _sums_from(
     table: Placement, rule: Mapping[str, Any], picked: list[int], tables: Mapping[str, Placement], kind: str = "sum_from"
 ) -> tuple[list[str], pl.Series]:
-    """Each row's SUMIFS (or AVERAGEIFS) over another table, and what it gives: matching as a
+    """Each row's SUMIFS, AVERAGEIFS or COUNTIFS over another table, and what it gives: matching as a
     spreadsheet does, ignoring capitals in text. An average with no matching row is refused, since a
-    spreadsheet shows #DIV/0! there."""
+    spreadsheet shows #DIV/0! there; a count with none is 0."""
     source = rule[kind]
+    counting = kind == "count_from"
     other = tables.get(source["port"])
     if other is None:
-        raise ConfigError(f"write_excel was given 'sum_from' port {source['port']!r} on tab {table.sheet!r}, which is not one table in this workbook.")
-    keys = list(source.get("match") or source["match_this"])
-    other_keys = list(source.get("match") or source["match_other"])
-    for frame, side, names in (
-        (table.written, f"tab {table.sheet!r}", keys),
-        (other.written, f"port {source['port']!r}", [*other_keys, source["column"]]),
-    ):
-        missing = [name for name in names if name not in frame.columns]
-        if missing:
-            raise ConfigError(f"write_excel was given 'sum_from' matching on {', '.join(map(repr, missing))}, which {side} does not write.")
-    if not other.written.schema[source["column"]].is_numeric():
-        raise ConfigError(f"write_excel was given 'sum_from' adding up {source['column']!r} of port {source['port']!r}, which is not numbers.")
-    for key, other_key in zip(keys, other_keys, strict=True):
-        here, there = table.written.schema[key], other.written.schema[other_key]
-        if here != there or not (here == pl.String or here.is_integer() or here == pl.Date):
-            raise ConfigError(
-                f"write_excel was given 'sum_from' matching {key!r} with {other_key!r}, which hold {here} here and {there} on "
-                f"port {source['port']!r}; match on text, whole numbers or dates of one type."
-            )
-    if other.written.height == 0:
+        raise ConfigError(f"write_excel was given {kind!r} port {source['port']!r} on tab {table.sheet!r}, which is not one table in this workbook.")
+    keys, other_keys = _matched_columns(kind, source, table.written, other.written, table.sheet)
+    # A sum or an average over a table with no rows is refused: its formula names the range it adds
+    # up, and such a table has none. A count of no rows is 0, so it is written as the figure 0 below.
+    if other.written.height == 0 and not counting:
         raise DataError(
-            f"write_excel was given 'sum_from' port {source['port']!r} on tab {table.sheet!r}, which has no rows to add up",
+            f"write_excel was given {kind!r} port {source['port']!r} on tab {table.sheet!r}, which has no rows to add up",
             offending=None,
             total=0,
         )
@@ -1031,19 +1115,28 @@ def _sums_from(
     unusable = rows.filter(pl.any_horizontal([pl.col(key).is_null() for key in keys]))
     if unusable.height:
         raise DataError(
-            f"write_excel cannot match {', '.join(keys)} for 'sum_from' on tab {table.sheet!r}: an empty key, which a "
+            f"write_excel cannot match {', '.join(keys)} for {kind!r} on tab {table.sheet!r}: an empty key, which a "
             f"spreadsheet does not match as the flow does",
             offending=unusable.drop("__row"),
             total=len(picked),
         )
+    if other.written.height == 0:
+        # As 'count' writes it: no range to name, and nothing to count.
+        return ["0"] * len(picked), pl.Series([0.0] * len(picked), dtype=pl.Float64)
     exactly = {key: _exact_criterion(rows[key]) for key in keys if table.written.schema[key] == pl.String}
 
     def folded(frame: pl.DataFrame) -> pl.DataFrame:
         return frame.with_columns(pl.col(key).str.to_lowercase() for key in keys if frame.schema[key] == pl.String)
 
-    renamed = other.written.select([*(pl.col(there).alias(here) for here, there in zip(keys, other_keys, strict=True)), pl.col(source["column"])])
-    aggregate = pl.col(source["column"]).cast(pl.Float64)
-    sums = folded(renamed).group_by(keys).agg((aggregate.mean() if kind == "average_from" else aggregate.sum()).alias("__sum"))
+    summed = [] if counting else [pl.col(source["column"])]
+    renamed = other.written.select([*(pl.col(there).alias(here) for here, there in zip(keys, other_keys, strict=True)), *summed])
+    if counting:
+        aggregate = pl.len().cast(pl.Float64)
+    elif kind == "average_from":
+        aggregate = pl.col(source["column"]).cast(pl.Float64).mean()
+    else:
+        aggregate = pl.col(source["column"]).cast(pl.Float64).sum()
+    sums = folded(renamed).group_by(keys).agg(aggregate.alias("__sum"))
     joined = folded(rows).join(sums, on=keys, how="left").sort("__row")
     if kind == "average_from":
         unmatched = joined.filter(pl.col("__sum").is_null())
@@ -1062,14 +1155,15 @@ def _sums_from(
         letter = other.letter(name)
         return f"{quoted}${letter}${other.top + 1}:${letter}${last}"
 
+    # SUMIFS and AVERAGEIFS take the range they add up first; COUNTIFS only the criteria.
+    added = [] if counting else [span(source["column"])]
     texts = []
     for index in picked:
-        criteria = ",".join(
+        criteria = [
             f"{span(there)},{exactly.get(here, '{}').format(f'{table.letter(here)}{table.row(index)}')}"
             for here, there in zip(keys, other_keys, strict=True)
-        )
-        function = "AVERAGEIFS" if kind == "average_from" else "SUMIFS"
-        texts.append(f"{function}({span(source['column'])},{criteria})")
+        ]
+        texts.append(f"{_MATCHED_FUNCTIONS[kind]}({','.join([*added, *criteria])})")
     return texts, results
 
 
@@ -1393,6 +1487,13 @@ def _refuse_other_figures(
     check = pl.DataFrame({"result": results, "figure": figures, "blank": blank})
     if results.dtype == pl.String:
         wrong = check.with_row_index("__i").filter(pl.col("result").ne_missing(pl.col("figure")))
+    elif isinstance(results.dtype, pl.Decimal) and isinstance(figures.dtype, pl.Decimal):
+        # Exact against exact: the difference is worked out exactly, and only then set against the tolerance.
+        wrong = check.with_row_index("__i").filter(
+            pl.col("result").is_null()
+            | pl.col("figure").is_null()
+            | ((pl.col("result") - pl.col("figure")).abs().cast(pl.Float64) > tolerance)
+        )
     else:
         wrong = check.with_row_index("__i").filter(
             ~(pl.col("blank") & pl.col("result").is_null() & pl.col("figure").is_null())

@@ -7,7 +7,7 @@ The rules pinned here, each with its mirror:
   cells keep their plain values, and the other workbooks get the formula.
 - The same rule true on at least one row of that workbook is still refused, naming the file and the
   port, before any workbook is written. A rule without 'when' is still refused there too.
-- The same holds for each kind that names a table (across, sum_from, count), and for a table of no
+- The same holds for each kind that names a table (across, sum_from, count, count_from), and for a table of no
   rows, whose 'when' picks nothing.
 """
 
@@ -26,7 +26,7 @@ DETAIL = pl.DataFrame({"kind": ["A", "A", "A"], "month": ["2026-01", "2026-01", 
 
 
 #: What each kind of rule gives on kind A's 'Detail' row: the January lines' sum, no account named 'Detail', three lines.
-FIGURES = {"across": 1274.56, "sum_from": 0.0, "count": 3.0}
+FIGURES = {"across": 1274.56, "sum_from": 0.0, "count": 3.0, "count_from": 0.0}
 
 
 def summary(b_detail: list[bool | None], kind: str = "across") -> pl.DataFrame:
@@ -40,6 +40,7 @@ RULES = {
     "across": {"columns": ["2026-01"], "across": {"port": "detail", "heading_match": "month", "sum": "amount"}},
     "sum_from": {"column": "2026-01", "sum_from": {"port": "detail", "column": "amount", "match_this": ["measure"], "match_other": ["account"]}},
     "count": {"column": "2026-01", "count": {"port": "detail"}},
+    "count_from": {"column": "2026-01", "count_from": {"port": "detail", "match_this": ["measure"], "match_other": ["account"]}},
 }
 
 

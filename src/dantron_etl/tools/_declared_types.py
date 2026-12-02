@@ -29,6 +29,19 @@ _INT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?\d+")
 _FLOAT_LITERAL: Final[re.Pattern[str]] = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
 _FRACTION: Final[re.Pattern[str]] = re.compile(r"\.\d+$")
 
+#: A date and time written with no 'format': a date, then 'T' or a space and hours and minutes,
+#: then seconds, then a fraction of a second. Each later part is optional.
+_DATETIME_TEXT: Final[str] = r"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?)?$"
+#: A time of day written with no 'format': hours and minutes, then seconds, then a fraction.
+_TIME_TEXT: Final[str] = r"^([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?$"
+
+#: The forms a Datetime or Time reads in when no 'format' is given, as the help and refusals say them.
+DEFAULT_FORMS: Final[str] = (
+    "a Datetime as 2026-11-30, 2026-11-30 14:05, 2026-11-30T14:05:09 or 2026-11-30T14:05:09.5 (a bare "
+    "date is its midnight); a Time as 14:05, 14:05:09 or 14:05:09.5. No time zone: '2026-11-30T14:05Z' "
+    "and '+02:00' are refused"
+)
+
 
 def validate_column_types(tool: str, column_types: Sequence[Mapping[str, Any]]) -> None:
     """Refuse two rulings for one column, or a format on a type no format says anything about."""
@@ -58,6 +71,18 @@ def declared_series(
     declared_type = entry["type"]
     if declared_type == EXACT_TYPE:
         return _exact_series(tool, name, values, entry["places"], source)
+    if declared_type in ("Datetime", "Time") and entry.get("format") is None:
+        text = pl.Series(name, values, dtype=pl.String)
+        read = read_temporal_text(text, declared_type)
+        failed = text.is_not_null() & read.is_null()
+        if failed.any():
+            raise DataError(
+                f"{tool} could not convert column {name!r} to declared type {declared_type!r}: with no 'format', "
+                f"it reads {DEFAULT_FORMS}. Correct the {source}, or give the column a 'format'",
+                offending=pl.DataFrame({name: text.filter(failed)}),
+                total=len(values),
+            )
+        return read
     convert = _converter(declared_type, entry.get("format"))
 
     converted: list[Any] = []
@@ -95,6 +120,41 @@ def _exact_series(tool: str, name: str, values: list[str | None], places: int, s
             total=len(values),
         )
     return converted.values
+
+
+def read_temporal_text(text: pl.Series, declared_type: str) -> pl.Series:
+    """Text read as a 'Datetime' or a 'Time' in the forms written with no format; null where it does not read.
+
+    A Datetime is 2026-11-30, read as its midnight, or that date then 'T' or one space and 14:05,
+    14:05:09 or 14:05:09.5. A Time is 14:05, 14:05:09 or 14:05:09.5. Every part has two digits, the
+    year four. A fraction is cut to six digits, which is all the column holds. A time zone, an hour
+    past 23, a minute or second past 59, and a day the month does not have do not read. read_csv,
+    read_json, get_api and cast_columns all read text through here, so they read the same text the
+    same way.
+    """
+    pattern = _DATETIME_TEXT if declared_type == "Datetime" else _TIME_TEXT
+    fields = ("year", "month", "day", "hour", "minute", "second", "fraction") if declared_type == "Datetime" else (
+        "hour", "minute", "second", "fraction"
+    )
+    parts = pl.DataFrame({"text": text}).select(
+        pl.col("text").str.extract_groups(pattern).struct.rename_fields(list(fields)).struct.unnest()
+    )
+    number = {name: pl.col(name).cast(pl.Int64).fill_null(0) for name in ("hour", "minute", "second")}
+    micro = pl.concat_str(pl.col("fraction"), pl.lit("000000")).str.slice(0, 6).cast(pl.Int64).fill_null(0)
+    in_range = (number["hour"] <= 23) & (number["minute"] <= 59) & (number["second"] <= 59)
+    if declared_type == "Datetime":
+        day = pl.concat_str(pl.col("year"), pl.col("month"), pl.col("day"), separator="-").str.to_date("%Y-%m-%d", strict=False)
+        whole = day.cast(pl.Datetime("us")) + pl.duration(
+            hours=number["hour"], minutes=number["minute"], seconds=number["second"], microseconds=micro
+        )
+        value = pl.when(in_range & (pl.col("year") != "0000")).then(whole)
+        dtype: pl.DataType = pl.Datetime("us")
+    else:
+        nanoseconds = ((number["hour"] * 60 + number["minute"]) * 60 + number["second"]) * 1_000_000_000 + micro * 1_000
+        # Cast after the when: an older polars casts every row first, and 24:00 is past the end of a day.
+        value = pl.when(in_range & pl.col("hour").is_not_null()).then(nanoseconds)
+        dtype = pl.Time
+    return parts.select(value.cast(dtype).alias(text.name)).to_series()
 
 
 def _converter(declared_type: str, fmt: str | None) -> Callable[[str], Any]:

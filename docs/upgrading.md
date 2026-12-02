@@ -160,6 +160,15 @@ before.
 row's value as it arrives, blank or not. The new `first_non_null` gives the first value that is
 there.
 
+**`cast_columns` refuses date text it cannot read whole (0.21.0).** Text with a time zone (`Z`,
+`+02:00`), a comma before the fraction, a second of 60 or a single-digit part now stops the run,
+naming the column and the values. Before, the zone or the fraction was dropped, or the second rolled
+into the next minute, without a word. It reads exactly the text read_csv's `column_types` reads.
+
+**A `write_excel` `sum_from` or `average_from` with keys that cannot match is refused on every run
+(0.21.0).** A missing key column, or keys of different types, used to pass when the table had no
+rows. It is now refused whatever the row count.
+
 ## 4. Python code
 
 Code that imports the library is not rewritten by the migration; it prints the names to change.

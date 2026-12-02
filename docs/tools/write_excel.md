@@ -168,6 +168,14 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns: =COUNTIFS(...). |
+| `sheets[].formulas[].count_from.port` | string | required |  | The port of the other table. |
+| `sheets[].formulas[].count_from.match` | array | optional |  | The columns to match, named the same on both tables. |
+| `sheets[].formulas[].count_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].formulas[].count_from.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].formulas[].count_from.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].formulas[].count_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
+| `sheets[].formulas[].count_from.match_other[]` | string | optional |  | One column of the other table. |
 | `sheets[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
 | `sheets[].formulas[].lookup.port` | string | required |  | The other table's port. |
 | `sheets[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
@@ -379,6 +387,14 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].blocks[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].blocks[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].blocks[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns: =COUNTIFS(...). |
+| `sheets[].blocks[].formulas[].count_from.port` | string | required |  | The port of the other table. |
+| `sheets[].blocks[].formulas[].count_from.match` | array | optional |  | The columns to match, named the same on both tables. |
+| `sheets[].blocks[].formulas[].count_from.match[]` | string | optional |  | One column to match. |
+| `sheets[].blocks[].formulas[].count_from.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].blocks[].formulas[].count_from.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].blocks[].formulas[].count_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
+| `sheets[].blocks[].formulas[].count_from.match_other[]` | string | optional |  | One column of the other table. |
 | `sheets[].blocks[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
 | `sheets[].blocks[].formulas[].lookup.port` | string | required |  | The other table's port. |
 | `sheets[].blocks[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
@@ -563,6 +579,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `text_styles.label.row_height` | number | optional |  | The least height, in points, of every row written in this style: title rows, fixed cells, paragraphs and labels. |
 | `skip_file_when_empty` | string | optional |  | A port of this step: when it has no rows for a workbook, that workbook is not written, and the receipt says it was skipped. Without file_name_from, a workbook left at 'path' by last run is removed (it needs 'overwrite') and the receipt says 'removed'. Left out, every workbook is written. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
+| `except_matching` | array | optional |  | With 'file_name_from': file names that fit 'path' but are not this step's, such as ['report_*_backup.xlsx']. They are never counted as left over and never removed. Left out, every file that fits 'path' is this step's. |
+| `except_matching[]` | string | optional |  | A file name, with at most one '*'. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 | `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
 | `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
@@ -570,6 +588,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 More on some settings:
 
 - `path`: For example 'output/monthly_report.xlsx'. The folder must already exist.
+- `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
 - `sheets`: For example {port: summary, sheet: Summary}. Each port named here becomes an input of this step.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `template`: For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. It is never written to, so the same template works again next run.
@@ -671,6 +690,7 @@ More on some settings:
 - Formulas come only from the pipeline file. Text in the rows starting with '=' stays text.
 - A rule fills one 'column', several 'columns', or every column of a 'column_type', such as the quarter columns a cross_tab made.
 - 'refs' lets a 'value' name one cell of any table in the workbook: {name: rate, port: parameters, where: {name: fee_rate}, column: value} makes [rate] read ='Parameters'!$B$3. 'where' must pick exactly one row; it may use a true/false column, such as {is_total: true}. With 'same_column: true' the cell is in this table, in the formula's own column, on the row 'where' picks.
+- A ref keeps the type of the column it points at, so a Decimal amount times a ref to a Decimal rate is worked out exactly and checked against the flow's figure exactly. A 'template_cell' ref has no column type, so it is read as a float.
 - 'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by side, each listed otherwise.
 - 'terms' builds a journal line from a port of terms, one row per term, tied to the line by 'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). 'negate_when' negates the whole sum on rows where it is true. The terms port is not split by file_name_from.
 - 'across' fills a table whose columns are periods: each cell adds up a column of another table over its rows whose 'heading_match' equals the cell's column heading, ignoring capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; 'sum_from' names, row by row, a column of this table holding it, and a row where that is empty keeps its plain value.
@@ -689,6 +709,7 @@ More on some settings:
 - 'row_total' with 'port' and 'where' adds up one row of another table, such as a cycle total under a summary: =SUM('Summary'!$B$10:$G$10).
 - 'lookup' takes a value from the one row of another table whose 'match' column equals this row's, ignoring capitals: =IFNA(INDEX(...,MATCH(A2,...,0)),default). It returns text or numbers. A key the other table holds twice is refused; a key it lacks gives 'default_number' or 'default_text', and without one is refused.
 - 'average_from' is 'sum_from' averaged: =AVERAGEIFS(...). A row nothing matches is refused, since a spreadsheet shows #DIV/0! there.
+- 'count_from' counts the rows of another table whose 'match' columns equal this row's: {port: invoices, match: [partner]} is =COUNTIFS('Invoices'!$B$2:$B$40,B5). It matches and escapes keys as 'sum_from' does, and takes 'match_this' and 'match_other' the same way. A row nothing matches gives 0, and so does every row when the other table has no rows: the cell is then the figure 0.
 - 'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when it has none.
 - 'sum_of' adds up a whole column of another table in the workbook: {port: lines, column: amount} is =SUM('Lines'!$C$2:$C$40), or 0 when the table has no rows. 'column' left out is the formula's own column. For a total row under a table: the flow works out the total (group_by), a block writes it 'gap_after_previous: 1' with 'headings: false', and 'sum_of' makes its cell a live sum.
 - 'table: {exclude_columns: [...]}' writes those columns beside the spreadsheet table, outside it, such as a check column. They must be the right-most columns written; the table covers the rest.
@@ -703,6 +724,7 @@ More on some settings:
 - Every workbook is checked before any is written: each value as a file name, each workbook's rows against the 1,048,575 a tab holds, and the files already in the folder.
 - A value that cannot name a file safely is refused: a blank, '/', '\', '..', a character Windows refuses, a space at either end or a full stop at the end, a device name such as CON, or more than 200 characters. So are two values that differ only in capitals, which Windows and macOS treat as one file.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
+- except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
 - With file_name_from, a port with no rows writes no workbook, and needs allow_empty on its sheet entry.
 - 'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The columns to its right move left. A rule names a type, such as {type: Float64} for every quarter column, or one column. On a table with no rows every listed column holds nothing.
 - Where a column is left out, the width, format, style, wrap and label rules about it do nothing in that file, and a formula rule filling it is skipped there. A formula or ref that reads it is refused before any file is written, naming the file, the tab and the column. A table left with no column is refused.

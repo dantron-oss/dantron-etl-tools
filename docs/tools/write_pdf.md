@@ -19,6 +19,8 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `path` | string | required |  | The PDF to write, ending in .pdf. With 'file_name_from', a '*' in the name stands for each value. |
 | `file_name_from` | string | optional |  | Write one PDF per value of this column. Every port must carry it. Left out, one PDF. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. |
+| `except_matching` | array | optional |  | With 'file_name_from': file names that fit 'path' but are not this step's, such as ['report_*_backup.xlsx']. They are never counted as left over and never removed. Left out, every file that fits 'path' is this step's. |
+| `except_matching[]` | string | optional |  | A file name, with at most one '*'. |
 | `allow_empty` | boolean | default `false` |  | With 'file_name_from': when there are no rows, so no documents, write no PDF and hand on one 'skipped' row instead of stopping the run. |
 | `overwrite` | boolean | default `false` |  | Set true to replace a file already there. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each PDF. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
@@ -110,6 +112,7 @@ More on some settings:
 
 - `path`: For example 'out/invoices/*.pdf' with file_name_from: invoice_file.
 - `logo`: For example 'config/assets/logo.png'.
+- `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
 - `logo_width`: For example 1.5, with 'logo_height' left out to keep the picture's shape.
 - `allow_empty`: Set it when a month may have no documents, such as no partner owed a statement.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
@@ -140,6 +143,7 @@ More on some settings:
 - The logo is drawn 0.75 inches tall. 'logo_width' or 'logo_height' alone sizes it keeping its shape; both set both.
 - Every document is drawn and checked before any file is written, and the same rows always give the same file, byte for byte.
 - With 'file_name_from' the rules of write_csv and write_excel apply: each value must be a safe file name, and a matching file this run does not write stops the run unless clear_matching_files is true.
+- except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
 - With 'file_name_from' and no rows at all there is no document to write, and the run stops, unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and 'written' has one row: the configured path, with status 'skipped'.
 - Without 'file_name_from', 'allow_empty: true' writes no PDF when every port has no rows. A PDF left at 'path' by last run is removed (it needs 'overwrite'), so it cannot stand in for this run's, and 'written' says 'removed'; with none there, 'skipped'.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.

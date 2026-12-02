@@ -30,7 +30,21 @@ from ..authoring import (
 )
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows, write_file
 from ._files import refuse_to_overwrite, require_output_folder
-from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, name_key, named, split
+from ._per_value import (
+    CLEAR_MATCHING_FILES,
+    EXCEPT_MATCHING,
+    EXCEPT_MATCHING_HELP,
+    EXCEPT_MATCHING_NOTE,
+    FILE_NAME_FROM,
+    check_except_matching,
+    check_folder,
+    check_path,
+    clear,
+    except_matching_field,
+    name_key,
+    named,
+    split,
+)
 from ._receipts import REMOVED, SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._storage import (
     STORAGE_WRITE_NOTES,
@@ -121,6 +135,7 @@ class WritePdf:
                 description="With 'file_name_from': remove every file matching 'path' before writing.",
                 default=False,
             ),
+            EXCEPT_MATCHING: except_matching_field(),
             "allow_empty": ConfigField(
                 type="boolean",
                 description="With 'file_name_from': when there are no rows, so no documents, write no PDF and "
@@ -403,6 +418,7 @@ class WritePdf:
                 "With 'file_name_from' the rules of write_csv and write_excel apply: each value must be "
                 "a safe file name, and a matching file this run does not write stops the run unless "
                 "clear_matching_files is true.",
+                EXCEPT_MATCHING_NOTE,
                 "With 'file_name_from' and no rows at all there is no document to write, and the run stops, "
                 "unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and "
                 "'written' has one row: the configured path, with status 'skipped'.",
@@ -416,6 +432,7 @@ class WritePdf:
             field_help={
                 "path": "For example 'out/invoices/*.pdf' with file_name_from: invoice_file.",
                 "logo": "For example 'config/assets/logo.png'.",
+                EXCEPT_MATCHING: EXCEPT_MATCHING_HELP,
                 "logo_width": "For example 1.5, with 'logo_height' left out to keep the picture's shape.",
                 "allow_empty": "Set it when a month may have no documents, such as no partner owed a statement.",
                 **storage_field_help(writes=True),
@@ -436,6 +453,7 @@ class WritePdf:
         if not path.lower().endswith(".pdf"):
             raise ConfigError(f"write_pdf writes .pdf files; got path '{path}'")
         check_path("write_pdf", path, column)
+        check_except_matching("write_pdf", path, config)
         require_output_folder("write_pdf", path)
         if column is None:
             if config[CLEAR_MATCHING_FILES]:

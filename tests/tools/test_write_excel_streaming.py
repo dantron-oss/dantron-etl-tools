@@ -387,6 +387,7 @@ _REFUSED_ON_A_STREAMED_TAB: list[Any] = [
             ("average_from", {"average_from": {"port": "q", "column": "amount", "match": ["partner"]}}),
             ("lookup", {"lookup": {"port": "q", "match": "partner", "column": "amount"}}),
             ("count", {"count": {"port": "q"}}),
+            ("count_from", {"count_from": {"port": "q", "match": ["partner"]}}),
         )
     ],
     (

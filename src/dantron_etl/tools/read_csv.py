@@ -152,8 +152,9 @@ class ReadCsv:
                         ),
                         "format": ConfigField(
                             type="string",
-                            description="For a date or time: how it is written, such as '%d/%m/%Y'. "
-                            "Left out, year-month-day.",
+                            description="For a date or time: how it is written, such as '%d/%m/%Y'. Left out, a Date reads "
+                            "2026-11-30; a Datetime 2026-11-30, 2026-11-30 14:05 or 2026-11-30T14:05:09.5; a Time "
+                            "14:05 or 14:05:09.5.",
                             required=False,
                             non_empty=True,
                         ),
@@ -179,6 +180,10 @@ class ReadCsv:
                 "would be without it. A column listed twice is refused, and so is one not in the header.",
                 "A value that will not convert to its listed type stops the run, naming the column, the "
                 "value and the type. It never becomes a silent null.",
+                "With no 'format', a Datetime reads 2026-11-30 (its midnight), or that date then 'T' or a "
+                "space and 14:05, 14:05:09 or 14:05:09.5; a Time reads 14:05, 14:05:09 or 14:05:09.5. A "
+                "fraction is cut to six digits. Text with a time zone, such as 'Z' or '+02:00', stops the "
+                "run. cast_columns reads exactly the same text.",
                 "A column that would be read as numbers stops the run when a number would change a "
                 "value: a leading zero (02134) or a whole number too big for 64 bits.",
                 "Settle that in 'column_types': String keeps it as written, Int64 or Float64 reads it "

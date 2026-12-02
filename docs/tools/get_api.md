@@ -56,7 +56,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `column_types[].column` | string | required |  | The column name, with dots for a nested key, such as 'rate.v'. |
 | `column_types[].type` | string | required | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | The type, such as 'String', 'Int64', 'Float64', 'Decimal' or 'Date'. |
 | `column_types[].places` | integer | optional |  | Only with type 'Decimal', and required there: the digits after the point, from 0 to 38, such as 2. |
-| `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, year-month-day. |
+| `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, a Date reads 2026-11-30; a Datetime 2026-11-30, 2026-11-30 14:05 or 2026-11-30T14:05:09.5; a Time 14:05 or 14:05:09.5. |
 | `allow_empty` | boolean | default `false` |  | true: no records is a correct answer, giving a table with no rows. 'column_types' must then list every column. |
 | `method` | string | default `get` | `get`, `post` | 'get' (left out) or 'post', for an address that answers a query sent as JSON, such as a saved report's. |
 | `body` | string | optional |  | With method post: the JSON to send, as text. It may hold ${rules.*}. Left out, nothing is sent. |

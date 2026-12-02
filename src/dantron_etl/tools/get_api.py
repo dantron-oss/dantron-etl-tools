@@ -281,8 +281,9 @@ class GetApi:
                         ),
                         "format": ConfigField(
                             type="string",
-                            description="For a date or time: how it is written, such as '%d/%m/%Y'. Left out, "
-                            "year-month-day.",
+                            description="For a date or time: how it is written, such as '%d/%m/%Y'. Left out, a Date reads "
+                            "2026-11-30; a Datetime 2026-11-30, 2026-11-30 14:05 or 2026-11-30T14:05:09.5; a Time "
+                            "14:05 or 14:05:09.5.",
                             non_empty=True,
                         ),
                     },
