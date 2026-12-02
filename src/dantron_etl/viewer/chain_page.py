@@ -222,11 +222,16 @@ def _when(text: str | None) -> str:
 
 
 def _values(plan: ChainPlan | None) -> str:
-    if plan is None or not plan.values:
+    """The parameters, then the values taken from a pipeline and those worked out, each with who uses it.
+
+    Only parameters are in the form. A value taken from a pipeline says where it is taken from; a
+    derived value shows its expression. Neither can be given a value here.
+    """
+    if plan is None or not (plan.values or plan.taken or plan.derived):
         return ""
     rows = []
     for key, value in plan.values.items():
-        users = [one for one, member in plan.members.items() if key in member.given]
+        users = plan.users(key)
         replaced = [
             f"{one}'s own setting says {member.replaced[key]}"
             for one, member in plan.members.items()
@@ -234,9 +239,24 @@ def _values(plan: ChainPlan | None) -> str:
         ]
         note = f'<p class="note">Replaces: {_e("; ".join(replaced))}</p>' if replaced else ""
         rows.append(f"<tr><td><code>{_e(key)}</code></td><td>{_e(value)}{note}</td><td>{_e(', '.join(users))}</td></tr>")
+    for key, value in plan.taken.items():
+        rule = plan.chain.from_pipelines[key]
+        said = f"{rule.described()}; checked with {value}"
+        rows.append(
+            f'<tr class="taken" data-value="{_e(key)}"><td><code>{_e(key)}</code></td><td>{_e(said)}</td>'
+            f"<td>{_e(', '.join(plan.users(key)))}</td></tr>"
+        )
+    for key, value in plan.derived.items():
+        expression = plan.chain.derived[key].expression
+        rows.append(
+            f'<tr class="derived" data-value="{_e(key)}"><td><code>{_e(key)}</code></td><td>{_e(value)}'
+            f'<p class="note">worked out from <code>{_e(expression)}</code></p></td>'
+            f"<td>{_e(', '.join(plan.users(key)))}</td></tr>"
+        )
     return (
         "<section><h2>Parameters</h2><p class=\"hint\">The default values in the chain file. To check or run "
-        "with another value, change it in the form above, or give <code>--set name=value</code> in a terminal.</p>"
+        "with another value, change it in the form above, or give <code>--set name=value</code> in a terminal. "
+        "A value taken from a pipeline, or worked out, follows from the others and is not in the form.</p>"
         "<table><thead><tr><th>Parameter</th><th>Value</th>"
         f"<th>Used by</th></tr></thead><tbody>{''.join(rows)}</tbody></table></section>"
     )
@@ -259,11 +279,14 @@ def _last(project: Project, last: ChainRun | None) -> str:
             f'<td class="outcome {_e(result.outcome.replace(" ", "-"))}">{_e(result.outcome)}{message}</td>'
             f"<td>{_e(_when(result.started))}</td><td>{_e(_when(result.finished))}</td></tr>"
         )
-    values = ", ".join(f"{key} = {value}" for key, value in last.values.items())
-    told = f" with {values}" if values else ""
+    shown = [f"{key} = {value}" for key, value in last.values.items()]
+    shown += [f"{key} = {one['value']} ({one['how']}, from {one['file']})" for key, one in last.taken.items()]
+    shown += [f"{key} = {value}" for key, value in last.derived.items()]
+    told = f" with {', '.join(shown)}" if shown else ""
+    why = f'<pre class="message">{_e(last.message)}</pre>' if last.message else ""
     return (
         f'<section><h2>Last run</h2><p>Started {_e(_when(last.started))}{_e(told)}: '
-        f'<span class="outcome {_e(last.outcome)}">{_e(last.outcome)}</span>.</p>'
+        f'<span class="outcome {_e(last.outcome)}">{_e(last.outcome)}</span>.</p>{why}'
         "<table><thead><tr><th>Pipeline</th><th>Outcome</th><th>Started</th><th>Finished</th></tr></thead>"
         f"<tbody>{''.join(rows)}</tbody></table></section>"
     )

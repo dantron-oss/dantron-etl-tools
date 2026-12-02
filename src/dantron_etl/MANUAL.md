@@ -1418,6 +1418,15 @@ pipelines:
   tables show. Read it before running.
 - **A value every pipeline must agree on is a parameter**, such as the week. It replaces each
   pipeline's own `${rules.<name>}` value for that run. A parameter no pipeline uses is refused.
+- **A value that follows from the parameters is `derived`**, never a second parameter typed by
+  hand: `period_end: month_end([period])`, one expression of the language each, reading parameters
+  and derived values above it. Pipelines use it as `${rules.period_end}`. It cannot be given for a
+  run; `today()` is refused in it.
+- **A value one pipeline works out for a later one is `from_pipelines`**: `as_at: {pipeline:
+  find_as_at, file: out/as_at.csv, column: as_at, example: 2026-03-14}`. The chain is checked with the
+  example; in a real run the value is read from that one-row file once `find_as_at` has finished,
+  and the chain is checked again before anything else starts. Every pipeline using it must run after
+  `find_as_at`. Never have a script read the file and pass it on.
 - **Run it:** `dantron-etl run <chain>` checks it and prints the plan; `--write` runs it for real
   after listing every write; `--set name=value`, `--from <pipeline>`, `--until <pipeline>`.
   `dantron-etl check chains/<chain>.yaml` checks it alone.
