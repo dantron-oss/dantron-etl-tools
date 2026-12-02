@@ -19,12 +19,15 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `path` | string | required |  | The PDF to write, ending in .pdf. With 'file_name_from', a '*' in the name stands for each value. |
 | `file_name_from` | string | optional |  | Write one PDF per value of this column. Every port must carry it. Left out, one PDF. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. |
+| `allow_empty` | boolean | default `false` |  | With 'file_name_from': when there are no rows, so no documents, write no PDF and hand on one 'skipped' row instead of stopping the run. |
 | `overwrite` | boolean | default `false` |  | Set true to replace a file already there. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each PDF. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
 | `page_size` | string | default `letter` | `letter`, `a4` | 'letter' or 'a4'. |
 | `orientation` | string | default `portrait` | `portrait`, `landscape` | 'portrait' or 'landscape'. |
 | `margin` | number | default `0.5` |  | The margin on every side, in inches. |
 | `logo` | string | optional |  | A PNG or JPEG drawn at the top left of every page's first page. |
+| `logo_width` | number | optional |  | With 'logo': its width in inches. Given alone, the height keeps the picture's shape. |
+| `logo_height` | number | optional |  | With 'logo': its height in inches. Given alone, the width keeps the picture's shape. Left out with 'logo_width' too, 0.75. |
 | `logo_text` | string | optional |  | A name drawn instead of the logo, or in its place when the logo file is missing. |
 | `letterhead` | object | optional |  | Fields at the top right, such as the date and the invoice number, from a port with one row per document. |
 | `letterhead.port` | string | required |  | The port with one row per document. |
@@ -35,7 +38,23 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].kind` | string | required | `table`, `text` | 'table' or 'text'. |
 | `blocks[].port` | string | required |  | The port whose rows it draws. |
 | `blocks[].title` | string | optional |  | A heading drawn above the block. |
+| `blocks[].title_style` | object | optional |  | With 'title': how the title looks. Left out, 12 points and bold. |
+| `blocks[].title_style.size` | number | optional |  | Its size in points. Left out, 12. |
+| `blocks[].title_style.bold` | boolean | optional |  | Bold. Left out, true. |
 | `blocks[].headings` | boolean | optional |  | With 'table': draw the column names. Left out, true. |
+| `blocks[].heading_labels` | array | optional |  | With 'table': a heading to draw in place of a column's name. The data keeps its names. |
+| `blocks[].heading_labels[].column` | string | required |  | The column. |
+| `blocks[].heading_labels[].label` | string | required |  | The heading drawn over it. |
+| `blocks[].heading_labels_from` | string | optional |  | With 'table': a port whose rows give headings, in text columns 'column' and 'label'. A column with no row keeps its name. |
+| `blocks[].blank_headings` | array | optional |  | With 'table': columns whose heading cell is left empty. |
+| `blocks[].blank_headings[]` | string | optional |  | One column. |
+| `blocks[].heading_style` | object | optional |  | With 'table': how the heading row looks. Left out, bold, the table's size, with a line under it. |
+| `blocks[].heading_style.bold` | boolean | optional |  | Bold. Left out, true. |
+| `blocks[].heading_style.size` | number | optional |  | Its size in points. Left out, the table's. |
+| `blocks[].heading_style.line_below` | boolean | optional |  | A line under the heading row. Left out, true. |
+| `blocks[].drop_empty_columns` | array | optional |  | With 'table': columns left out of a document's table when they are empty on every one of its rows. Each rule names one 'column' or a 'type'. |
+| `blocks[].drop_empty_columns[].column` | string | optional |  | One column. |
+| `blocks[].drop_empty_columns[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
 | `blocks[].font_size` | number | optional |  | With 'table': the size of its text. Left out, 9. |
 | `blocks[].allow_empty` | boolean | optional |  | Draw the block when its port has no rows. |
 | `blocks[].formats` | array | optional |  | With 'table': how each number column is written. A decimal column needs one. |
@@ -73,11 +92,14 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].widths[].column` | string | optional |  | One column. |
 | `blocks[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
 | `blocks[].widths[].inches` | number | required |  | The width, in inches. |
+| `blocks[].widths_fit` | string | optional | `refuse`, `shrink` | With 'table': what to do when the stated widths do not fit the page. 'refuse' stops the run; 'shrink' narrows every stated width by one factor until the table fits. Left out, 'refuse'. |
 
 More on some settings:
 
 - `path`: For example 'out/invoices/*.pdf' with file_name_from: invoice_file.
 - `logo`: For example 'config/assets/logo.png'.
+- `logo_width`: For example 1.5, with 'logo_height' left out to keep the picture's shape.
+- `allow_empty`: Set it when a month may have no documents, such as no partner owed a statement.
 
 ## Notes
 
@@ -87,14 +109,19 @@ More on some settings:
 - A 'formats' rule names one 'column', or a 'type' to reach every column of it, such as the period columns a cross_tab made. A rule with 'when' holds on the rows that column picks and beats one without: whole numbers on a count row, percentages on a rate row. A column rule beats a type rule.
 - 'percent: true' shows 0.3 as 30.0%. 'zero_text' and 'empty_text' show a zero or an empty value as other text, such as '-'.
 - 'line_above' and 'line_below' draw one rule over a row ('row_styles') or a single cell ('cell_styles'); 'line_weight' sets its thickness in points. A cell style beats a row style.
-- 'widths' fixes a column's width in inches; columns without one fit their text. Fixed widths too wide for the page are refused rather than cut.
+- 'widths' fixes a column's width in inches; columns without one fit their text. Fixed widths too wide for the page are refused rather than cut, unless 'widths_fit: shrink', which narrows every stated width by one factor until the table fits. A column narrowed below its text is not wrapped, so look at the PDF.
+- 'drop_empty_columns' leaves a column out of one document's table when it is empty on every one of that document's rows: null, or blank text. Columns to its right move left, and its width, format and cell-style rules are skipped there. A rule names one 'column' or a 'type', such as Float64; a column the block does not draw is refused. Every column is still checked, so a decimal column with no format rule is refused even where it is empty.
+- 'heading_labels' and 'heading_labels_from' draw other text in place of a column's name; the data keeps its names. 'heading_labels_from' names a port with text columns 'column' and 'label'. With 'file_name_from', a labels port that has that column is split per document like the others; one without it gives every document all its rows. A column with no label keeps its name; two labels for one column, or a label for a column the block does not draw, are refused. Two columns may share a label.
+- 'blank_headings' leaves a column's heading cell empty. 'heading_style' sets the heading row's 'bold', 'size' and 'line_below'; each left out keeps the usual look: bold, with a line under it. 'title_style' sets a title's 'size' and 'bold'; left out, 12 points and bold.
 - Dates are written YYYY-MM-DD. A true/false column is refused unless it only picks rows for 'row_styles', where it is not drawn.
 - To lay out a grid of lines by period, make it with cross_tab first and draw the wide table: the PDF draws rows, it does not reshape them.
 - A 'text' block's port has a 'text' column and may have a 'style' column: h1, h2, body, note or warn, as write_excel's notes tab.
 - A table wider than the page is drawn smaller, down to 6 points; one still too wide is refused, naming it, rather than cut off.
 - The letterhead port must have exactly one row per document. A missing logo file is refused unless 'logo_text' is given to draw in its place.
+- The logo is drawn 0.75 inches tall. 'logo_width' or 'logo_height' alone sizes it keeping its shape; both set both.
 - Every document is drawn and checked before any file is written, and the same rows always give the same file, byte for byte.
 - With 'file_name_from' the rules of write_csv and write_excel apply: each value must be a safe file name, and a matching file this run does not write stops the run unless clear_matching_files is true.
+- With 'file_name_from' and no rows at all there is no document to write, and the run stops, unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and 'written' has one row: the configured path, with status 'skipped'.
 
 ## Example 1
 
@@ -158,6 +185,60 @@ Rows out:
 | {scratch}/invoice_B-1002.pdf | written |
 
 Two partners give two PDFs, invoice_A-1001.pdf and invoice_B-1002.pdf. Each has 'Example Co' at the top left, its invoice number and date at the top right, and its three lines, amounts as $4,200.00, the net payment bold in a yellow box. 'written' names both files.
+
+## Example 2
+
+a grid of quarters per partner, leaving out the quarters a partner has no figures for, under headings from a port
+
+```yaml fragment
+tool: write_pdf
+config:
+  path: '{scratch}/statement_*.pdf'
+  file_name_from: partner
+  blocks:
+  - kind: table
+    port: grid
+    title: Fees by quarter
+    formats:
+    - type: Float64
+      decimals: 2
+    drop_empty_columns:
+    - type: Float64
+    heading_labels:
+    - column: line
+      label: Item
+    heading_labels_from: labels
+```
+
+Rows in:
+
+`grid`
+
+| partner | line | 2026-Q1 | 2026-Q2 | 2026-Q3 |
+|---|---|---|---|---|
+| Partner A | Sales | 1234.56 | 1000.0 | 800.0 |
+| Partner A | Fee | 123.46 | 100.0 | 80.0 |
+| Partner B | Sales | null | null | 500.0 |
+| Partner B | Fee | null | null | 50.0 |
+
+`labels`
+
+| column | label |
+|---|---|
+| 2026-Q1 | Jan-Mar 2026 |
+| 2026-Q2 | Apr-Jun 2026 |
+| 2026-Q3 | Jul-Sep 2026 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/statement_Partner A.pdf | written |
+| {scratch}/statement_Partner B.pdf | written |
+
+Partner A's PDF has columns Item, Jan-Mar 2026, Apr-Jun 2026 and Jul-Sep 2026. Partner B has figures for the third quarter only, so its table has Item and Jul-Sep 2026. The labels port has no 'partner' column, so both documents use all its rows. The data's column names do not change.
 
 ---
 

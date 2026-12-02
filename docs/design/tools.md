@@ -1096,7 +1096,20 @@ document id out of the file, so the same rows give the same bytes. The standard 
 used, so no font file has to ship.
 
 **Too wide is refused, not cut.** A table is drawn smaller, down to 6 points, and then refused,
-naming it; a column drawn off the page is a figure nobody sees.
+naming it; a column drawn off the page is a figure nobody sees. 'widths_fit: shrink' is the one
+way past it for stated widths: every stated width is narrowed by the same factor, so the columns
+keep their proportions, and the columns without a width keep the size their text needs.
+
+**Leaving out an empty column is a layout choice, not a reshape.** One flow writes a document per
+partner from one wide grid; a partner with no figures in a quarter should not get an empty
+column. select_columns' 'drop_when_empty' cannot do it, because it looks at all the rows, before
+the split. So 'drop_empty_columns' looks at each document's own rows. It only hides a column that
+is empty there: nothing is computed, and every column is still checked, so a column that could
+not be drawn is refused whether or not one document happens to leave it out.
+
+**Headings are labels, not renames.** 'heading_labels' changes only the text over a column. The
+data keeps its names, so every rule (formats, widths, styles) still names the column as the flow
+does, and a label can repeat or hold any text without clashing with another column's name.
 
 ## write_csv
 
