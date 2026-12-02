@@ -22,6 +22,7 @@ Run it from anywhere inside a project. A project is a folder with an `etl-projec
 | `dantron-etl functions` | The functions an expression may use, with an example each. |
 | `dantron-etl catalog` | Writes the tool catalog as a page (`tool_catalog.html`) and as JSON. The viewer shows the same page. |
 | `dantron-etl migrate <files>` | Reports what in older pipeline files uses names that have changed. `--write` rewrites them. |
+| `dantron-etl repair-pivots --check <files or folders>` | Lists the workbooks whose pivot caches link to another cache's rows, as openpyxl saved them before 0.20.3. `--out <folder>` writes a repaired copy of each; `--in-place` repairs each file itself. See [the cookbook](cookbook.md#repair-pivot-caches-in-old-workbooks). |
 | `dantron-etl --version` | Prints the version. |
 
 A command that succeeds exits with 0. A refusal or a failed step exits with 1, and a mistake in the
@@ -85,22 +86,23 @@ usage: dantron-etl [-h] [--version] <command> ...
 Build, check, run and look at data pipelines written as YAML files.
 
 options:
-  -h, --help   show this help message and exit
-  --version    show program's version number and exit
+  -h, --help       show this help message and exit
+  --version        show program's version number and exit
 
 commands:
   <command>
-    view       Open the viewer for the project you are in.
-    run        Run a pipeline, or a chain of pipelines.
-    chain      Write a first chain file from what your pipelines read and write.
-    check      Check a pipeline file without running it.
-    tools      List every tool, grouped by what it does.
-    help       Show everything about one tool.
-    functions  List the functions a [column] expression may use.
-    catalog    Write the tool catalog as a page you can open in a browser.
-    migrate    Rewrite older pipeline files in the current tool and setting names.
-    new        Make a new project folder with a working example.
-    init       Add the viewer's settings and launchers to a repo you already have.
+    view           Open the viewer for the project you are in.
+    run            Run a pipeline, or a chain of pipelines.
+    chain          Write a first chain file from what your pipelines read and write.
+    check          Check a pipeline file without running it.
+    tools          List every tool, grouped by what it does.
+    help           Show everything about one tool.
+    functions      List the functions a [column] expression may use.
+    catalog        Write the tool catalog as a page you can open in a browser.
+    migrate        Rewrite older pipeline files in the current tool and setting names.
+    repair-pivots  Find and repair workbooks whose pivot tables read another pivot cache's rows.
+    new            Make a new project folder with a working example.
+    init           Add the viewer's settings and launchers to a repo you already have.
 
 Start here:  dantron-etl new my-project   then   cd my-project   then   dantron-etl view
 Help on one command:  dantron-etl <command> --help
@@ -347,6 +349,42 @@ options:
   -h, --help       show this help message and exit
   --write          change the files; without it, only report
   --port-map PATH  also write the renamed output ports to PATH as JSON
+```
+
+### `dantron-etl repair-pivots`
+
+```text
+usage: dantron-etl repair-pivots [-h] (--check | --out DIR | --in-place) [--overwrite]
+                                 PATH [PATH ...]
+
+Find and repair workbooks whose pivot tables read another pivot cache's rows.
+
+openpyxl, when it saves a workbook of several pivot caches, links every cache to the first
+cache's rows. Excel then asks to repair the file, or shows a pivot built on the wrong rows
+until it is refreshed. --check lists the workbooks affected and changes nothing. Otherwise each
+one affected is repaired, into the --out folder or in place with --in-place. Only the links
+change; every other part of the file is copied as it was. A workbook whose rows cannot be
+matched to their cache for certain is named and left alone.
+
+A folder is searched for .xlsx and .xlsm files, in its subfolders too. A copy written to --out
+keeps its name, and its subfolder below the folder named.
+
+Exits with 0 when no workbook is affected (with --check) or every one was repaired, 1 when one
+is affected (with --check) or could not be repaired, and 2 when a file cannot be read.
+
+positional arguments:
+  PATH         workbooks, or folders to search for them
+
+options:
+  -h, --help   show this help message and exit
+  --check      only list the workbooks affected; change nothing
+  --out DIR    write a repaired copy of each workbook affected into this folder
+  --in-place   replace each workbook affected with its repaired copy
+  --overwrite  with --out, replace a copy already in the folder
+
+Example:
+  dantron-etl repair-pivots --check reports
+  dantron-etl repair-pivots reports --out repaired
 ```
 
 <!-- help: end -->
