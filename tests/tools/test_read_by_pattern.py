@@ -183,8 +183,8 @@ class TestRefusedBeforeARowIsRead:
     @pytest.mark.parametrize(
         ("config", "said"),
         [
-            ({"path": "a.csv", "paths_matching": "*.csv", "file_column": "file"}, "both was given"),
-            ({}, "neither was given"),
+            ({"path": "a.csv", "paths_matching": "*.csv", "file_column": "file"}, "'path' and 'paths_matching' were given"),
+            ({}, "none was given"),
             ({"path": "a.csv", "file_column": "file"}, "only used with 'paths_matching'"),
             ({"paths_matching": "*.csv"}, "'file_column' is required"),
             ({"paths_matching": "in/bank.csv", "file_column": "file"}, "names one file"),

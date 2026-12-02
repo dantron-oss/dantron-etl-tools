@@ -334,6 +334,18 @@ Capabilities that each replace a shape you would otherwise build badly:
   `read_excel` with `paths_matching: inbox/bank_*.csv` and a `file_column`. Files are read in name
   order and must have the same columns; no match is refused, and the saved run records each file's
   hash. Not one read step per file and a `union`, which has to be edited every week.
+- **Only some columns from every file** (one workbook made by hand has an extra `note` column) —
+  `columns: [invoice, amount]` on `read_csv` or `read_excel` keeps those, in that order, from each
+  file; any other column is left out unchecked. A listed column a file lacks stops the run, naming
+  the file, unless `missing_columns: fill_blank`; one no file has is refused as a typo. `read_json`
+  does the same with `fields`. Not `select_columns` after the read, which comes too late: the files
+  are refused for differing before it runs.
+- **Files picked by a rule on their names** (only the ledgers, from a folder and its zip archives)
+  — `list_files`, then `filter` on `name` or `path`, then a reader with
+  `paths_from: {port: paths, column: path}`. Each row is one path as list_files writes it, a file
+  inside a zip archive included; the files are read in the rows' order and stacked as
+  `paths_matching` stacks them. No rows, a blank path and a path given twice are refused. Not a
+  pattern stretched to fit, nor a script that copies the chosen files to a folder.
 - **One file per region, or per any value** — `write_excel` or `write_csv` with
   `file_name_from: file_name` and a `*` in `path` (`output/regions/*.xlsx`). Each value of the
   column is a whole file name; make it in a `formula` step first. Every file is checked before any
@@ -1482,8 +1494,8 @@ pipelines:
 - **One real run per chain and values at a time.** A second is refused with `ChainAlreadyRunning`,
   naming who holds the lock and since when. A lock left by a killed run on the same computer is
   cleared by the next run; one from another computer names the file to delete.
-- **A `list_files` step with `patterns_from`** is taken to read any file, so its pipeline must run
-  after every pipeline in the chain that writes a file.
+- **A `list_files` step with `patterns_from`**, and a reader with `paths_from`, is taken to read
+  any file, so its pipeline must run after every pipeline in the chain that writes a file.
 - **A landing folder is a hand-off.** get_api's `land_to` and land_files' `folder` write every file
   in the folder. get_api's `replay_from` reads every file in it, and so does a read of a file or a
   pattern inside it, such as `read_json` of its manifest. The pipeline that replays or reads must

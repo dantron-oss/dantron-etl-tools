@@ -266,29 +266,36 @@ def _refuse_whole_numbers_a_float_would_change(tool: str, column: str, frames: S
             )
 
 
-def check_source_fields(tool: str, config: Mapping[str, object], endings: Sequence[str]) -> str | None:
-    """Refuse a reader's settings that name neither or both of 'path' and 'paths_matching', or a misplaced 'file_column'.
+#: The settings that say which file or files a reader reads. A step gives exactly one.
+SOURCE_FIELDS: Final[tuple[str, ...]] = ("path", "paths_matching", "paths_from")
 
-    Returns the pattern, or None when the step reads the one file at 'path'.
+
+def check_source_fields(tool: str, config: Mapping[str, object], endings: Sequence[str]) -> str:
+    """Refuse a reader's settings that give none or several of SOURCE_FIELDS, or a misplaced 'file_column'.
+
+    Returns the one given. 'file_column' is required with 'paths_matching' or 'paths_from', which
+    read several files, and refused with 'path'.
     """
-    path, pattern, column = config.get("path"), config.get("paths_matching"), config.get("file_column")
-    if (path is None) == (pattern is None):
-        given = "both" if path is not None else "neither"
+    given = [field for field in SOURCE_FIELDS if config.get(field) is not None]
+    column = config.get("file_column")
+    if len(given) != 1:
+        said = f"{' and '.join(repr(field) for field in given)} were" if given else "none was"
         raise ConfigError(
-            f"{tool} needs exactly one of config fields 'path' and 'paths_matching', but {given} was given"
+            f"{tool} needs exactly one of config fields 'path', 'paths_matching' and 'paths_from', but {said} given"
         )
-    if pattern is None:
+    if given[0] == "path":
         if column is not None:
             raise ConfigError(
-                f"config field 'file_column' names {column!r}, but it is only used with 'paths_matching'; "
-                f"one file needs no column saying which file it is"
+                f"config field 'file_column' names {column!r}, but it is only used with 'paths_matching' or "
+                f"'paths_from'; one file needs no column saying which file it is"
             )
-        return None
-    check_pattern(tool, "paths_matching", pattern, endings)
+        return "path"
+    if given[0] == "paths_matching":
+        check_pattern(tool, "paths_matching", str(config["paths_matching"]), endings)
     if column is None:
         raise ConfigError(
-            "config field 'file_column' is required with 'paths_matching': without it, rows from different "
+            f"config field 'file_column' is required with '{given[0]}': without it, rows from different "
             "files cannot be told apart"
         )
-    check_output_column(pl.DataFrame(), column, "file_column", replace=None)
-    return pattern
+    check_output_column(pl.DataFrame(), str(column), "file_column", replace=None)
+    return given[0]

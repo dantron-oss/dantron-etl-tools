@@ -9,20 +9,25 @@ Use read_json to start a flow from a .json file. 'records_at' says where the rec
 ## Ports
 
 - **Reads:** nothing
+  (a step reads the ports its own settings name; these are the example's)
 - **Gives:** `rows`
 
 ## Settings
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `path` | string | optional |  | The file to read. It must end in .json. Give this or 'paths_matching'. |
+| `path` | string | optional |  | The file to read. It must end in .json. Give this, 'paths_matching' or 'paths_from'. |
 | `paths_matching` | string | optional |  | A pattern instead of one file, such as 'in/orders_*.json': every file it matches is read, in name order, and the rows are stacked. |
-| `file_column` | string | optional |  | With 'paths_matching': the name of a column saying which file each row came from. |
+| `paths_from` | object | optional |  | The files to read, one per row of an input port, such as the rows list_files gives after a filter. Every file is read, in the rows' order, and the rows are stacked. Give this, 'path' or 'paths_matching'. |
+| `paths_from.port` | string | required |  | The input port. |
+| `paths_from.column` | string | required |  | The text column holding each file's path. |
+| `file_column` | string | optional |  | With 'paths_matching' or 'paths_from': the name of a column saying which file each row came from. |
 | `records_at` | string | optional |  | Where the records sit in the file, as keys joined with dots, such as 'data.items'. Left out, the whole file is the records. |
 | `column_names_at` | string | optional |  | Where the file holds the list of column names, in order, when each record at 'records_at' is a list of values rather than an object, such as 'data.cols'. |
 | `column_name_key` | string | optional |  | With 'column_names_at': when that list holds objects, the key of each that holds its name, such as 'name'. Left out, the list holds the names as text. |
 | `fields` | array | optional |  | Only these keys of each record, in this order, each a column named as written, such as [id, owner.name]. Left out, every key is read. With it, one object in the file is one record whatever its other keys hold. |
 | `fields[]` | string | optional |  | One key, with dots for a nested key. |
+| `missing_columns` | string | default `refuse` | `refuse`, `fill_blank` | With 'fields': what to do when a file lacks one of them. 'refuse' (left out) stops the run, naming the file; 'fill_blank' leaves that file's rows blank in it. |
 | `key_column` | string | optional |  | When the records are an object of objects: the column each record's key goes in. Each inner object becomes a row. |
 | `column_types` | array | optional |  | Columns whose worked-out type is wrong, with the type they should be. |
 | `column_types[].column` | string | required |  | The column name, with dots for a nested key, such as 'rate.v'. |
@@ -36,7 +41,9 @@ More on some settings:
 
 - `path`: For example 'data/orders.json' or 's3://example-bucket/in/orders.json'. It must end in .json.
 - `paths_matching`: For example 'inbox/orders_*.json'. It must end in .json.
+- `paths_from`: For example {port: paths, column: path}, with that port wired to list_files' rows after a filter.
 - `file_column`: For example 'file'. It is added after the other columns.
+- `missing_columns`: For example fill_blank, when a file made by hand may lack a key the others have.
 - `records_at`: For example 'data', or 'data.items', or 'card.csv' for the one object under that key.
 - `column_names_at`: For example 'data.cols', for {"data": {"cols": ["region", "amount"], "rows": [["North", 1234.56]]}} with records_at: data.rows.
 - `column_name_key`: For example 'name', for cols holding [{"name": "region"}, {"name": "amount"}]. Required when the names are objects; refused when they are text.
@@ -56,6 +63,7 @@ More on some settings:
 - An object of objects, such as {"a.csv": {"rows": 3}, "b.csv": {"rows": 5}}, is read with 'key_column': each inner object becomes a row, its key in that column, in the file's order. Without 'key_column' it is refused, saying to name one.
 - Some files give each record as a list of values and the column names once, elsewhere, such as a saved query answer {"data": {"cols": [{"name": "region"}], "rows": [["North"]]}}. Set records_at: data.rows and column_names_at: data.cols, and column_name_key: name when the names are objects, as get_api reads the same answer. Each list becomes a row, its values in the names' order. A row with too few or too many values, a record that is not a list, and a name that is missing, not text, blank or given twice are refused, naming the row. No rows with names present is an empty table with those columns, under allow_empty.
 - fields: [id, owner.name] reads only those keys of each record: one column each, in that order, named as written. A dotted name reaches into a nested object; a key holding dots is read whole when the record has it. The other keys are not read at all, so one object that holds lists of objects, such as {"id": 7, "database_id": 2, "result_metadata": [{"name": "a"}]}, is one record with fields: [id, database_id]. A field missing from a record is refused, naming the record and the keys it has, never read as null. A field holding an object is refused (name its keys instead), and so is one holding a list with an object in it. A list of plain values is kept as its JSON text. 'column_types' may name only fields, and with allow_empty must name every field. 'fields' with column_names_at is refused.
+- fields is read_json's way to keep only some columns from every file; read_csv and read_excel call it 'columns'. With missing_columns: fill_blank, a field a record lacks is null in its row instead of refused. A field no record of any file has is still refused, as a typo.
 - 'fields' with 'key_column' is refused: an object of objects gives each inner object's keys. Keep the columns you need with select_columns after this step.
 - 'key_column' with a list of records is refused, because a list has no keys. A 'key_column' that is also a field of a record is refused, naming the record.
 - Types are worked out from every record: whole numbers, decimals (Float64), true/false or text. A column holding numbers in some records and text in others is refused; say what it is in 'column_types'. A list is kept as its JSON text, such as '["a", "b"]'.
@@ -64,6 +72,8 @@ More on some settings:
 - No records at all is refused, because it usually means the wrong file or 'records_at'. When none is a correct answer, set allow_empty: true and list every column in 'column_types', so the empty table still has its columns.
 - paths_matching reads every file a pattern matches, such as 'in/orders_*.json', in name order, each with the same settings. A pattern that matches no file is refused. Every file must give the same columns; a file that differs is refused, naming it.
 - file_column holds each file's name from the pattern's folder. The saved run records each file read: its name, its rows and the SHA-256 of its bytes.
+- paths_from reads the file each row of a port names, such as list_files' rows after a filter that picks them by name. Each row holds one path, never a pattern: a file here, an s3:// address, or a file inside a zip archive, as list_files writes them. They are read in the rows' order, each exactly as naming it in 'path' would, and stacked as paths_matching stacks them.
+- With paths_from, file_column holds each path as the row wrote it. A path is read from the folder the run started in, as list_files lists it. No rows, a blank path, a path given twice and a file that is not there are refused, naming them.
 - A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.json'. A pattern may match archives and files: 'sent/*.zip!*.json'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.

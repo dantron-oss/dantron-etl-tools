@@ -49,6 +49,29 @@ from ._files import (
     stacked_files,
     stacked_type,
 )
+from ._paths_from import (
+    PATHS_FROM,
+    PATHS_FROM_FIELD_HELP,
+    check_listed_files,
+    listed_paths,
+    path_bytes,
+    paths_from_field,
+    paths_from_notes,
+    paths_from_port,
+)
+from ._picked_columns import (
+    COLUMNS,
+    MISSING_COLUMNS,
+    REFUSE,
+    Picked,
+    check_columns_settings,
+    check_has_columns,
+    columns_field,
+    columns_notes,
+    filled,
+    kept,
+    missing_columns_field,
+)
 
 _EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/rows.xlsx"
 _MONTHS_EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/months.xlsx"
@@ -77,14 +100,20 @@ class ReadExcel:
     name = "read_excel"
     description = "Read a sheet of an Excel workbook into a table, or stack several matching sheets."
     category = "input"
+    # Empty: with 'paths_from' the port holding the paths is named in the settings, through input_ports_for.
     input_ports = ()
     output_ports = ("rows",)
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
+        """The port 'paths_from' names, or none."""
+        return paths_from_port(config)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
             "path": ConfigField(
                 type="string",
-                description="The workbook to read. It must end in .xlsx or .xls. Give this or 'paths_matching'.",
+                description="The workbook to read. It must end in .xlsx or .xls. Give this, 'paths_matching' or "
+                "'paths_from'.",
                 required=False,
                 default=None,
                 non_empty=True,
@@ -99,12 +128,16 @@ class ReadExcel:
                 non_empty=True,
                 file_path=True,
             ),
+            PATHS_FROM: paths_from_field(),
             "file_column": ConfigField(
                 type="string",
-                description="With 'paths_matching': the name of a column saying which workbook each row came from.",
+                description="With 'paths_matching' or 'paths_from': the name of a column saying which workbook each "
+                "row came from.",
                 required=False,
                 default=None,
             ),
+            COLUMNS: columns_field("workbook"),
+            MISSING_COLUMNS: missing_columns_field(),
             "sheet": ConfigField(
                 type="string",
                 description="The name of the one sheet to read, such as 'Sales'. Give this or "
@@ -171,6 +204,7 @@ class ReadExcel:
                 _finds_the_header_example(),
                 _reads_error_text_example(),
                 _reads_from_an_archive_example(),
+                _picks_columns_from_listed_workbooks_example(),
             ),
             notes=(
                 "A sheet is always named or matched, never picked by position, so a cover sheet added "
@@ -200,7 +234,7 @@ class ReadExcel:
                 "number 2026 and the text '2026' count as repeated.",
                 "A heading that is a date or true/false is refused, because it cannot name a column.",
                 "There is no cell range. skip_rows reaches a header below a title block; to narrow "
-                "columns or rows, use select_columns or filter afterwards.",
+                "rows, use filter afterwards, and to narrow columns, 'columns'.",
                 "When the title block above the header is a different height from file to file, use "
                 "header_row_containing instead of skip_rows. The header is the first row that holds "
                 "every heading listed, in any column and any order. Rows above it are never read.",
@@ -239,13 +273,22 @@ class ReadExcel:
                 "each cell from the right reading, so a large sheet takes a few times longer.",
                 "The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes "
                 "back 99999999999.990005493.",
+                *columns_notes("workbook"),
+                "With 'columns', a row is still dropped only when it is blank in every column of the sheet, so "
+                "leaving columns out never drops a row. With sheets_matching, a column counts as in the workbook "
+                "when any matched sheet has it.",
+                *paths_from_notes("workbook"),
                 archive_note(".xlsx"),
                 *STORAGE_NOTES,
             ),
             field_help={
                 "path": "For example 'data/sales.xlsx', 'data/sales.xls' or 's3://example-bucket/in/sales.xlsx'.",
                 "paths_matching": "For example 'inbox/sales_*.xlsx'.",
+                PATHS_FROM: PATHS_FROM_FIELD_HELP,
                 "file_column": "For example 'file'. It is added after the other columns.",
+                COLUMNS: "For example [invoice, amount], to read those two columns from workbooks that hold more.",
+                MISSING_COLUMNS: "For example fill_blank, when a workbook made by hand may lack a column the others "
+                "have.",
                 "sheet": "For example 'Sales'. It must match exactly.",
                 "skip_rows": "For example 3, to skip a title block. Not negative.",
                 HEADER_ROW_CONTAINING: "For example ['Store Name', 'Sales Total']. Two or three "
@@ -262,9 +305,10 @@ class ReadExcel:
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a path that is not .xlsx or .xls, a negative skip, and a sheet setting that is missing, doubled or misplaced."""
-        check_addresses("read_excel", config, ("path", "paths_matching"))
+        # A path on the port may be an address, so a sign-in setting is not refused as unused there.
+        check_addresses("read_excel", config, ("path", "paths_matching"), any_address=config.get(PATHS_FROM) is not None)
         check_archive_settings("read_excel", config, reads=("path", "paths_matching"))
-        if check_source_fields("read_excel", config, _FORMATS) is None:
+        if check_source_fields("read_excel", config, _FORMATS) == "path":
             path = config["path"]
             if not path.lower().endswith(_FORMATS):
                 raise ConfigError(
@@ -277,6 +321,7 @@ class ReadExcel:
             raise ConfigError(f"config field 'skip_rows' must not be negative, got {config['skip_rows']}")
         _check_header_row_containing(config)
         refuse_on_xls(config)
+        check_columns_settings("read_excel", config, added=("file_column", "sheet_column"))
 
         sheet = config.get("sheet")
         pattern = config.get("sheets_matching")
@@ -309,6 +354,9 @@ class ReadExcel:
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a workbook that is not there, or a pattern matching none, before the run starts."""
+        if config.get(PATHS_FROM) is not None:
+            check_listed_files("read_excel", listed_paths("read_excel", inputs, config, _FORMATS), config, refuse_empty=False)
+            return
         pattern = config.get("paths_matching")
         if in_archive(pattern):
             matching_entries("read_excel", "paths_matching", pattern, config)
@@ -328,23 +376,27 @@ class ReadExcel:
         require_file_to_read("read_excel", config["path"])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
-        pattern = config.get("paths_matching")
         found = Found()
-        if pattern is None and in_archive(config["path"]):
-            data = entry_bytes("read_excel", "path", config["path"], config)
-            return Ports({"rows": _read_workbook(data, config, found, shown=config["path"])}, notes=_notes(found))
-        if pattern is None and is_remote(config["path"]):
-            with local_copy("read_excel", "path", config["path"], config) as copy:
-                rows = _read_workbook(copy, config, found, shown=config["path"])
+        wanted = config.get(COLUMNS)
+        path = config.get("path")
+        if path is not None:
+            if in_archive(path):
+                data = entry_bytes("read_excel", "path", path, config)
+                one = _read_workbook(data, config, found, shown=path)
+            elif is_remote(path):
+                with local_copy("read_excel", "path", path, config) as copy:
+                    one = _read_workbook(copy, config, found, shown=path)
+            else:
+                one = _read_workbook(path, config, found)
+            ((_, rows),) = filled("read_excel", [(path, *one)], wanted)
             return Ports({"rows": rows}, notes=_notes(found))
-        if pattern is None:
-            return Ports({"rows": _read_workbook(config["path"], config, found)}, notes=_notes(found))
-        frames: list[tuple[str, pl.DataFrame]] = []
+        picked: list[Picked] = []
         files: list[FileRead] = []
-        for name, data, frame in _workbooks(pattern, config, found):
+        for name, data, (frame, lacking) in _workbooks(inputs, config, found):
             check_output_column(frame, config["file_column"], "file_column", replace=None)
-            frames.append((name, frame))
+            picked.append((name, frame, lacking))
             files.append(file_read(name, data, frame.height))
+        frames = filled("read_excel", picked, wanted)
         return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files, notes=_notes(found))
 
 
@@ -354,8 +406,20 @@ def _notes(found: Found) -> list[str]:
     return [] if note is None else [note]
 
 
-def _workbooks(pattern: str, config: Mapping[str, Any], found: Found) -> Iterator[tuple[str, bytes, pl.DataFrame]]:
-    """Each workbook the pattern matches, in name order: the name it is shown by, its bytes, and its rows."""
+def _workbooks(
+    inputs: Ports, config: Mapping[str, Any], found: Found
+) -> Iterator[tuple[str, bytes, tuple[pl.DataFrame, frozenset[str]]]]:
+    """Each workbook to read: the name it is shown by, its bytes, its rows and the listed columns it lacked.
+
+    The workbooks the pattern in 'paths_matching' matches, in name order, or those 'paths_from'
+    names, in row order, each shown by its path as the row wrote it.
+    """
+    if config.get(PATHS_FROM) is not None:
+        for path in listed_paths("read_excel", inputs, config, _FORMATS):
+            data = path_bytes("read_excel", path, config)
+            yield path, data, _read_workbook(data, config, found, shown=path)
+        return
+    pattern = config["paths_matching"]
     if in_archive(pattern):
         for one in matching_entries("read_excel", "paths_matching", pattern, config):
             data = one.read()
@@ -373,12 +437,15 @@ def _workbooks(pattern: str, config: Mapping[str, Any], found: Found) -> Iterato
             yield name, data, _read_workbook(copy, config, found, shown=where)
 
 
-def _read_workbook(path: str | bytes, config: Mapping[str, Any], found: Found, shown: str | None = None) -> pl.DataFrame:
+def _read_workbook(
+    path: str | bytes, config: Mapping[str, Any], found: Found, shown: str | None = None
+) -> tuple[pl.DataFrame, frozenset[str]]:
     """One workbook read as the settings say: its one sheet, or its matching sheets stacked.
 
     ``path`` is the file read, or the workbook's bytes, as for one inside an archive; ``shown`` is how
     a refusal names it, when that differs, as for a copy fetched from storage. Error cells read as
-    empty are counted in ``found``.
+    empty are counted in ``found``. With 'columns', the rows have the listed columns, in order, and
+    the listed columns the workbook lacks come back too, blank until ``filled`` types them.
     """
     if isinstance(path, bytes):
         assert shown is not None, "a workbook read from its bytes is named by the path it came from"
@@ -396,6 +463,7 @@ def _read_workbook(path: str | bytes, config: Mapping[str, Any], found: Found, s
         raise ConfigError(f"read_excel could not open '{shown}' as an Excel workbook: {reason}") from error
 
     sheet_names = reader.sheet_names
+    wanted = config.get(COLUMNS)
     if sheet is None:
         return _read_matching(reader, path, config, shown, found)
     if sheet not in sheet_names:
@@ -405,7 +473,11 @@ def _read_workbook(path: str | bytes, config: Mapping[str, Any], found: Found, s
         )
     if config[HEADER_ROW_CONTAINING] is not None:
         skip_rows = _header_row(reader, shown, sheet, config[HEADER_ROW_CONTAINING])
-    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT], shown=shown, errors=(config.get(ERROR_CELLS, "empty"), found))
+    frame = _read_sheet(
+        reader, path, sheet, has_header, skip_rows, config[AS_TEXT], shown=shown, errors=(config.get(ERROR_CELLS, "empty"), found), keep=wanted
+    )
+    check_has_columns("read_excel", f"sheet {sheet!r} of '{shown}'", wanted, frame.columns, config.get(MISSING_COLUMNS, REFUSE))
+    return kept(frame, wanted)
 
 
 def _import_fastexcel() -> Any:
@@ -461,10 +533,17 @@ def _xlsxwriter() -> Any:
     return xlsxwriter
 
 
-def _read_matching(reader: Any, path: str | bytes, config: Mapping[str, Any], shown: str, found: Found) -> pl.DataFrame:
-    """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order."""
+def _read_matching(
+    reader: Any, path: str | bytes, config: Mapping[str, Any], shown: str, found: Found
+) -> tuple[pl.DataFrame, frozenset[str]]:
+    """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order.
+
+    With 'columns', only the listed columns are stacked, in the listed order, and the ones no matched
+    sheet has come back blank, with the set of them, for ``filled`` to type.
+    """
     pattern = config["sheets_matching"]
     column = config["sheet_column"]
+    wanted = config.get(COLUMNS)
     sheet_names: list[str] = list(reader.sheet_names)
     hits = pl.Series(sheet_names, dtype=pl.String).str.contains(pattern).to_list()
     matched = [name for name, hit in zip(sheet_names, hits, strict=True) if hit]
@@ -480,27 +559,40 @@ def _read_matching(reader: Any, path: str | bytes, config: Mapping[str, Any], sh
         if config[HEADER_ROW_CONTAINING] is not None:
             skip_rows = _header_row(reader, shown, name, config[HEADER_ROW_CONTAINING])
         frame = _read_sheet(
-            reader, path, name, config["has_header"], skip_rows, config[AS_TEXT], shown=shown, errors=(config.get(ERROR_CELLS, "empty"), found)
+            reader,
+            path,
+            name,
+            config["has_header"],
+            skip_rows,
+            config[AS_TEXT],
+            shown=shown,
+            errors=(config.get(ERROR_CELLS, "empty"), found),
+            keep=wanted,
         )
-        check_output_column(frame, column, "sheet_column", replace=None)
+        if wanted is None:
+            # With 'columns', a column named as sheet_column is left out, or refused by validate_config.
+            check_output_column(frame, column, "sheet_column", replace=None)
         frames.append((name, frame))
 
     order: list[str] = []
     for _, frame in frames:
         order.extend(item for item in frame.columns if item not in order)
-    types = {item: stacked_type("read_excel", item, frames, "sheet") for item in order}
+    check_has_columns(
+        "read_excel", f"the sheets of '{shown}' matching `{pattern}`", wanted, order, config.get(MISSING_COLUMNS, REFUSE)
+    )
+    lacking = frozenset() if wanted is None else frozenset(item for item in wanted if item not in order)
+    stacked_columns = order if wanted is None else list(wanted)
+    # A column no matched sheet has stays blank, with no type yet: filled() gives it the other workbooks' type.
+    types = {item: pl.Null() if item in lacking else stacked_type("read_excel", item, frames, "sheet") for item in stacked_columns}
 
     stacked = [
-        frame.select(
-            *[
-                pl.col(item).cast(types[item]) if item in frame.columns else pl.lit(None, dtype=types[item]).alias(item)
-                for item in order
-            ],
+        frame.with_columns(
+            *[pl.lit(None, dtype=types[item]).alias(item) for item in stacked_columns if item not in frame.columns],
             pl.lit(name, dtype=pl.String).alias(column),
-        )
+        ).select(*[pl.col(item).cast(types[item]) for item in stacked_columns], column)
         for name, frame in frames
     ]
-    return pl.concat(stacked, how="vertical")
+    return pl.concat(stacked, how="vertical"), lacking
 
 
 def _check_header_row_containing(config: Mapping[str, Any]) -> None:
@@ -580,10 +672,13 @@ def _read_sheet(
     as_text: bool = False,
     shown: str | None = None,
     errors: tuple[str, Found] | None = None,
+    keep: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """One sheet, read exactly as naming it in ``sheet`` reads it. ``shown`` names the file in a refusal.
 
-    ``errors`` is what 'error_cells' says, and where error cells read as empty are counted."""
+    ``errors`` is what 'error_cells' says, and where error cells read as empty are counted. ``keep``
+    is what 'columns' lists: a lost or error cell in any other column is let through, since that
+    column is left out. A row is dropped as blank only when every column of the sheet is blank."""
     shown = shown or str(path)
     try:
         raw_header = reader.load_sheet_by_name(sheet, header_row=None, skip_rows=skip_rows, n_rows=1).to_polars()
@@ -625,35 +720,38 @@ def _read_sheet(
         raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{shown}': {error}") from error
 
     if not as_text:
-        _refuse_text_the_typed_read_lost(frame, text, sheet, has_header)
+        _refuse_text_the_typed_read_lost(frame, text, sheet, has_header, keep)
     if errors is not None:
         # Before blank rows are dropped, so the rows still line up with the sheet's.
-        frame = handle_error_cells(frame, path, sheet, has_header, read_options, errors[0], shown, errors[1])
+        frame = handle_error_cells(frame, path, sheet, has_header, read_options, errors[0], shown, errors[1], keep)
     if frame.width == 0:
         return frame
     # A row blank in every column is layout, dropped after the check above so a lost value is still seen.
     return frame.filter(~pl.all_horizontal(pl.all().is_null()))
 
 
-def _refuse_text_the_typed_read_lost(frame: pl.DataFrame, text: pl.DataFrame, sheet: str, has_header: bool) -> None:
+def _refuse_text_the_typed_read_lost(
+    frame: pl.DataFrame, text: pl.DataFrame, sheet: str, has_header: bool, keep: Sequence[str] | None = None
+) -> None:
     """Refuse a cell that holds something but reads as null, naming the first one.
 
     The engine decides a column's type from its first 100 rows and forces every cell into it. Text
     further down a column of figures then reads as null. So do a few words it treats as missing
     (``n/a``, ``#N/A``, ``null``), wherever they sit. ``text`` is the same sheet read as text, row
     for row, so a cell present there and null in ``frame`` was lost. A cell of nothing but spaces
-    loses nothing and is let through.
+    loses nothing and is let through. With ``keep``, only those columns are looked at.
     """
+    checked = [name for name in frame.columns if keep is None or name in keep]
     lost = [
         frame.get_column(name).is_null() & text.get_column(name).str.strip_chars().str.len_chars().gt(0)
-        for name in frame.columns
+        for name in checked
     ]
     if not lost or not any(mask.any() for mask in lost):
         return
-    where = pl.DataFrame({name: mask for name, mask in zip(frame.columns, lost, strict=True)})
+    where = pl.DataFrame({name: mask for name, mask in zip(checked, lost, strict=True)})
     offending_rows = where.select(pl.any_horizontal(pl.all())).to_series()
     first_row = offending_rows.arg_true()[0]
-    column = next(name for name in frame.columns if where[name][first_row])
+    column = next(name for name in checked if where[name][first_row])
     written = text[column][first_row]
     position = f"row {first_row + 1} under the heading" if has_header else f"row {first_row + 1} read"
     raise DataError(
@@ -1008,6 +1106,66 @@ def _reads_from_an_archive_example() -> WorkedExample:
         outputs=outputs,
         check_row_order=True,
         setup=_archived_workbook,
+    )
+
+
+#: The two workbooks the paths_from example reads: one on its own, one in a zip archive.
+_LISTED_EXAMPLE_FILE: Final[str] = f"{SCRATCH_TOKEN}/in/2026-01.xlsx"
+_LISTED_EXAMPLE_ENTRY: Final[str] = f"{SCRATCH_TOKEN}/in/2026-02.zip!ledger.xlsx"
+
+
+def _ledger_workbook(rows: Sequence[Sequence[Any]]) -> bytes:
+    """A workbook of one sheet 'Ledger' holding ``rows``, the first being the header, as bytes."""
+    packed = io.BytesIO()
+    with _xlsxwriter().Workbook(packed, {"in_memory": True}) as workbook:
+        worksheet = workbook.add_worksheet("Ledger")
+        for index, row in enumerate(rows):
+            worksheet.write_row(index, 0, row)
+    return packed.getvalue()
+
+
+@contextmanager
+def _listed_workbooks() -> Iterator[None]:
+    """A workbook made by hand with an extra 'note' column, and one delivered in a zip archive without it."""
+    by_hand = scratch_path(_LISTED_EXAMPLE_FILE)
+    by_hand.parent.mkdir(parents=True, exist_ok=True)
+    by_hand.write_bytes(
+        _ledger_workbook([["invoice", "amount", "note"], ["INV-1", 1234.56, "checked by Partner A"], ["INV-2", 100.1, None]])
+    )
+    archive, entry = _LISTED_EXAMPLE_ENTRY.split("!")
+    with zipfile.ZipFile(scratch_path(archive), "w") as packed:
+        packed.writestr(entry, _ledger_workbook([["amount", "invoice"], [-50.0, "INV-3"]]))
+    yield
+
+
+def _picks_columns_from_listed_workbooks_example() -> WorkedExample:
+    paths = pl.DataFrame({"path": [_LISTED_EXAMPLE_FILE, _LISTED_EXAMPLE_ENTRY]})
+    outputs = Ports(
+        {
+            "rows": pl.DataFrame(
+                {
+                    "invoice": ["INV-1", "INV-2", "INV-3"],
+                    "amount": [1234.56, 100.1, -50.0],
+                    "file": [_LISTED_EXAMPLE_FILE, _LISTED_EXAMPLE_FILE, _LISTED_EXAMPLE_ENTRY],
+                }
+            )
+        }
+    )
+    return WorkedExample(
+        scenario="read the same columns from workbooks a step before picked, one of them made by hand",
+        configuration={
+            PATHS_FROM: {"port": "paths", "column": "path"},
+            "sheet": "Ledger",
+            COLUMNS: ["invoice", "amount"],
+            "file_column": "file",
+        },
+        explanation="Each row of 'paths' names one workbook, as list_files writes it: one on its own, one inside a zip "
+        "archive. 'columns' keeps invoice and amount, in that order, from each; the note column the first workbook "
+        "has is left out. 'file' holds each path as its row wrote it.",
+        inputs=Ports({"paths": paths}),
+        outputs=outputs,
+        check_row_order=True,
+        setup=_listed_workbooks,
     )
 
 

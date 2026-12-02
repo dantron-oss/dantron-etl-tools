@@ -957,7 +957,10 @@ class TestReadCsvInTheCatalog:
         assert set(template) == {
             "path",
             "paths_matching",
+            "paths_from",
             "file_column",
+            "columns",
+            "missing_columns",
             "delimiter",
             "encoding",
             "has_header",

@@ -303,6 +303,45 @@ To stack every file in a folder that follows a pattern, such as one bank file a 
 two files with different names, read each and use `union`, which matches columns by name and keeps
 every row, duplicates included.
 
+When a file made by hand has a column the others do not, list the columns you want in `columns`:
+each file gives only those, in that order. When a name rule picks the files better than a pattern,
+list them with `list_files`, keep the ones you want with `filter`, and give the reader the rows with
+`paths_from`. A row may name a file inside a zip archive, as list_files writes it.
+
+```yaml
+name: Ledgers picked by name
+
+steps:
+  - id: listed
+    tool: list_files
+    config:
+      paths_matching: inbox/*.xlsx
+
+  - id: ledgers
+    tool: filter
+    config:
+      predicate: "regex_match([name], '^ledger_')"
+    inputs: {rows: listed.rows}
+
+  - id: read
+    tool: read_excel
+    config:
+      paths_from: {port: paths, column: path}
+      sheet: Ledger
+      columns: [invoice, amount]
+      missing_columns: fill_blank
+      file_column: file
+    inputs: {paths: ledgers.true}
+
+  - id: save
+    tool: write_csv
+    config: {path: output/ledgers.csv, overwrite: true}
+    inputs: {rows: read.rows}
+```
+
+`missing_columns: fill_blank` leaves a workbook's rows blank in a listed column it lacks; left out,
+that workbook stops the run, naming it. A column no workbook has is refused either way.
+
 ## Split a cell holding several values into rows
 
 A cell such as `A; B;C` holds several codes. `regex_extract_groups` with `all_matches` gives each

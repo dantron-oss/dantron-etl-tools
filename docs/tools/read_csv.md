@@ -9,15 +9,22 @@ Use read_csv to start a flow from a .csv or .tsv file. The whole file is read to
 ## Ports
 
 - **Reads:** nothing
+  (a step reads the ports its own settings name; these are the example's)
 - **Gives:** `rows`
 
 ## Settings
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `path` | string | optional |  | The file to read. It must end in .csv or .tsv. Give this or 'paths_matching'. |
+| `path` | string | optional |  | The file to read. It must end in .csv or .tsv. Give this, 'paths_matching' or 'paths_from'. |
 | `paths_matching` | string | optional |  | A pattern instead of one file, such as 'in/bank_*.csv': every file it matches is read, in name order, and the rows are stacked. |
-| `file_column` | string | optional |  | With 'paths_matching': the name of a column saying which file each row came from. |
+| `paths_from` | object | optional |  | The files to read, one per row of an input port, such as the rows list_files gives after a filter. Every file is read, in the rows' order, and the rows are stacked. Give this, 'path' or 'paths_matching'. |
+| `paths_from.port` | string | required |  | The input port. |
+| `paths_from.column` | string | required |  | The text column holding each file's path. |
+| `file_column` | string | optional |  | With 'paths_matching' or 'paths_from': the name of a column saying which file each row came from. |
+| `columns` | array | optional |  | Only these columns, in this order, from every file. Other columns are left out. Left out, every column is read. |
+| `columns[]` | string | optional |  | One column name, exactly as the header has it. |
+| `missing_columns` | string | default `refuse` | `refuse`, `fill_blank` | With 'columns': what to do when a file lacks one of them. 'refuse' (left out) stops the run, naming the file; 'fill_blank' leaves that file's rows blank in it. |
 | `delimiter` | string | default `,` |  | The character between fields. Left out, a comma. |
 | `encoding` | string | default `utf8` | `utf8`, `utf-8`, `utf-8-sig`, `latin1`, `latin-1`, `iso-8859-1`, `cp1252`, `windows-1252`, `ascii`, `utf-16`, `utf-16-le`, `utf-16-be` | The text encoding the file was saved in. Left out, UTF-8. |
 | `has_header` | boolean | default `true` |  | Whether the first line (after skip_rows) holds the column names. |
@@ -33,7 +40,10 @@ More on some settings:
 
 - `path`: For example 'data/orders.csv' or 's3://example-bucket/in/orders.csv'. It must end in .csv or .tsv.
 - `paths_matching`: For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.
+- `paths_from`: For example {port: paths, column: path}, with that port wired to list_files' rows after a filter.
 - `file_column`: For example 'file'. It is added after the other columns.
+- `columns`: For example [invoice, amount], to read those two columns from files that hold more.
+- `missing_columns`: For example fill_blank, when a file made by hand may lack a column the others have.
 - `delimiter`: For example ';' or a tab. One character.
 - `encoding`: For example 'cp1252' for a file saved by older Windows programs.
 - `column_types`: For example [{column: zip, type: String}, {column: price, type: Decimal, places: 2}, {column: ordered_on, type: Date, format: '%d/%m/%Y'}].
@@ -59,6 +69,11 @@ More on some settings:
 - Every file must have the same columns, in any order; a file that differs is refused, naming it. A column empty in one file takes the others' type, whole numbers and decimals together become decimals, and any other difference is refused.
 - file_column holds each file's name from the pattern's folder, such as 'bank_june.csv'. The saved run records each file's name, rows and SHA-256 hash, so it says exactly which version of each file the figures came from.
 - A name starting '~$', the lock file a spreadsheet program leaves while a file is open, is refused rather than skipped.
+- columns: [invoice, amount] keeps only those columns, in that order, from every file. A column a file has and the list does not is left out: its values are not checked or typed, so a hand-made extra column, such as a note, does not stop the run. The header is still checked whole.
+- A listed column a file lacks stops the run, naming the file, the column and the columns it has. With missing_columns: fill_blank, that file's rows are blank in it instead, and take the type the other files give it. A column no file has is refused even then: it is most likely a typo.
+- With 'columns', column_types may name only listed columns. A file lacking a column column_types names is filled with blanks of that type under fill_blank.
+- paths_from reads the file each row of a port names, such as list_files' rows after a filter that picks them by name. Each row holds one path, never a pattern: a file here, an s3:// address, or a file inside a zip archive, as list_files writes them. They are read in the rows' order, each exactly as naming it in 'path' would, and stacked as paths_matching stacks them.
+- With paths_from, file_column holds each path as the row wrote it. A path is read from the folder the run started in, as list_files lists it. No rows, a blank path, a path given twice and a file that is not there are refused, naming them.
 - A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.csv'. A pattern may match archives and files: 'sent/*.zip!*.csv'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
