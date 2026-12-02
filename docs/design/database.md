@@ -30,6 +30,44 @@ included. A failed Postgres connection reports the database, host, port and the 
 the refusal is raised outside the `except` block so the driver's exception is not chained to it. A
 traceback, a trace or a log cannot show the driver's message.
 
+## A connection built from parts
+
+**Decided.** For Postgres, `connection` may be the parts of the address instead of one variable:
+`host`, `port` and `database`, each written in the file or named by a variable (`host_from`), and
+`user_from` and `password_from`. The user and the password are only ever named by a variable. The
+address is built in `db.py`, each part quoted, so an @ or / in a password needs no care. SQLite keeps
+the one-variable form: its address is a path.
+
+**Why.** A consumer's scheduler hands the login over as separate variables, and a wrapper script that
+glued them into one address was code outside the flow. Writing the host or database in the file is
+safe; writing the user or password is not, so the template refuses them.
+
+**What is shown.** The variable names, the written parts, and the host, port and database read from
+their variables, as the one-variable form shows them, so the confirmation before a real run changes
+when the target does. Never the user or the password. If the password is written inside one of the
+place parts, no place is shown. A variable not set or blank is refused by its name. Chains match two
+steps' tables on the host and the database as written, whatever the port or the login: a hand-off
+taken for one that is not there costs a refusal, one missed costs a wrong figure.
+
+**The field type.** The template's `string_or_object` type takes a name or a mapping; the tool checks
+the mapping's keys itself, when the pipeline loads, so the refusal can list the keys it takes.
+
+## A read-only connection is checked, not made
+
+**Decided.** `read_table`'s `require_read_only: true` checks, right after connecting and before the
+table is looked at, that the session cannot write. On Postgres it asks `SHOW transaction_read_only`
+and anything but `on` is refused. A SQLite file is read-only only when its address opens it so:
+`file:<path>?mode=ro`, or `immutable=1` with no mode. Every other SQLite address is refused.
+
+**Why.** A flow reading from a system of record should not be able to change it, and the place to
+make that true is the account: a login whose default is read-only, or a read-only replica. The
+library never runs `SET` and never tries a write to find out. Setting read-only on the session would
+let a wrongly granted account pass the check. A test write could succeed.
+
+**Strict on SQLite.** SQLite opens `mode=memory&immutable=1` for writing and reads several `mode`
+values in a way that is easy to misjudge, so only a URI whose every `mode` is `ro`, or with one
+`immutable=1` and no mode, passes.
+
 ## A plain name is the only guard
 
 **Decided.** `schema` and `table` must be plain identifiers: letters, digits and underscores, not

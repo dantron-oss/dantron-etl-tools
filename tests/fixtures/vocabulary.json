@@ -2273,7 +2273,8 @@
           "default": "refuse",
           "enum": [
             "refuse",
-            "new_version"
+            "new_version",
+            "move_aside"
           ],
           "fields": null,
           "items": null,
@@ -2618,7 +2619,7 @@
           "items": null,
           "non_empty": true,
           "required": true,
-          "type": "string"
+          "type": "string_or_object"
         },
         "schema": {
           "default": null,
@@ -3506,7 +3507,16 @@
           "items": null,
           "non_empty": true,
           "required": true,
-          "type": "string"
+          "type": "string_or_object"
+        },
+        "require_read_only": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "schema": {
           "default": null,
@@ -11317,7 +11327,7 @@
           "items": null,
           "non_empty": true,
           "required": true,
-          "type": "string"
+          "type": "string_or_object"
         },
         "mode": {
           "default": null,

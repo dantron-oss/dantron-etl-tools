@@ -57,6 +57,8 @@ def _control(name: str, spec: dict[str, Any]) -> str:
             '<textarea class="ctl mono" rows="1" disabled '
             f'placeholder="a condition over the columns">{_e(shown)}</textarea>'
         )
+    if kind == "string_or_object":
+        return f'<input class="ctl" type="text" disabled value="{_e(shown)}" placeholder="a name, or its parts">'
     if kind in {"array", "object"}:
         inner = "an object" if kind == "object" else f"a list of {_e(spec.get('items', {}).get('type', 'values'))}"
         return f'<div class="ctl group-note">{inner}</div>'

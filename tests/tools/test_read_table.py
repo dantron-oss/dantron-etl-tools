@@ -706,7 +706,7 @@ class TestReadTableInTheCatalog:
         """
         template = ReadTable().config_template()
 
-        assert set(template) == {"connection", "schema", "table", "columns", "where", "where_in"}
+        assert set(template) == {"connection", "schema", "table", "columns", "where", "where_in", "require_read_only"}
         assert "query" not in template, "arbitrary SQL from a file is the hole this tool exists without"
         assert template["where"].type == "expression", "a condition is the language, never SQL text"
         assert template["where"].required is False and template["where"].default is None

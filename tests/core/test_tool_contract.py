@@ -1506,7 +1506,9 @@ class TestFieldTypes:
 
     def test_field_types_is_an_exact_set_and_an_unknown_type_fails_closed(self) -> None:
         """The published set is exactly this, and a type outside it is refused in both places."""
-        assert FIELD_TYPES == frozenset({"string", "integer", "number", "boolean", "array", "object", "expression"})
+        assert FIELD_TYPES == frozenset(
+            {"string", "integer", "number", "boolean", "array", "object", "expression", "string_or_object"}
+        )
 
         template = {"label": ConfigField(type="text", description="The label to add.", required=True)}
 
