@@ -77,7 +77,8 @@
     for (const one of plan.taken || [])
       parts.push(one.name + ' ' + one.from + ', checked with ' + one.example);
     for (const one of plan.derived || [])
-      parts.push(one.name + ' = ' + one.value + ' (worked out from ' + one.expression + ')');
+      parts.push(one.name + ' = ' + (one.set_when_run_starts ? 'set when the run starts' : one.value)
+        + ' (worked out from ' + one.expression + ')');
     return parts.length ? 'Values: ' + parts.join(', ') + '.' : 'This chain has no parameters.';
   }
 

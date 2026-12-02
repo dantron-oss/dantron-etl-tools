@@ -181,8 +181,9 @@ pipelines:
   chain need a date, as a pipeline calling it does: `read_from: add_days(today(), -120)`.
 - `run_started()` gives the moment the chain's run started, read once and handed to every pipeline:
   `try_folder: format_date(run_started(), '%Y%m%d_%H%M%S')` names one folder that every pipeline in
-  the run writes into. The plan shows the value it would have now; the run works it out again when
-  it starts, and the confirmation still matches.
+  the run writes into. The plan shows such a value as "set when the run starts", and a file named
+  with it as `out/<set when the run starts>/first.csv`: the moment is only known when the run
+  starts. The saved chain run holds the real value, and the confirmation still matches.
 - The plan, the chain's page and the saved chain run show each derived value with its expression.
   The page has no field for one.
 

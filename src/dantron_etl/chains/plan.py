@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+import re
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -35,7 +36,11 @@ from .chain_file import _KIND_WORDS, ChainError, ChainFile, _kind, read_chain_fi
 from .handoffs import Target, Touch, _file, touches
 from .values import chain_values
 
-__all__ = ["ChainPlan", "Handoff", "MemberPlan", "load_chain", "open_project", "plan_chain"]
+__all__ = ["SET_WHEN_RUN_STARTS", "ChainPlan", "Handoff", "MemberPlan", "load_chain", "open_project", "plan_chain"]
+
+#: What a plan shows for a value from run_started(), and for the part of a name worked out from one.
+SET_WHEN_RUN_STARTS = "set when the run starts"
+_MARK = f"<{SET_WHEN_RUN_STARTS}>"
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,22 @@ class ChainPlan:
     as_of_zone: str | None = None
     #: The moment every run_started() in the chain gives. For a plan only shown, the moment it was planned.
     run_started: datetime | None = None
+    #: Each file, table or detail a pipeline reads or writes whose name is worked out from run_started(),
+    #: as a person is shown it: that part marked as set when the run starts. See :meth:`shown`.
+    marked: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+    def set_when_run_starts(self, key: str) -> bool:
+        """Whether the value ``key`` is worked out from run_started(), so it is not known until the run starts."""
+        return key in self.chain.derived and self.chain.reads_run_started(key)
+
+    def shown(self, text: str) -> str:
+        """A file, table or detail of this plan as a person is shown it before the run.
+
+        A part worked out from run_started() is shown as ``<set when the run starts>``, never as the
+        moment the plan was made: the run reads the clock again when it starts.
+        Why: docs/design/chains.md#the-plan-never-shows-a-moment
+        """
+        return self.marked.get(text, text)
 
     def uses(self, name: str) -> frozenset[str]:
         """Every chain value pipeline ``name`` reads, directly or through a derived value."""
@@ -253,7 +274,8 @@ def plan_chain(
     order = run_order(chain.members, shown)
     members = {one: _member(project, chain, entries[one], every) for one in order}
     handoffs, outside, results = _check(chain, members, project.root)
-    steady = _steady_digests(project, chain, entries, members, parameters, taken, as_of)
+    steady = _steady_members(project, chain, entries, members, parameters, taken, as_of, _STEADY_MOMENT)
+    other = _steady_members(project, chain, entries, members, parameters, taken, as_of, _OTHER_MOMENT)
     return ChainPlan(
         project=project,
         name=chain.name,
@@ -267,13 +289,14 @@ def plan_chain(
         handoffs=handoffs,
         outside=outside,
         results=results,
-        digest=_digest(chain, members, steady),
+        digest=_digest(chain, members, {name: one.digest for name, one in steady.items()}),
         chain=chain,
         derived=values.derived,
         taken=values.taken,
         as_of=as_of if chain.dated_values() else None,
         as_of_zone=as_of_zone if chain.dated_values() else None,
         run_started=moment,
+        marked=MappingProxyType(_marked(members, steady, other)),
     )
 
 
@@ -464,9 +487,13 @@ def _before_all(members: Mapping[str, MemberPlan], name: str) -> frozenset[str]:
 #: The moment a chain's digest is worked out with, for what a pipeline writes from a value read from
 #: run_started(). Never given to a run.
 _STEADY_MOMENT = datetime(2000, 1, 1)
+#: A second stand-in moment, different from the first in every part: year, month, day, hour, minute,
+#: second, weekday and week. A plan compares the names worked out at both with the real ones to find
+#: the parts that change with the moment. Never given to a run.
+_OTHER_MOMENT = datetime(2011, 6, 15, 23, 59, 59)
 
 
-def _steady_digests(
+def _steady_members(
     project: Project,
     chain: ChainFile,
     entries: Mapping[str, PipelineEntry],
@@ -474,8 +501,9 @@ def _steady_digests(
     parameters: Mapping[str, Any] | None,
     taken: Mapping[str, Any] | None,
     as_of: date | None,
-) -> dict[str, str]:
-    """What each pipeline given a value from run_started() writes, worked out with one fixed moment.
+    moment: datetime,
+) -> dict[str, MemberPlan]:
+    """Each pipeline given a value from run_started(), loaded again with the stand-in ``moment``.
 
     A value from run_started() differs in every run, and so can a path a pipeline writes, such as a
     folder named for the moment. The chain's digest uses these, so a plan shown and then run still
@@ -484,9 +512,84 @@ def _steady_digests(
     clocked = [name for name, plan in members.items() if any(chain.reads_run_started(key) for key in plan.given)]
     if not clocked:
         return {}
-    steady = chain_values(chain, parameters, f"chain '{chain.name}'", taken, as_of=as_of, run_started=_STEADY_MOMENT)
+    steady = chain_values(chain, parameters, f"chain '{chain.name}'", taken, as_of=as_of, run_started=moment)
     every = steady.every()
-    return {name: _member(project, chain, entries[name], every).digest for name in clocked}
+    return {name: _member(project, chain, entries[name], every) for name in clocked}
+
+
+def _texts(plan: MemberPlan) -> list[str]:
+    """Every text a plan shows of what one pipeline reads and writes, in a fixed order."""
+    return [
+        *(one.target for one in plan.write_list),
+        *(one.detail for one in plan.write_list),
+        *(touch.target.shown for touch in (*plan.reads, *plan.writes)),
+    ]
+
+
+def _marked(
+    members: Mapping[str, MemberPlan], steady: Mapping[str, MemberPlan], other: Mapping[str, MemberPlan]
+) -> dict[str, str]:
+    """Each text of a pipeline given a value from run_started() that changes with the moment, marked.
+
+    The texts worked out with the real moment and with two stand-in moments are compared. A text
+    that differs is shown with each changing part replaced by ``<set when the run starts>``.
+    Why: docs/design/chains.md#the-plan-never-shows-a-moment
+    """
+    found: dict[str, str] = {}
+    for name, one in steady.items():
+        real, first, second = _texts(members[name]), _texts(one), _texts(other[name])
+        if not len(real) == len(first) == len(second):
+            # The pipeline reads or writes a different number of things with another moment: mark each whole.
+            found.update({text: _MARK for text in real if text not in first or text not in second})
+            continue
+        for texts in zip(real, first, second, strict=True):
+            if len(set(texts)) > 1:
+                found[texts[0]] = _mark(texts)
+    return found
+
+
+_PIECE = re.compile(r"[0-9A-Za-z]+|[^0-9A-Za-z]+")
+_WORD = re.compile(r"[0-9A-Za-z]+")
+
+
+def _mark(texts: Sequence[str]) -> str:
+    """The first of ``texts`` with each part that is not the same in all of them shown as the mark.
+
+    Each text is split into words (letters and digits) and what lies between them. When the texts
+    split alike, a word that differs is marked, and marks next to each other, apart from a folder
+    break, are shown as one. Otherwise everything from the first difference to the last is marked,
+    widened to whole words.
+    """
+    pieces = [_PIECE.findall(text) for text in texts]
+    alike = len({len(one) for one in pieces}) == 1 and all(
+        all(bool(_WORD.fullmatch(piece)) == bool(_WORD.fullmatch(one[at])) for one in pieces[1:])
+        and (bool(_WORD.fullmatch(piece)) or all(one[at] == piece for one in pieces[1:]))
+        for at, piece in enumerate(pieces[0])
+    )
+    if alike:
+        shown: list[str] = []
+        for at, piece in enumerate(pieces[0]):
+            if _WORD.fullmatch(piece) and any(one[at] != piece for one in pieces[1:]):
+                if len(shown) >= 2 and shown[-2] == _MARK and not any(mark in shown[-1] for mark in "/\\"):
+                    shown.pop()  # the two marks are one name, such as 20261202_133646: show one
+                else:
+                    shown.append(_MARK)
+            else:
+                shown.append(piece)
+        return "".join(shown)
+    first = texts[0]
+    start = 0
+    while all(len(text) > start and text[start] == first[start] for text in texts):
+        start += 1
+    end = 0
+    while all(len(text) - end > start and text[-1 - end] == first[-1 - end] for text in texts):
+        end += 1
+    stop = len(first) - end
+    while start > 0 and _WORD.fullmatch(first[start - 1]):
+        start -= 1
+    while stop < len(first) and _WORD.fullmatch(first[stop]):
+        stop += 1
+    return first[:start] + _MARK + first[stop:]
 
 
 def _digest(chain: ChainFile, members: Mapping[str, MemberPlan], steady: Mapping[str, str]) -> str:
