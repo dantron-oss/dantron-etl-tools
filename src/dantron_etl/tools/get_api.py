@@ -71,7 +71,7 @@ from ._http import (
     same_place,
     shown,
 )
-from ._json_records import found_at, kind_of, parse, records_frame
+from ._json_records import HOLDS_RECORDS, OBJECT_OF_OBJECTS, found_at, kind_of, not_one_record, parse, records_frame
 from ._s3 import S3_ENCRYPTION, S3_KMS_KEY_ID
 from ._storage import STORAGE_WRITE_NOTES, check_addresses, is_remote, storage_field_help, storage_settings
 
@@ -185,7 +185,7 @@ class GetApi:
             "records_at": ConfigField(
                 type="string",
                 description="Where the list of records sits in each answer, as keys joined with dots, such as "
-                "'data.items'. Left out, the answer itself must be the list.",
+                "'data.items'. Left out, the answer itself is the list. One object there is one record.",
                 non_empty=True,
             ),
             "paging": ConfigField(
@@ -457,6 +457,10 @@ class GetApi:
                 "the paging included. Needing more stops the run; the rows are never cut short.",
                 "A path such as 'data.items' steps into each key in turn. A key that holds dots itself, such "
                 "as '@odata.nextLink', is read whole when the object has it.",
+                "An answer that is one object, such as {\"status\": \"ok\", \"count\": 3}, is one record, one "
+                "row, at 'records_at' or as the whole answer, by read_json's rule. An object whose values "
+                "are all objects is refused, and so is an empty one. With 'records_at' left out, an answer "
+                "with a key holding a list of objects is refused, naming that key for 'records_at'.",
                 "Types are worked out from every page: whole numbers, decimals (Float64), true/false or text. "
                 "A column holding numbers in some records and text in others is refused; say what it is in "
                 "'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'.",
@@ -1288,28 +1292,52 @@ def _value_at(document: Any, path: str, field: str, client: Client, label: str) 
 
 
 def _records(client: Client, document: Any, records_at: str | None, where: str) -> list[Any]:
-    """The list of records in one answer, refused when it is not there or is not a list."""
+    """The records in one answer: a list of objects, or one object read as one record.
+
+    Refused when they are not there, or are something else. The rule for one object is read_json's.
+    """
     if records_at is None:
-        if not isinstance(document, list):
-            keys = ", ".join(document) if isinstance(document, dict) else ""
-            raise client.refusal(
-                f"got {kind_of(document)} on {where}, not a list of records. Name where the list is in "
-                f"records_at{'; the answer has keys: ' + keys if keys else ''}"
-            )
         records = document
+        place = where
     else:
         found, records = found_at(document, records_at)
         if not found:
             keys = ", ".join(document) if isinstance(document, dict) else kind_of(document)
             raise client.refusal(f"found no {records_at!r} (records_at) on {where}; the answer has: {keys}")
-        if not isinstance(records, list):
-            raise client.refusal(f"found {kind_of(records)} at records_at {records_at!r} on {where}, not a list")
+        place = f"records_at {records_at!r} on {where}"
+    if isinstance(records, dict):
+        records = _one_record(client, records, records_at, place)
+    if not isinstance(records, list):
+        hint = ". Name where the list is in records_at" if records_at is None else ""
+        raise client.refusal(f"got {kind_of(records)} at {place}, not a list of records or one record{hint}")
     for index, record in enumerate(records):
         if not isinstance(record, dict):
             raise client.refusal(
                 f"found {kind_of(record)} as record {index + 1} on {where}; each record must be an object"
             )
     return records
+
+
+def _one_record(client: Client, found: Mapping[str, Any], records_at: str | None, place: str) -> list[Any]:
+    """An object as one record, or a refusal saying why it cannot be one."""
+    problem = not_one_record(found, whole_document=records_at is None)
+    if problem is None:
+        return [found]
+    reason, key = problem
+    keys = ", ".join(found)
+    if reason == HOLDS_RECORDS:
+        raise client.refusal(
+            f"got an object at {place}, not a list of records, and its key {key!r} holds a list of objects, "
+            f"which look like the records. Name where they are in records_at, such as records_at: {key}; the "
+            f"answer has keys: {keys}"
+        )
+    if reason == OBJECT_OF_OBJECTS:
+        raise client.refusal(
+            f"got an object of objects at {place} (keys: {keys}), not a list of records or one record. Point "
+            "records_at at a list, or at one of the inner objects; or land the answers with land_to and read "
+            "them with read_json and key_column"
+        )
+    raise client.refusal(f"got an empty object at {place}, with no fields to make a row")
 
 
 # The worked examples call a small server on this computer, so the check never reaches the internet.

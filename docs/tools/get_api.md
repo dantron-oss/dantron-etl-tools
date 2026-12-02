@@ -37,7 +37,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `auth.client_id_from` | string | optional |  | With 'oauth2_client_credentials': the environment variable holding the client id. |
 | `auth.client_secret_from` | string | optional |  | With 'oauth2_client_credentials': the environment variable holding the client secret. |
 | `auth.scope` | string | optional |  | With 'oauth2_client_credentials', if the token address needs it: the scope to ask for. |
-| `records_at` | string | optional |  | Where the list of records sits in each answer, as keys joined with dots, such as 'data.items'. Left out, the answer itself must be the list. |
+| `records_at` | string | optional |  | Where the list of records sits in each answer, as keys joined with dots, such as 'data.items'. Left out, the answer itself is the list. One object there is one record. |
 | `paging` | object | optional |  | How to get the next page. Left out, one request is made. |
 | `paging.next_link` | string | optional |  | Where each answer holds the address of the next page, such as 'links.next'. |
 | `paging.link_header` | boolean | optional |  | true: follow the next page named in the answer's Link header. |
@@ -117,6 +117,7 @@ More on some settings:
 - Paging: {next_link: links.next} follows the address each answer gives; {link_header: true} follows the Link header's next page; {cursor_param, cursor_at} sends back the cursor each answer gives. These stop when the answer gives no next page. {page_param: page, start: 1} counts pages, and {offset_param, limit_param, limit} steps by 'limit'; these stop at the first page with no records.
 - 'max_pages' (1,000 unless set) is the most requests one run makes, the empty page that ends the paging included. Needing more stops the run; the rows are never cut short.
 - A path such as 'data.items' steps into each key in turn. A key that holds dots itself, such as '@odata.nextLink', is read whole when the object has it.
+- An answer that is one object, such as {"status": "ok", "count": 3}, is one record, one row, at 'records_at' or as the whole answer, by read_json's rule. An object whose values are all objects is refused, and so is an empty one. With 'records_at' left out, an answer with a key holding a list of objects is refused, naming that key for 'records_at'.
 - Types are worked out from every page: whole numbers, decimals (Float64), true/false or text. A column holding numbers in some records and text in others is refused; say what it is in 'column_types'. A list is kept as its JSON text, such as '["a", "b"]'.
 - 'column_types' corrects a column's type, as in read_csv. Values that are text, such as '1.3708', convert to numbers or dates. A Decimal is built from the number exactly as the answer wrote it, never through a float. A value with more places than declared is refused, never rounded.
 - A key missing from a record is null in that row. A column named in 'column_types' that no record has is refused.

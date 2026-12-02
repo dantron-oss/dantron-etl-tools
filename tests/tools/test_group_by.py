@@ -982,7 +982,8 @@ class TestGroupByTemplate:
         template = GroupBy().config_template()
 
         assert set(template) == {"by", "aggregations"}
-        assert (template["by"].required, template["by"].non_empty) == (True, True)
+        # Left out, every row is one group; an empty list is refused by validate_config (test_group_by_all_rows.py).
+        assert (template["by"].required, template["by"].non_empty) == (False, False)
         assert template["by"].items is not None and template["by"].items.type == "string"
         assert (template["aggregations"].required, template["aggregations"].non_empty) == (True, True)
 

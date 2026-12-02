@@ -600,7 +600,9 @@ class TestJoinKeySpecification:
         """
         template = Join().config_template()
         filled = apply_defaults(template, config)
-        assert set(filled) == {"keys", "left_keys", "right_keys", "suffix", "how", "max_right_rows", "allow_empty"}, (
+        assert set(filled) == {
+            "keys", "left_keys", "right_keys", "suffix", "how", "max_right_rows", "allow_empty", "expect"
+        }, (
             "defaults are filled before validate_config runs, so membership tests are always true"
         )
 
@@ -677,8 +679,11 @@ class TestJoinKeySpecification:
         """
         template = Join().config_template()
 
-        # 'max_right_rows' and 'allow_empty' belong to 'how: cross' and are refused with a key.
-        assert set(template) == {"keys", "left_keys", "right_keys", "suffix", "how", "max_right_rows", "allow_empty"}
+        # 'max_right_rows' and 'allow_empty' belong to 'how: cross' and are refused with a key; 'expect'
+        # is the reverse. Its tests are in test_join_expect.py.
+        assert set(template) == {
+            "keys", "left_keys", "right_keys", "suffix", "how", "max_right_rows", "allow_empty", "expect"
+        }
 
         # This reverses an earlier ruling on purpose, and the measurement is the argument. The ports
         # were meant to make every join kind a wiring choice, and for an anti-join they do: read

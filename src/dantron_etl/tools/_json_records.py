@@ -69,6 +69,32 @@ def found_at(document: Any, path: str) -> tuple[bool, Any]:
         current, remaining = current[head], rest
 
 
+#: Why an object cannot be one record: it has no keys.
+EMPTY_OBJECT: Final[str] = "empty"
+#: Why an object cannot be one record: every value is an object, so it is a record per key.
+OBJECT_OF_OBJECTS: Final[str] = "object of objects"
+#: Why an object cannot be one record: it is the whole document and a key holds a list of objects.
+HOLDS_RECORDS: Final[str] = "holds records"
+
+
+def not_one_record(found: Mapping[str, Any], *, whole_document: bool) -> tuple[str, str | None] | None:
+    """Why the object ``found`` cannot be read as one record, with the key concerned; None when it can.
+
+    An object is one record, one row, unless it has no keys, or every value is an object (a record
+    per key, read with a key column), or it is the whole document and a key holds a list with an
+    object in it, which is most likely the records themselves.
+    """
+    if not found:
+        return EMPTY_OBJECT, None
+    if all(isinstance(value, dict) for value in found.values()):
+        return OBJECT_OF_OBJECTS, None
+    if whole_document:
+        for key, value in found.items():
+            if isinstance(value, list) and any(isinstance(item, dict) for item in value):
+                return HOLDS_RECORDS, key
+    return None
+
+
 def kind_of(value: Any) -> str:
     """What a JSON value is, in the words a refusal uses: 'an object', 'a list', 'text' and so on."""
     if value is None:

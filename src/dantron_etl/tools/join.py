@@ -2,8 +2,9 @@
 
 One pairing gives three outputs: `joined` for the pairs, and `left_only` and `right_only` for the
 rows of each side that found no partner. A null key never pairs, as in SQL. A key repeated on the
-right gives a left row one copy per match. `how: cross` pairs every left row with every right row,
-with no key, as SQL's CROSS JOIN does.
+right gives a left row one copy per match, unless 'expect' says each key appears once there; then a
+repeat stops the run. `how: cross` pairs every left row with every right row, with no key, as SQL's
+CROSS JOIN does.
 
 Why: docs/design/tools.md#join
 """
@@ -30,6 +31,19 @@ _KEY_FIELDS: Final[tuple[str, str, str]] = ("keys", "left_keys", "right_keys")
 
 
 _HOW_ENUM: Final[tuple[str, ...]] = ("inner", "left", "cross")
+
+# The relationships 'expect' can state, read left to right, as pandas' merge(validate=...) reads them.
+_EXPECT_ENUM: Final[tuple[str, ...]] = ("one_to_one", "many_to_one", "one_to_many")
+
+# The sides whose keys must be unique for each relationship.
+_UNIQUE_SIDES: Final[Mapping[str, tuple[str, ...]]] = {
+    "one_to_one": ("left", "right"),
+    "many_to_one": ("right",),
+    "one_to_many": ("left",),
+}
+
+# How many repeated keys a refusal lists before saying how many more there are.
+_KEYS_SHOWN: Final[int] = 5
 
 
 class Join:
@@ -87,6 +101,13 @@ class Join:
                 "stopping the run.",
                 default=False,
             ),
+            "expect": ConfigField(
+                type="string",
+                description="How the keys must relate, left to right: 'many_to_one' (each key at most "
+                "once on the right), 'one_to_many' (at most once on the left) or 'one_to_one' (both). "
+                "A repeat stops the run before joining. Left out, nothing is checked.",
+                enum=_EXPECT_ENUM,
+            ),
         }
 
     def help(self) -> ToolHelp:
@@ -99,7 +120,12 @@ class Join:
                 "For an outer join read all three ports; for an anti join read `left_only`; "
                 "for a right join swap the two inputs."
             ),
-            examples=(_fan_out_example(), _differently_named_key_example(), _every_pair_example()),
+            examples=(
+                _fan_out_example(),
+                _differently_named_key_example(),
+                _reference_table_example(),
+                _every_pair_example(),
+            ),
             notes=(
                 "'how' only decides which rows go to `joined`. With 'left', a left row that found no "
                 "partner is on `joined` with empty right-hand columns, and also on `left_only`.",
@@ -109,7 +135,19 @@ class Join:
                 "there, as with SQL's DISTINCT.",
                 "A key that appears twice on the right gives each matching left row two copies.",
                 "A copied amount is repeated on each copy, never split, so a total after a join is "
-                "right only if the key is unique on the right. Check that before the join.",
+                "right only if the key is unique on the right. 'expect: many_to_one' checks that.",
+                "'expect' says how the keys relate, left to right, and stops the run before joining when "
+                "the rows break it. 'many_to_one': each key appears at most once on the right. "
+                "'one_to_many': at most once on the left. 'one_to_one': at most once on each side. "
+                "Left out, nothing is checked, and a repeated key copies rows as above.",
+                "Set 'expect: many_to_one' on a join against a reference table, such as rates, terms or "
+                "a list of partners, where each key should appear once. Then a repeat in that table "
+                "stops the run, naming the key, instead of doubling the amounts it touches.",
+                "'expect' counts a key as the join compares it. A null key pairs with nothing, so two "
+                "rows with a null key are not a repeat. The refusal names the side, the first "
+                "repeated keys and how many rows each has.",
+                "'expect' is refused with 'how: cross', which reads no key. Use 'max_right_rows' there "
+                "to limit the right side.",
                 "Rows come out in a fixed order: left order, a left row's copies in right order, and "
                 "each unpaired port in its own side's order.",
                 "That order keeps written files stable between runs; a step that needs a meaningful "
@@ -152,6 +190,8 @@ class Join:
                 "months of a year.",
                 "allow_empty": "Leave it off unless an empty side is a normal run, such as nothing "
                 "typed for a list.",
+                "expect": "For example 'many_to_one' when the right input is a reference table, such as "
+                "one rate per partner. Read it as 'many left rows to one right row'.",
             },
         )
 
@@ -231,6 +271,8 @@ class Join:
             return _cross(left, right, config)
         suffix = config["suffix"]
         left_keys, right_keys = _key_columns(config)
+        if config["expect"] is not None:
+            _refuse_repeated_keys(left, right, left_keys, right_keys, config)
         right_names = _joined_right_names(left.columns, right.columns, right_keys, suffix)
 
         how = "inner" if config["how"] == "inner" else "left"
@@ -255,13 +297,19 @@ class Join:
 
 
 def _validate_cross(config: Mapping[str, Any]) -> None:
-    """Refuse a key with 'how: cross', and a missing or unusable 'max_right_rows'."""
+    """Refuse a key or 'expect' with 'how: cross', and a missing or unusable 'max_right_rows'."""
     given = [field for field in _KEY_FIELDS if config[field] is not None]
     if given:
         raise ConfigError(
             f"config gives {', '.join(repr(field) for field in given)} with 'how: cross', which pairs "
             f"every row with every row and reads no key. Leave the key out, or use 'how: inner' or "
             f"'how: left' to pair rows on it"
+        )
+    if config["expect"] is not None:
+        raise ConfigError(
+            f"config field 'expect' holds {config['expect']!r}, but 'how: cross' reads no key, so there is "
+            f"no key to repeat. Leave 'expect' out; 'max_right_rows' limits how many rows the right input "
+            f"may hold"
         )
     limit = config["max_right_rows"]
     if limit is None:
@@ -299,6 +347,64 @@ def _cross(left: pl.DataFrame, right: pl.DataFrame, config: Mapping[str, Any]) -
     left_only = left if right.height == 0 else left.head(0)
     right_only = right if left.height == 0 else right.head(0)
     return Ports({"joined": joined, "left_only": left_only, "right_only": right_only})
+
+
+def _refuse_repeated_keys(
+    left: pl.DataFrame,
+    right: pl.DataFrame,
+    left_keys: Sequence[str],
+    right_keys: Sequence[str],
+    config: Mapping[str, Any],
+) -> None:
+    """Refuse a key repeated on a side that 'expect' says holds each key at most once.
+
+    Keys are counted as the join compares them: exact keys in the type the pair is compared in, and
+    a row with a null in any key column left out, since it pairs with nothing. The left side is
+    checked first.
+    """
+    expect = config["expect"]
+    common = [
+        _common_key_type(left.schema[left_key], right.schema[right_key])
+        for left_key, right_key in zip(left_keys, right_keys, strict=True)
+    ]
+    names = [f"key_{index}" for index in range(len(common))]
+    for side in _UNIQUE_SIDES[expect]:
+        frame, keys = (left, left_keys) if side == "left" else (right, right_keys)
+        keyed = frame.select(
+            (pl.col(key) if dtype is None else pl.col(key).cast(dtype, strict=False)).alias(name)
+            for key, dtype, name in zip(keys, common, names, strict=True)
+        ).with_row_index("row")
+        repeated = keyed.filter(pl.all_horizontal(pl.col(names).is_not_null()) & pl.struct(names).is_duplicated())
+        if repeated.height == 0:
+            continue
+        groups = repeated.group_by(names, maintain_order=True).agg(pl.col("row").first(), pl.len().alias("rows"))
+        shown = [
+            f"{_key_text(frame, keys, first)} ({count} rows)"
+            for first, count in zip(groups["row"].head(_KEYS_SHOWN), groups["rows"].head(_KEYS_SHOWN), strict=True)
+        ]
+        more = f" and {groups.height - _KEYS_SHOWN} more" if groups.height > _KEYS_SHOWN else ""
+        field = "keys" if config["keys"] is not None else f"{side}_keys"
+        copied = (
+            "each matching left row would be copied once per match, repeating its amounts"
+            if side == "right"
+            else "each matching right row would be paired with several left rows"
+        )
+        raise DataError(
+            f"join expects {expect!r} (config field 'expect'), so each key may appear only once on the "
+            f"{side}, but {groups.height} key(s) in {field!r} repeat there: {', '.join(shown)}{more}. "
+            f"Joined, {copied}. Keep one row per key on the {side} first (remove_duplicates or group_by), "
+            f"or change 'expect' if the repeats are right. A null key is not counted: it pairs with nothing",
+            offending=frame[repeated["row"]],
+            total=frame.height,
+        )
+
+
+def _key_text(frame: pl.DataFrame, keys: Sequence[str], row: int) -> str:
+    """One row's key as a refusal shows it: 'G1' for one column, (region='North', code='A') for several."""
+    values = frame.row(row, named=True)
+    if len(keys) == 1:
+        return repr(values[keys[0]])
+    return "(" + ", ".join(f"{key}={values[key]!r}" for key in keys) + ")"
 
 
 def _key_columns(config: Mapping[str, Any]) -> tuple[list[str], list[str]]:
@@ -584,6 +690,33 @@ def _differently_named_key_example() -> WorkedExample:
         "'amount_right'. The unpaired ports keep each side's own columns, 'period' included.",
         inputs=inputs,
         outputs=outputs,
+        check_row_order=True,
+    )
+
+
+def _reference_table_example() -> WorkedExample:
+    invoices = pl.DataFrame({"invoice": ["INV-1", "INV-2", "INV-3"], "partner": ["Partner A", "Partner B", "Partner A"]})
+    rates = pl.DataFrame({"partner": ["Partner A", "Partner C"], "rate": [0.05, 0.10]})
+    return WorkedExample(
+        scenario="bring a rate onto each invoice from a table that should hold one rate per partner",
+        configuration={"keys": ["partner"], "how": "left", "expect": "many_to_one"},
+        explanation="Many invoices may share a partner, but each partner must be in the rate table once. "
+        "It is, so every invoice keeps one row. Partner B has no rate, so its rate is empty. Had Partner A "
+        "been in the rate table twice, the run would have stopped before joining, naming Partner A.",
+        inputs=Ports({"left": invoices, "right": rates}),
+        outputs=Ports(
+            {
+                "joined": pl.DataFrame(
+                    {
+                        "invoice": ["INV-1", "INV-2", "INV-3"],
+                        "partner": ["Partner A", "Partner B", "Partner A"],
+                        "rate": [0.05, None, 0.05],
+                    }
+                ),
+                "left_only": invoices[[1]],
+                "right_only": rates[[1]],
+            }
+        ),
         check_row_order=True,
     )
 
