@@ -1358,6 +1358,15 @@
           "required": false,
           "type": "boolean"
         },
+        "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "paths_matching": {
           "default": null,
           "enum": null,
@@ -2003,6 +2012,15 @@
     "read_csv": {
       "category": "input",
       "config": {
+        "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "column_types": {
           "default": null,
           "enum": null,
@@ -2159,6 +2177,15 @@
           "non_empty": false,
           "required": false,
           "type": "boolean"
+        },
+        "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
         },
         "file_column": {
           "default": null,
@@ -2818,6 +2845,15 @@
           "required": false,
           "type": "boolean"
         },
+        "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "clear_matching_files": {
           "default": false,
           "enum": null,
@@ -2873,6 +2909,27 @@
           "non_empty": false,
           "required": false,
           "type": "string"
+        },
+        "s3_encryption": {
+          "default": null,
+          "enum": [
+            "aws:kms",
+            "AES256"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "s3_kms_key_id": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
         }
       },
       "input_ports": [
@@ -2886,6 +2943,15 @@
     "write_excel": {
       "category": "output",
       "config": {
+        "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "clear_matching_files": {
           "default": false,
           "enum": null,
@@ -2977,6 +3043,27 @@
           "non_empty": false,
           "required": false,
           "type": "object"
+        },
+        "s3_encryption": {
+          "default": null,
+          "enum": [
+            "aws:kms",
+            "AES256"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "s3_kms_key_id": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
         },
         "sheets": {
           "default": null,
@@ -8446,6 +8533,15 @@
           "required": false,
           "type": "boolean"
         },
+        "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "blocks": {
           "default": null,
           "enum": null,
@@ -9353,6 +9449,27 @@
           "fields": null,
           "items": null,
           "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "s3_encryption": {
+          "default": null,
+          "enum": [
+            "aws:kms",
+            "AES256"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "s3_kms_key_id": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
           "required": false,
           "type": "string"
         }

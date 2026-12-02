@@ -274,12 +274,14 @@ def with_base_dir(template: Mapping[str, ConfigField], config: Mapping[str, Any]
     """Return a copy of ``config`` with each relative path in a ``file_path`` field joined onto
     ``base_dir``.
 
-    Absolute paths, values holding a ``{`` token such as ``{scratch}``, and values that are not
-    text are left as they are.
+    Absolute paths, values holding a ``{`` token such as ``{scratch}``, addresses in storage such
+    as ``s3://bucket/key``, and values that are not text are left as they are.
     """
     resolved = dict(config)
     for name, spec in template.items():
         value = resolved.get(name)
-        if spec.file_path and isinstance(value, str) and value and "{" not in value and not Path(value).is_absolute():
+        if not (spec.file_path and isinstance(value, str) and value):
+            continue
+        if "{" not in value and "://" not in value and not Path(value).is_absolute():
             resolved[name] = str(base_dir / value)
     return resolved

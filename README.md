@@ -208,6 +208,10 @@ Database tables (`read_table`, `write_table`, `publish_tables`) work with SQLite
 Postgres, install the extra: `uv add "dantron-etl-tools[postgres]"`, or
 `pip install "dantron-etl-tools[postgres]"`.
 
+The file tools also read and write files in Amazon S3, named as `s3://bucket/folder/file.csv`. Install
+the `s3` extra (`uv add "dantron-etl-tools[s3]"`) and sign in as for the AWS command line
+(`aws sso login --profile <name>`). [The cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md#read-from-and-write-to-s3) shows how.
+
 For agents writing pipelines, `src/dantron_etl/MANUAL.md` ships inside the package with the rules
 that matter most.
 

@@ -26,10 +26,11 @@ Use read_excel to start a flow from an Excel workbook. Name the sheet in 'sheet'
 | `header_row_containing` | array | optional |  | Find the header instead of counting rows to it: the header is the first row holding every one of these headings, in any column. |
 | `header_row_containing[]` | string | optional |  | One heading, exactly as the sheet shows it. |
 | `as_text` | boolean | default `false` |  | Set true to read every cell as text, then convert columns with cast_columns. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 
 More on some settings:
 
-- `path`: For example 'data/sales.xlsx' or 'data/sales.xls'.
+- `path`: For example 'data/sales.xlsx', 'data/sales.xls' or 's3://example-bucket/in/sales.xlsx'.
 - `paths_matching`: For example 'inbox/sales_*.xlsx'.
 - `file_column`: For example 'file'. It is added after the other columns.
 - `sheet`: For example 'Sales'. It must match exactly.
@@ -38,6 +39,7 @@ More on some settings:
 - `sheets_matching`: For example '^[A-Z][a-z]{2} \d{4}$' for sheets named like 'Jan 2026'.
 - `sheet_column`: For example 'sheet'. It is added after the other columns and holds the sheet's name.
 - `as_text`: Use it when a column mixes figures and text, then say what each column is with cast_columns.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 
 ## Notes
 
@@ -67,6 +69,10 @@ More on some settings:
 - Every workbook must give the same columns, in any order; one that differs is refused, naming it. file_column holds each workbook's name, and the saved run records each one's name, rows and SHA-256 hash.
 - as_text reads the sheet four times (as text, figures, true/false and dates) and takes each cell from the right reading, so a large sheet takes a few times longer.
 - The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes back 99999999999.990005493.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
 
 ## Example 1
 

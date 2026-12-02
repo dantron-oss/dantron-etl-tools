@@ -10,7 +10,7 @@ Why: docs/design/tools.md#read_csv
 import csv
 import io
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Final
@@ -32,6 +32,17 @@ from ..authoring import (
     scratch_path,
 )
 from ._declared_types import declared_series, validate_column_types
+from ._storage import (
+    STORAGE_NOTES,
+    check_addresses,
+    storage_field_help,
+    is_remote,
+    matching_objects,
+    object_address,
+    read_bytes,
+    require_object,
+    storage_settings,
+)
 from ._files import (
     check_source_fields,
     file_read,
@@ -162,6 +173,7 @@ class ReadCsv:
                     },
                 ),
             ),
+            **storage_settings(writes=False),
         }
 
     def help(self) -> ToolHelp:
@@ -210,9 +222,10 @@ class ReadCsv:
                 "which version of each file the figures came from.",
                 "A name starting '~$', the lock file a spreadsheet program leaves while a file is open, "
                 "is refused rather than skipped.",
+                *STORAGE_NOTES,
             ),
             field_help={
-                "path": "For example 'data/orders.csv'. It must end in .csv or .tsv.",
+                "path": "For example 'data/orders.csv' or 's3://example-bucket/in/orders.csv'. It must end in .csv or .tsv.",
                 "paths_matching": "For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.",
                 "file_column": "For example 'file'. It is added after the other columns.",
                 "delimiter": "For example ';' or a tab. One character.",
@@ -220,11 +233,13 @@ class ReadCsv:
                 "column_types": "For example [{column: zip, type: String}, {column: price, type: Decimal, "
                 "places: 2}, {column: ordered_on, type: Date, format: '%d/%m/%Y'}].",
                 "skip_rows": "For example 2, to skip two title lines above the header. Not negative.",
+                **storage_field_help(writes=False),
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse the wrong extension, a bad delimiter, a negative skip, and a bad column_types list."""
+        check_addresses("read_csv", config, ("path", "paths_matching"))
         if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) is None:
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
@@ -236,6 +251,16 @@ class ReadCsv:
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
+        pattern = config.get("paths_matching")
+        if is_remote(pattern):
+            for name, found in matching_objects("read_csv", "paths_matching", pattern, config):
+                if found.size == 0:
+                    raise ConfigError(f"read_csv found no bytes in '{name}', matched by '{pattern}'")
+            return
+        if is_remote(config.get("path")):
+            if require_object("read_csv", "path", config["path"], config) == 0:
+                raise ConfigError(f"read_csv found no bytes in '{config['path']}'")
+            return
         if config.get("paths_matching") is not None:
             for name, path in matching_files("read_csv", "paths_matching", config["paths_matching"]):
                 if path.stat().st_size == 0:
@@ -249,16 +274,29 @@ class ReadCsv:
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         pattern = config.get("paths_matching")
         if pattern is None:
-            return Ports({"rows": _read_file(Path(config["path"]).read_bytes(), config["path"], config)})
+            path = config["path"]
+            data = read_bytes("read_csv", "path", path, config) if is_remote(path) else Path(path).read_bytes()
+            return Ports({"rows": _read_file(data, path, config)})
         frames: list[tuple[str, pl.DataFrame]] = []
         files: list[FileRead] = []
-        for name, path in matching_files("read_csv", "paths_matching", pattern):
-            data = path.read_bytes()
+        for name, source in _sources(pattern, config):
+            data = source()
             frame = _read_file(data, name, config)
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             frames.append((name, frame))
             files.append(file_read(name, data, frame.height))
         return Ports({"rows": stacked_files("read_csv", frames, config["file_column"])}, files_read=files)
+
+
+def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callable[[], bytes]]]:
+    """Each file the pattern matches, by the name it is shown by, with a way to read its bytes."""
+    if is_remote(pattern):
+        found = matching_objects("read_csv", "paths_matching", pattern, config)
+        return [
+            (name, lambda key=one.key: read_bytes("read_csv", "paths_matching", object_address(pattern, key), config))
+            for name, one in found
+        ]
+    return [(name, path.read_bytes) for name, path in matching_files("read_csv", "paths_matching", pattern)]
 
 
 def _read_file(data: bytes, path: str, config: Mapping[str, Any]) -> pl.DataFrame:

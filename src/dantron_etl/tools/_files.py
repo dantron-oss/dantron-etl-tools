@@ -9,6 +9,7 @@ from typing import Final
 import polars as pl
 
 from ..authoring import SCRATCH_TOKEN, ConfigError, DataError, FileRead, check_output_column
+from ._storage import is_remote
 
 _QUOTE_CHAR: Final[str] = '"'
 _FORBIDDEN_DELIMITERS: Final[frozenset[str]] = frozenset({_QUOTE_CHAR, "\n", "\r"})
@@ -35,8 +36,9 @@ def require_output_folder(tool: str, path: str) -> None:
 
     A path still holding the ``{scratch}`` token names the folder the catalog checker opens for a
     worked example. That folder does not exist until the example runs, so it is not checked here.
+    Storage such as S3 has no folders to make, so an address there is not checked either.
     """
-    if SCRATCH_TOKEN in path:
+    if SCRATCH_TOKEN in path or is_remote(path):
         return
     folder = Path(path).parent
     if not folder.is_dir():
@@ -47,8 +49,12 @@ def require_output_folder(tool: str, path: str) -> None:
 
 
 def refuse_to_overwrite(tool: str, path: str, field: str, allowed: bool) -> None:
-    """Refuse a file already at ``path`` unless the step says, in ``field``, that it may be replaced."""
-    if Path(path).exists() and not allowed:
+    """Refuse a file already at ``path`` unless the step says, in ``field``, that it may be replaced.
+
+    An address in storage is asked about later, in validate_inputs, by refuse_to_overwrite_object:
+    the settings are checked without reaching the network.
+    """
+    if not is_remote(path) and Path(path).exists() and not allowed:
         raise ConfigError(
             f"{tool} refuses to overwrite the file already at '{path}'. A flow that runs again "
             f"writes the same file again, so to replace it on every run, add '{field}: true' to "

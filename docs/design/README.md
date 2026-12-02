@@ -152,6 +152,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [write_csv](tools.md#write_csv)
 - [read_table](tools.md#read_table)
 - [One file per value (write_csv and write_excel)](tools.md#one-file-per-value-write_csv-and-write_excel)
+- [Files in cloud storage](tools.md#files-in-cloud-storage)
 - [write_table](tools.md#write_table)
 - [publish_tables](tools.md#publish_tables)
 
