@@ -4,7 +4,7 @@ The rules pinned here, each with its mirror:
 
 - For every setting streaming allows, the streamed workbook holds the same cells as the normal
   writer's: values, types, number formats, fonts, fills, borders, alignment, protection, column
-  widths, row heights, frozen panes, filters, tables, gridlines, tab colours, tab order and saved
+  widths, hidden columns, row heights, frozen panes, filters, tables, gridlines, tab colours, tab order and saved
   formula figures. Rows cross several slices, so a slice boundary is crossed in every case.
 - A rerun writes identical bytes; different rows write different bytes. 'owner_only' holds.
 - Memory stays flat: ten times the rows barely moves the streamed peak, while the normal writer's
@@ -149,6 +149,12 @@ _CASES: list[Any] = [
         id="formulas over a column type",
     ),
     pytest.param({"p": ledger()}, [{"wrap": [{"type": "String"}], "blank_headings": ["rate"]}], {}, id="wrap and blank headings"),
+    pytest.param(
+        {"p": ledger()},
+        [{"hidden_columns": ["rate", "count"], "widths": [{"column": "rate", "width": 9}]}],
+        {},
+        id="hidden columns, with and without a width",
+    ),
     pytest.param({"p": ledger()}, [{"headings": False, "title": [{"text": "Continued"}], "font": {"size": 9}}], {}, id="no heading row"),
     pytest.param({"p": ledger().head(0)}, [{"allow_empty": True, "table": {}, "autofilter": None}], {}, id="an empty port with a table"),
     pytest.param(
@@ -196,6 +202,7 @@ def assert_same_sheets(normal: Any, streamed: Any, *, tables_named_alike: bool =
     for letter in letters:
         assert normal.column_dimensions[letter].width == streamed.column_dimensions[letter].width, f"{where} column {letter}"
         assert normal.column_dimensions[letter].customWidth == streamed.column_dimensions[letter].customWidth, f"{where} column {letter}"
+        assert normal.column_dimensions[letter].hidden == streamed.column_dimensions[letter].hidden, f"{where} column {letter}"
     for row in range(1, normal.max_row + 1):
         assert normal.row_dimensions[row].height == streamed.row_dimensions[row].height, f"{where} row {row}"
     assert normal.freeze_panes == streamed.freeze_panes, where

@@ -4,6 +4,7 @@
 one tab's table, so a partner with figures in one quarter gets one quarter column. 'heading_labels'
 and 'heading_labels_from' put other text in a heading cell; the column keeps its name for every
 rule, formula and ref. 'orientation: columns' writes a table turned, its names down one column.
+'hidden_columns' hides written columns: each keeps its width and its cells, and is marked hidden.
 
 Why: docs/design/tools.md#write_excel
 """
@@ -25,8 +26,9 @@ ORIENTATIONS: Final[tuple[str, ...]] = ("rows", "columns")
 #: What a turned table cannot take, since each one is about the usual layout of rows under headings.
 _NOT_TURNED: Final[tuple[str, ...]] = (
     "table", "autofilter", "formulas", "header_band", "blank_headings", "row_styles", "wrap", "widths",
-    "fit_widths", "fit_max_width", "fit_min_width", "drop_empty_columns",
+    "fit_widths", "fit_max_width", "fit_min_width", "drop_empty_columns", "hidden_columns",
 )
+HIDDEN_COLUMNS: Final[str] = "hidden_columns"
 #: The formula kinds that name another table by its port, under their own key.
 _NAMING_KINDS: Final[tuple[str, ...]] = ("sum_from", "average_from", "lookup", "count", "across", "row_total")
 
@@ -47,6 +49,13 @@ def column_fields() -> dict[str, ConfigField]:
                     "column": ConfigField(type="string", description="This one column.", non_empty=True),
                 },
             ),
+        ),
+        HIDDEN_COLUMNS: ConfigField(
+            type="array",
+            description="Columns written but hidden, such as a key a formula reads. Each keeps its width and its "
+            "cells; a reader can show it again in the spreadsheet.",
+            non_empty=True,
+            items=ConfigField(type="string", description="One column, by its name.", non_empty=True),
         ),
         "heading_labels": ConfigField(
             type="array",
@@ -109,6 +118,10 @@ def validate_columns(spec: Mapping[str, Any]) -> None:
         if key in seen:
             raise ConfigError(f"write_excel was given two 'drop_empty_columns' rules about {key[0]} {key[1]!r} on {where}; keep one.")
         seen.add(key)
+    hidden = list(spec.get(HIDDEN_COLUMNS) or ())
+    twice = [name for index, name in enumerate(hidden) if name in hidden[:index]]
+    if twice:
+        raise ConfigError(f"write_excel was given the column {twice[0]!r} twice in 'hidden_columns' on {where}; list it once.")
     pairs = [(label["column"], label["label"]) for label in spec.get("heading_labels") or ()]
     problem = _labels_problem(spec, None, pairs)
     if problem is not None:
@@ -156,6 +169,13 @@ def validate_column_columns(spec: Mapping[str, Any], frame: pl.DataFrame, labels
             raise ConfigError(
                 f"write_excel was given a 'drop_empty_columns' rule about the column {column!r} on {where}, which {reason}; "
                 f"the columns written are: {', '.join(written.columns)}"
+            )
+    for column in spec.get(HIDDEN_COLUMNS) or ():
+        if column not in written.columns:
+            reason = "is only used to pick rows or steer a formula, so it is not written" if column in frame.columns else "is not on the port"
+            raise ConfigError(
+                f"write_excel was given the column {column!r} in 'hidden_columns' on {where}, which {reason}; "
+                f"a column is hidden only where it is written. The columns written are: {', '.join(written.columns)}"
             )
     pairs = [(label["column"], label["label"]) for label in spec.get("heading_labels") or ()]
     problem = _labels_problem(spec, written, pairs)
@@ -330,6 +350,66 @@ def label_frames(config: Mapping[str, Any], frames: Mapping[str, pl.DataFrame], 
             rows = rows.filter(pl.col(column) == value).drop(column)
         found[port] = rows
     return found
+
+
+# ---------------------------------------------------------------------------
+# Hidden columns
+# ---------------------------------------------------------------------------
+
+
+def hide_columns(worksheet: Any, written: pl.DataFrame, spec: Mapping[str, Any], left: int) -> None:
+    """Mark each of a table's 'hidden_columns' as hidden, its width kept. A column 'drop_empty_columns'
+    left out of this file is not there to hide.
+
+    A column with no width of its own keeps the spreadsheet's default: looking it up makes one 13
+    wide, so that width is taken off again and none is stored.
+    """
+    from openpyxl.utils import get_column_letter
+
+    for name in spec.get(HIDDEN_COLUMNS) or ():
+        if name not in written.columns:
+            continue
+        letter = get_column_letter(left + written.columns.index(name))
+        had_width = letter in worksheet.column_dimensions and worksheet.column_dimensions[letter].customWidth
+        dimension = worksheet.column_dimensions[letter]
+        if not had_width:
+            dimension.width = 0
+        dimension.hidden = True
+
+
+def refuse_hiding_other_tables(path: str, sheet: str, tables: Sequence[Any]) -> None:
+    """Refuse a hidden column that another table on the tab writes into without hiding it there.
+
+    A hidden column is hidden from the top of the tab to the bottom, so it would hide that table's
+    cells too. `tables` are the tab's placed tables, each as it is written in this file.
+    """
+    from openpyxl.utils import get_column_letter
+
+    hiding: dict[int, tuple[str, str]] = {}
+    showing: dict[int, str] = {}
+    for table in tables:
+        what = "the paragraphs" if table.notes else "the fields" if table.fields else f"the table from port {table.spec['port']!r}"
+        if table.notes or table.fields or table.turned:
+            width = 1 if table.notes else 2 if table.fields else table.frame.height + 1
+            for column in range(table.left, table.left + width):
+                showing.setdefault(column, what)
+            continue
+        hidden = set(table.spec.get(HIDDEN_COLUMNS) or ())
+        for offset, name in enumerate(written_columns(table.spec, table.frame).columns):
+            if name in hidden:
+                hiding.setdefault(table.left + offset, (what, name))
+            else:
+                showing.setdefault(table.left + offset, what)
+    for column, (what, name) in hiding.items():
+        other = showing.get(column)
+        if other is not None:
+            raise DataError(
+                f"write_excel would hide column {get_column_letter(column)} of tab {sheet!r} in '{Path(path).name}' for "
+                f"the column {name!r} of {what}, but {other} also writes into that column and does not hide it; a hidden "
+                f"column is hidden from the top of the tab to the bottom. Hide it in both, or move one table with 'at'",
+                offending=None,
+                total=0,
+            )
 
 
 # ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ from ._file_access import opened_for_writing
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_cells import _as_text_if_formula_like
 from ._workbook_checks import table_name, validate_tab_name
+from ._workbook_columns import hide_columns
 from ._workbook_file import _CORE_PROPERTIES, _CREATED, _FIXED_TIME, _FORMULA_CELL, _MODIFIED, sheet_parts
 from ._workbook_formulas import _KINDS, Placement, formula_cells
 from ._workbook_layout import _add_table, _set_widths
@@ -362,6 +363,7 @@ def _write_part(workbook: Any, tab: Tab, part: _Part, look: _Look) -> _Figures:
     written = written_columns(entry, tab.frame)
     # Every part takes the widths of all the rows, so the new tabs look like the first.
     _set_widths(worksheet, written, entry, look.left, {})
+    hide_columns(worksheet, written, entry, look.left)
     last = get_column_letter(look.left + len(look.columns) - 1)
     if look.autofilter:
         worksheet.auto_filter.ref = f"{get_column_letter(look.left)}{look.top}:{last}{look.top + part.frame.height}"

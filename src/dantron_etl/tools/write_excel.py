@@ -76,6 +76,7 @@ from ._workbook_examples import (
 )
 from ._workbook_file import (
     BLANK,
+    EMPTY_TEXT,
     KEEP,
     REFUSE,
     SavedError,
@@ -90,8 +91,12 @@ from ._workbook_file import (
 from ._workbook_fill import (
     Area,
     TemplateView,
+    ACCEPT_TEMPLATE_LOSSES,
+    LOSS_NAMES,
+    accept_losses_field,
     check_fill_tab,
     clear_values,
+    dropped_losses,
     cleared_areas,
     fill_fields,
     is_fill,
@@ -99,6 +104,7 @@ from ._workbook_fill import (
     template_cell_figures,
     template_cell_refs,
     template_view,
+    validate_accepted_losses,
     validate_fill_entries,
     validate_template_cells,
     written_areas,
@@ -112,6 +118,7 @@ from ._workbook_columns import (
     is_turned,
     refuse_formulas_on_left_out,
     refuse_formulas_on_turned,
+    refuse_hiding_other_tables,
     validate_column_columns,
     validate_columns,
     without_dropped,
@@ -482,6 +489,7 @@ class WriteExcel:
                 enum=(REFUSE, KEEP, BLANK),
                 default=REFUSE,
             ),
+            ACCEPT_TEMPLATE_LOSSES: accept_losses_field(),
             "template": ConfigField(
                 type="string",
                 description="A workbook to start from. It is only read. Left out, the workbook starts empty.",
@@ -582,7 +590,8 @@ class WriteExcel:
                 "'template_values_only: true' writes each formula on a template tab that stays as the "
                 "result the template last saved, a plain value that every program reads alike. A formula "
                 "with no saved result, from a template never saved in a spreadsheet, or with an error "
-                "such as #N/A, is refused, naming the cell.",
+                "such as #N/A, is refused, naming the cell. A formula that saved empty text, such as "
+                "=IF(A1>0,\"\",1), has a result: it is written as an empty cell.",
                 "The file already at 'path' is never read. Each run builds the workbook again from "
                 "the template, or from nothing, so a tab the flow stops writing does not linger.",
                 "A file already at 'path', or a template tab that a sheet entry names, is refused "
@@ -601,8 +610,12 @@ class WriteExcel:
                 "form controls, sparklines and other newer features kept in an extension, pictures in the header or "
                 "footer, a background picture, switched-off error warnings, and formulas that spill. A tab to fill "
                 "holding one is refused, naming it. The printer's own settings are not kept; the page setup is.",
+                "'accept_template_losses' lists, by name, the kinds of content a filled tab may lose, such as "
+                "[threaded_comments]. Each refusal gives the name to list. A kind listed is dropped instead of refused, "
+                "and the run's note says what was dropped from which tab. A kind not listed is still refused. A formula "
+                "that spills cannot be accepted: written again it would stop spilling, and its figures could change.",
                 "On a filled tab, formulas stay formulas even with 'template_values_only': their saved results came "
-                "from last run's rows.",
+                "from last run's rows, and they may read the rows this step writes there.",
                 "A 'refs' entry may name a template cell instead of a table: {name: prior, template_cell: \"'Ledger'!L2\"} "
                 "makes [prior] read ='Ledger'!$L$2, and the formula is checked against the figure the template last "
                 "saved there. The cell must be on a tab the step keeps or fills, outside what a fill writes or clears, "
@@ -881,6 +894,11 @@ class WriteExcel:
                 "that file, and a formula rule filling it is skipped there. A formula or ref that reads it is "
                 "refused before any file is written, naming the file, the tab and the column. A table left with no "
                 "column is refused.",
+                "'hidden_columns' lists written columns to hide, such as [account_key], on a sheet entry or a block. "
+                "Each hidden column is still written, keeps its width, and a reader can show it again. A name the "
+                "table does not write is refused, rows or none. A column 'drop_empty_columns' leaves out of a file is "
+                "not there to hide. A hidden column is hidden down the whole tab, so another table writing into that "
+                "column without hiding it there is refused, naming both. Refused on a turned table.",
                 "'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its "
                 "port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' "
                 "is placed from the last table written. A formula or ref naming a table that is left out is "
@@ -902,7 +920,7 @@ class WriteExcel:
                 "'cell_styles' the values, and 'heading_labels' change the headings.",
                 "A turned table refuses what assumes rows under a heading row: 'table', 'autofilter', 'formulas', "
                 "'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', "
-                "'drop_empty_columns', 'headings: false', a header 'height', and a format or cell style with "
+                "'drop_empty_columns', 'hidden_columns', 'headings: false', a header 'height', and a format or cell style with "
                 "'when'. A formula elsewhere naming a turned table is refused too.",
                 "On a notes tab, 'paragraph_heights: auto' stores no height for the paragraph rows, so the spreadsheet "
                 "fits each wrapped row to its text when it opens the file; left out ('estimate'), each wrapped row "
@@ -929,6 +947,9 @@ class WriteExcel:
                 "second run is refused because the file is already there.",
                 "template": "For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. "
                 "It is never written to, so the same template works again next run.",
+                ACCEPT_TEMPLATE_LOSSES: "For example [threaded_comments, ignored_errors]. The names: "
+                + ", ".join(LOSS_NAMES)
+                + ".",
                 **storage_field_help(writes=True),
             },
         )
@@ -1074,6 +1095,7 @@ class WriteExcel:
         asks = _filled_entries(config) or template_cell_refs(_table_specs(config))
         names = template_tabs(template) if asks and template is not None and Path(template).exists() else None
         validate_fill_entries(config, names)
+        validate_accepted_losses(config)
         validate_template_cells(config, _table_specs(config), names)
         if config.get("template_formula_errors", REFUSE) != REFUSE and not config.get("template_values_only"):
             raise ConfigError(
@@ -1220,8 +1242,26 @@ def _execute(inputs: Ports, config: Mapping[str, Any]) -> Ports:
         errors = _write_workbook(config, planned, inputs)
         if errors:
             notes[_errors_note(config["template_formula_errors"], errors)] = None
+        notes.update(dict.fromkeys(_dropped_notes(config, planned)))
         files.append((planned.path, WRITTEN))
     return Ports({WRITTEN_PORT: receipt(files)}, notes=list(notes))
+
+
+def _dropped_notes(config: Mapping[str, Any], book: Book) -> list[str]:
+    """One note for each filled tab of a written workbook that lost what 'accept_template_losses' allows: what it lost."""
+    accepted = config.get(ACCEPT_TEMPLATE_LOSSES)
+    filled = [tab.sheet for tab in book.tabs if is_fill(tab.entry) and not _left_out(tab)]
+    if not accepted or not filled:
+        return []
+    notes = []
+    with template_view(config["template"]) as view:
+        for sheet in filled:
+            dropped = dropped_losses(view, sheet, accepted)
+            if dropped:
+                notes.append(
+                    f"write_excel dropped from template tab {sheet!r}, as {ACCEPT_TEMPLATE_LOSSES!r} allows: {'; '.join(dropped)}"
+                )
+    return notes
 
 
 def _validate_book(
@@ -1241,6 +1281,7 @@ def _validate_book(
     for tab in book.tabs:
         tables = _placed(tab)
         refuse_overlaps(book.path, tab.sheet, tab.entry, tables, _width)
+        refuse_hiding_other_tables(book.path, tab.sheet, tables)
         for table in tables:
             if table.turned:
                 if table.left + table.frame.height > MAX_COLUMNS:
@@ -1600,7 +1641,8 @@ def _write_workbook(config: Mapping[str, Any], book: Book, inputs: Ports) -> dic
             for name, results in stored_results(config["template"], kept, config["template_formula_errors"]).items():
                 for coordinate, value in results.items():
                     cell = workbook[name][coordinate]
-                    cell.value = value
+                    # A formula that gave empty text is written as an empty cell. It is not an error.
+                    cell.value = None if value == EMPTY_TEXT else value
                     if isinstance(value, SavedError):
                         cell.data_type = "e"
                     if value is None or isinstance(value, SavedError):
@@ -1650,7 +1692,7 @@ def _checked_template(config: Mapping[str, Any], book: Book, view: TemplateView,
         tables = _placed(tab)
         written = written_areas(tab.entry, tables, _width)
         cleared = cleared_areas(view.book[tab.sheet], tab.entry)
-        check_fill_tab(view, tab.sheet, tab.entry, written, cleared)
+        check_fill_tab(view, tab.sheet, tab.entry, written, cleared, config.get(ACCEPT_TEMPLATE_LOSSES) or ())
         if _pivot_columns(tab) is not None:
             refuse_pivot_elsewhere(sources, tab.sheet, tables[0].top, tables[0].left)
         filled[tab.sheet] = [*written, *cleared]

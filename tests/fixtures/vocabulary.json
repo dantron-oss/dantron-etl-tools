@@ -2187,6 +2187,19 @@
           "required": false,
           "type": "string"
         },
+        "error_cells": {
+          "default": "empty",
+          "enum": [
+            "empty",
+            "text",
+            "refuse"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "file_column": {
           "default": null,
           "enum": null,
@@ -2943,6 +2956,51 @@
     "write_excel": {
       "category": "output",
       "config": {
+        "accept_template_losses": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": [
+              "threaded_comments",
+              "newer_features",
+              "background_picture",
+              "header_footer_pictures",
+              "embedded_objects",
+              "form_controls",
+              "ignored_errors",
+              "protected_ranges",
+              "saved_sort",
+              "phonetic_settings",
+              "calculation_setting",
+              "data_consolidation",
+              "watched_cells",
+              "smart_tags",
+              "web_publishing",
+              "custom_properties",
+              "shapes",
+              "newer_drawings",
+              "ink",
+              "diagrams",
+              "other_drawings",
+              "pictures_in_cells",
+              "unreadable_pictures",
+              "unreadable_charts",
+              "comments_on_merged_cells",
+              "linked_parts",
+              "unread_parts"
+            ],
+            "fields": null,
+            "items": null,
+            "non_empty": false,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
         "aws_profile": {
           "default": null,
           "enum": null,
@@ -4881,6 +4939,23 @@
                       "non_empty": false,
                       "required": false,
                       "type": "boolean"
+                    },
+                    "hidden_columns": {
+                      "default": null,
+                      "enum": null,
+                      "fields": null,
+                      "items": {
+                        "default": null,
+                        "enum": null,
+                        "fields": null,
+                        "items": null,
+                        "non_empty": true,
+                        "required": false,
+                        "type": "string"
+                      },
+                      "non_empty": true,
+                      "required": false,
+                      "type": "array"
                     },
                     "omit_when_empty": {
                       "default": null,
@@ -7064,6 +7139,23 @@
                 "non_empty": false,
                 "required": false,
                 "type": "boolean"
+              },
+              "hidden_columns": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": {
+                  "default": null,
+                  "enum": null,
+                  "fields": null,
+                  "items": null,
+                  "non_empty": true,
+                  "required": false,
+                  "type": "string"
+                },
+                "non_empty": true,
+                "required": false,
+                "type": "array"
               },
               "kind": {
                 "default": null,

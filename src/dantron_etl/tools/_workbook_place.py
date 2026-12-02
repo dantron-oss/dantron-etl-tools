@@ -26,7 +26,7 @@ TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table", "header",
     "header_styles", "body", "row_styles", "cell_styles", "header_band", "formulas", "formula_tolerance",
     "blank_headings", "headings", "fit_min_width", "drop_empty_columns", "heading_labels", "heading_labels_from",
-    "orientation", "blank_headings_styled",
+    "orientation", "blank_headings_styled", "hidden_columns",
 )
 #: What a table with 'headings: false' cannot have, since each one is about its heading row.
 _NEEDS_HEADINGS: Final[tuple[str, ...]] = (
