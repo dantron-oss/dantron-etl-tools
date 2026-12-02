@@ -7,6 +7,17 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-02
+
+A template pivot whose date field is grouped is written again.
+
+### Fixed
+
+- **A template pivot with a grouped date field is no longer refused.** A field the pivot derives,
+  such as 'Quarters (Date)', or a calculated field, was looked for among the written columns and
+  refused. They are rebuilt on refresh, so they are skipped now; the field a grouping is built from
+  must still be written, and its absence is refused naming both.
+
 ## [0.18.2] - 2026-12-02
 
 Layout gaps found while rebuilding real workbooks and PDF invoices on 0.18.1.
@@ -911,7 +922,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.3...HEAD
+[0.18.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...v0.18.0

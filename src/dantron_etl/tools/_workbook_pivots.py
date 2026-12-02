@@ -44,9 +44,13 @@ class PivotSource:
     sheet: str | None
     ref: str | None
     name: str | None
+    #: The fields read from the range's columns, by heading.
     fields: tuple[str, ...]
     #: The most columns of page filters any pivot on this cache lays out, side by side.
     page_columns: int = 0
+    #: Fields the spreadsheet makes itself, such as 'Months (Day)' grouped from a date, each with the
+    #: field it is built from, or None for one worked out by a formula over other fields.
+    derived: tuple[tuple[str, str | None], ...] = ()
 
 
 def pivot_sources(template: str) -> list[PivotSource]:
@@ -68,11 +72,17 @@ def pivot_sources(template: str) -> list[PivotSource]:
         for part in sorted(name for name in names if name.startswith("xl/pivotCache/pivotCacheDefinition")):
             root = ElementTree.fromstring(book.read(part))
             source = root.find(f"{_MAIN}cacheSource/{_MAIN}worksheetSource")
-            fields = tuple(field.get("name", "") for field in root.iter(f"{_MAIN}cacheField"))
+            every = list(root.iter(f"{_MAIN}cacheField"))
+            names = [field.get("name", "") for field in every]
+            # A field the spreadsheet derives (databaseField="0") is not a column of the range: a date
+            # grouping, rebuilt from its base field on refresh, or a calculated field. Names are compared
+            # exactly as stored, never tidied, so a template whose headings were saved oddly still matches.
+            fields = tuple(name for name, field in zip(names, every, strict=True) if field.get("databaseField", "1") != "0")
+            derived = tuple((name, _base_of(field, names)) for name, field in zip(names, every, strict=True) if field.get("databaseField", "1") == "0")
             if source is None:
-                found.append(PivotSource(None, None, None, fields, page_columns.get(part, 0)))
+                found.append(PivotSource(None, None, None, fields, page_columns.get(part, 0), derived))
             else:
-                found.append(PivotSource(source.get("sheet"), source.get("ref"), source.get("name"), fields, page_columns.get(part, 0)))
+                found.append(PivotSource(source.get("sheet"), source.get("ref"), source.get("name"), fields, page_columns.get(part, 0), derived))
     return found
 
 
@@ -106,6 +116,12 @@ def check_pivots(config: Mapping[str, Any], sources: Sequence[PivotSource], tabl
         columns = tables[source.sheet]
         if columns is None:
             raise ConfigError(f"write_excel writes no table on tab {source.sheet!r}, which a pivot table in the template reads")
+        for name, base in source.derived:
+            if base is not None and base not in columns:
+                raise ConfigError(
+                    f"a pivot table in the template groups field {name!r} from column {base!r} of tab {source.sheet!r}, which "
+                    f"this step does not write there; the pivot would lose both. The columns written are: {', '.join(columns)}"
+                )
         missing = [name for name in source.fields if name not in columns]
         if missing:
             raise ConfigError(
@@ -157,3 +173,12 @@ def _show_pages_cleared(worksheet: Any, pivot: Any) -> None:
         row = top - 1 - len(pages) + index
         if row >= 1 and worksheet.cell(row=row, column=left).value is not None:
             worksheet.cell(row=row, column=left + 1).value = "(All)"
+
+
+def _base_of(field: Any, names: Sequence[str]) -> str | None:
+    """The field a grouped cache field is built from, by its fieldGroup's 'base' index; None for a calculated field."""
+    group = field.find(f"{_MAIN}fieldGroup")
+    base = group.get("base") if group is not None else None
+    if base is None or not base.isdigit() or int(base) >= len(names):
+        return None
+    return names[int(base)]
