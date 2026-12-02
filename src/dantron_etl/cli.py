@@ -538,7 +538,7 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
 
     name = arguments.pipeline
     try:
-        plan = load_chain(project, name, _settings(arguments.set))
+        plan = load_chain(project, name, _settings(arguments.set), as_of=arguments.as_of)
         covered = plan.select(arguments.start_from, arguments.until)
         day, zone = chain_date(project, plan, covered, arguments.as_of)
     except (ChainError, ProjectError) as error:
@@ -598,7 +598,8 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         lines.append("Worked out from them:")
         for key, value in plan.derived.items():
             expression = plan.chain.derived[key].expression
-            lines.append(f"  {key}: {value} = {expression}, used by {', '.join(plan.users(key))}")
+            again = ", worked out again when the run starts" if plan.chain.reads_run_started(key) else ""
+            lines.append(f"  {key}: {value} = {expression}{again}, used by {', '.join(plan.users(key))}")
     at_once = "1 pipeline at a time" if plan.max_parallel == 1 else f"up to {plan.max_parallel} pipelines at a time"
     lines.append(f"Runs {at_once}, in this order:")
     width = max(len(name) for name in plan.order)

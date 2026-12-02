@@ -200,6 +200,11 @@ class ReadTable:
                 "'is null' and 'is not null', a true/false column on its own, joined with 'and', 'or' and "
                 "'not'. A function, a calculation or two columns compared is refused before the "
                 "connection opens. Put a filter step after the read for those.",
+                "The one exception is the run's date. today(), and a value worked out from it alone, such "
+                "as add_days(today(), -120), is worked out by this library with the run's date and sent "
+                "as a value: [loaded_at] >= add_days(today(), -120) reads the last 120 days. The database's "
+                "own clock is never asked. A flow whose 'where' calls today() needs a date, as any flow "
+                "calling it does: --as-of, or the project's time_zone.",
                 "Text can be tested with '=', '!=', 'in' and 'not in', never put in order with '<' or "
                 "'>', because each database orders text its own way.",
                 "'where' may test whole numbers, decimals, double-precision floats, true/false, dates and "

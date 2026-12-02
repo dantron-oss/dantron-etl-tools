@@ -17,6 +17,8 @@ and each piece of it is measured against both engines.
 **Decided.** A condition read at the database may hold:
 
 - a column compared with a value written in the condition: `[posted_on] >= date'2026-01-01'`;
+- a column compared with a value worked out from the run's date alone:
+  `[loaded_at] >= add_days(today(), -120)` (see [the run's date](#the-runs-date));
 - `in` and `not in` over a list of values;
 - `is null` and `is not null`;
 - a true/false column on its own;
@@ -40,6 +42,21 @@ SQLite and on Postgres, and requires the same rows. Its table holds the values e
 NaN, infinity, the largest whole number, whole numbers past 2^53, a decimal past a float's reach,
 nulls, empty text, text with a trailing space, `ß`, and an accent written as one character and as
 two.
+
+<a id="the-runs-date"></a>
+
+## The run's date
+
+**Decided.** A value worked out from `today()` alone, such as `add_days(today(), -120)` or
+`year(today()) - 1`, is allowed. This library works it out with the run's date, the way a `filter`
+step would, and sends the answer as a bound value, like a date written out. The database's own
+clock (`CURRENT_DATE`) is never asked. The recheck in memory uses the same date.
+
+**Why.** "The last 120 days" is the most common window, and the date is a fact of the run, not of
+the database. Working the value out here means no function is asked of a database, so the rule above
+still holds: the database only compares a column with a value. A float is refused, because each
+database rounds one its own way. A value that reads a column is still a function asked of the
+database, and is refused. So is `run_started()`, which is the computer's clock, not the run's date.
 
 ## Values are bound, never written
 

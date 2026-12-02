@@ -395,6 +395,10 @@ def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) 
         # The date every today() in the run gave, and where it came from.
         where = dated.get("time_zone") or ("given with --as-of" if dated.get("given") else None)
         figures.append(("today() is", f"{dated['date']}" + (f" ({where})" if where else "")))
+    moment = (run or {}).get("run_started") or (trace.run_started.isoformat() if trace.run_started is not None else None)
+    if moment and spec.run_started_steps():
+        # The moment every run_started() in the run gave: the computer's clock when the run started.
+        figures.append(("run_started() is", str(moment).replace("T", " ")))
     return "".join(f'<div class="stat"><span>{_e(label)}</span><b>{value}</b></div>' for label, value in figures)
 
 

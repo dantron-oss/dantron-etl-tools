@@ -109,6 +109,23 @@ def build(text: str, columns: Mapping[str, pl.DataType] | Collection[str] | None
     return expression, frozenset(scanned.columns)
 
 
+def single_value(text: str, scanned: Scanned, node: ast.expr) -> pl.Series:
+    """What one part of ``text`` that reads no column works out to, as a one-row column.
+
+    Worked out exactly as a step would work it out. Raises :class:`ExpressionError` for a part the
+    language refuses, or one a function has no answer for, such as a date moved past what the engine
+    holds, as a step would stop on it. Lets a polars error through for one the engine cannot work out.
+    """
+    compiler = _Compiler(text, scanned, {})
+    expression = compiler.compile(node)
+    for check in compiler.row_checks:
+        found = pl.select(check.failing.alias("failing"), check.shown.alias("shown"))
+        if found["failing"].any():
+            problem, remedy = check.refusal(found["shown"].to_list())
+            raise error(text, f"{problem}. {remedy}")
+    return pl.select(expression.alias("value")).to_series()
+
+
 def divisions(text: str, columns: Mapping[str, pl.DataType] | Collection[str] | None) -> tuple[Division, ...]:
     """Every '/' in ``text``, in the order written, each with its divisor's own column expression."""
     tree, scanned, schema = front_door(text, columns)

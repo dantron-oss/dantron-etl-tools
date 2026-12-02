@@ -5,7 +5,7 @@ only then compiled. Nothing in it is ever executed. Mistakes are refused here, i
 
 The modules, each depending only on those below it: `sql` (a condition as SQL, for a read that
 keeps fewer rows), `compiler` (tree to expression), `functions`
-(every function, defined once), `today` (the run's date, which `today()` gives), `arguments` (checking a function's arguments), `spelling` (quoting
+(every function, defined once), `today` (the run's clock: the date `today()` gives and the moment `run_started()` gives), `arguments` (checking a function's arguments), `spelling` (quoting
 the author's text back), `parse` (text to checked tree; the limits and node whitelist), `scan`
 (rewriting the author's syntax first), `families` (what a value holds), `formatting` (format_number's
 writer), `quoting` (spelling a value as text of the language), `once` (working out a value once,
@@ -33,7 +33,7 @@ from .parse import ALLOWED_NODES, MAX_DEPTH, MAX_NODES, MAX_TEXT_LENGTH, front_d
 from .quoting import escape_text, quote_text
 from .scan import ROW_REACH, RowReference, read_row_reference, scan
 from .sql import SQL_DIALECTS, SqlCondition, sql_condition
-from .today import calls_today, run_date, the_run_date
+from .today import calls_run_started, calls_today, check_moment, moment_now, run_date, run_moment, the_run_date, the_run_moment
 
 __all__ = [
     "ALLOWED_FUNCTIONS",
@@ -50,20 +50,25 @@ __all__ = [
     "RowReference",
     "SQL_DIALECTS",
     "SqlCondition",
+    "calls_run_started",
     "calls_today",
+    "check_moment",
     "compile_exact",
     "compile_expr",
     "divisions",
     "escape_text",
     "exact_constant",
     "exact_places",
+    "moment_now",
     "quote_text",
     "references",
     "row_checks",
     "row_references",
     "run_date",
+    "run_moment",
     "sql_condition",
     "the_run_date",
+    "the_run_moment",
 ]
 
 
