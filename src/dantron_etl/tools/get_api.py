@@ -41,6 +41,8 @@ from ..authoring import (
 )
 from ._api_landing import (
     MANIFEST,
+    MATCHED_SETTINGS,
+    OPTIONAL_SETTINGS,
     Answer,
     check_folder_setting,
     check_land_name,
@@ -71,7 +73,20 @@ from ._http import (
     same_place,
     shown,
 )
-from ._json_records import HOLDS_RECORDS, OBJECT_OF_OBJECTS, found_at, kind_of, not_one_record, parse, records_frame, records_hint
+from ._json_records import (
+    HOLDS_RECORDS,
+    OBJECT_OF_OBJECTS,
+    check_column_name_settings,
+    column_names,
+    found_at,
+    json_text,
+    kind_of,
+    named_rows,
+    not_one_record,
+    parse,
+    records_frame,
+    records_hint,
+)
 from ._s3 import S3_ENCRYPTION, S3_KMS_KEY_ID
 from ._storage import STORAGE_WRITE_NOTES, check_addresses, is_remote, storage_field_help, storage_settings
 
@@ -186,6 +201,24 @@ class GetApi:
                 type="string",
                 description="Where the list of records sits in each answer, as keys joined with dots, such as "
                 "'data.items'. Left out, the answer itself is the list. One object there is one record.",
+                non_empty=True,
+            ),
+            "column_names_at": ConfigField(
+                type="string",
+                description="Where each answer holds the list of column names, in order, when each record at "
+                "'records_at' is a list of values rather than an object, such as 'data.cols'.",
+                non_empty=True,
+            ),
+            "column_name_key": ConfigField(
+                type="string",
+                description="With 'column_names_at': when that list holds objects, the key of each that holds its "
+                "name, such as 'name'. Left out, the list holds the names as text.",
+                non_empty=True,
+            ),
+            "total_at": ConfigField(
+                type="string",
+                description="Where the first answer of each request says how many records the source has, such as "
+                "'@odata.count'. The rows read must come to that number, or the run stops.",
                 non_empty=True,
             ),
             "paging": ConfigField(
@@ -431,7 +464,13 @@ class GetApi:
                 "it came, and 'replay_from' reads them back later without calling the web API. The rows go "
                 "to `rows`."
             ),
-            examples=(_exchange_rates_example(), _paged_example(), _landed_plan_example(), _replay_example()),
+            examples=(
+                _exchange_rates_example(),
+                _paged_example(),
+                _landed_plan_example(),
+                _replay_example(),
+                _named_rows_example(),
+            ),
             notes=(
                 "Give the address in 'url', or name an environment variable holding its start in 'url_from' "
                 "and the rest in 'url_path', so one file works against a test service and a live one. "
@@ -463,6 +502,20 @@ class GetApi:
                 "are all objects is refused, and so is an empty one. So is an object holding a list, at any "
                 "depth, that is empty or holds objects, such as {\"count\": 0, \"items\": []}: the refusal "
                 "names its path for 'records_at'. A list of plain values does not stop one record.",
+                "Some services give each record as a list of values and the column names once, elsewhere in "
+                "the answer, such as {\"data\": {\"cols\": [{\"name\": \"region\"}], \"rows\": [[\"North\"]]}}. "
+                "Set records_at: data.rows and column_names_at: data.cols, and column_name_key: name when the "
+                "names are objects. Each list becomes a row, its values in the names' order, read exactly as "
+                "an object's values are. A row with too few or too many values, a record that is not a list, "
+                "and a name that is missing, not text, blank or given twice are refused, naming the page and "
+                "the row. Every page and request must give the same names; ones that differ are refused. No "
+                "rows with names present is an empty table with those columns, under allow_empty.",
+                "total_at: '@odata.count' checks the rows against the source's own count. The first answer "
+                "of each request must hold a whole number there; later pages' numbers are ignored. Once "
+                "every page of the request is read, its rows must equal that number, or the run stops before "
+                "anything is landed or returned, naming the request and both numbers. Text such as \"41250\" "
+                "is refused, not read as a number. With land_to, each manifest entry records it as 'total', "
+                "and replay_from checks it again from the landed answers.",
                 "Types are worked out from every page: whole numbers, decimals (Float64), true/false or text. "
                 "A column holding numbers in some records and text in others is refused; say what it is in "
                 "'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'.",
@@ -517,7 +570,8 @@ class GetApi:
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
                 "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
-                "'sha256', 'rows' and 'page'. landing.json beside it keeps the method, format and records_at, "
+                "'sha256', 'rows' and 'page', and 'total' with total_at. landing.json beside it keeps the "
+                "method, format and records_at (and column_names_at, column_name_key and total_at when set), "
                 "and each request's name and the SHA-256 of its body.",
                 "The answers are written first, landing.json next and manifest.json last, only once every "
                 "answer has been read and turned into rows. A run that fails leaves no manifest, so it can "
@@ -534,8 +588,9 @@ class GetApi:
                 "the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built "
                 "exactly as the live call built them, by the step's records_at, format, column_types and "
                 "max_rows.",
-                "A replay is refused when the folder was landed with another method, format or records_at, "
-                "or for other requests: a different number, a different name, or a different body. "
+                "A replay is refused when the folder was landed with another method, format, records_at, "
+                "column_names_at, column_name_key or total_at, or for other requests: a different number, a "
+                "different name, or a different body. "
                 "'replay_from' with 'land_to' is refused.",
                 *STORAGE_WRITE_NOTES,
             ),
@@ -550,6 +605,12 @@ class GetApi:
                 "header_from": "For example [{name: X-Api-Key, env: PARTNER_A_API_KEY}].",
                 "auth": "For example {kind: bearer, token_from: API_TOKEN}.",
                 "records_at": "For example 'observations', or 'data.items'.",
+                "column_names_at": "For example 'data.cols', for {\"data\": {\"cols\": [\"region\", \"amount\"], "
+                "\"rows\": [[\"North\", 1234.56]]}} with records_at: data.rows.",
+                "column_name_key": "For example 'name', for cols holding [{\"name\": \"region\"}, {\"name\": "
+                "\"amount\"}]. Required when the names are objects; refused when they are text.",
+                "total_at": "For example '@odata.count', for {\"@odata.count\": 2, \"value\": [...]} asked with "
+                "$count=true.",
                 "paging": "For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.",
                 "column_types": "For example [{column: d, type: Date}, {column: FXUSDCAD.v, type: Decimal, "
                 "places: 4}].",
@@ -694,9 +755,17 @@ def _check_body(text: str, where: str) -> bytes:
 
 
 def _check_format(config: Mapping[str, Any]) -> None:
-    """Refuse settings that read an answer as JSON when it is CSV."""
+    """Refuse settings that read an answer as JSON when it is CSV, and column names with nowhere to apply."""
+    check_column_name_settings(_TOOL, config)
     if config["format"] != _CSV:
         return
+    for field, why in (
+        ("column_names_at", "a CSV answer's header line names its columns"),
+        ("column_name_key", "a CSV answer's header line names its columns"),
+        ("total_at", "a CSV answer holds no total beside its rows"),
+    ):
+        if config[field] is not None:
+            raise ConfigError(f"{_TOOL} with format: csv has no {field!r}, which is read from a JSON answer; {why}")
     if config["records_at"] is not None:
         raise ConfigError(
             f"{_TOOL} with format: csv has no 'records_at': every line of a CSV answer after its header is a record"
@@ -935,6 +1004,8 @@ class _Read:
     frame: pl.DataFrame | None
     rows: int
     file: FileRead
+    names: list[str] | None = None
+    total: int | None = None
     method: str = ""
     source: str = ""
     status: int = 0
@@ -949,8 +1020,11 @@ def _live_reads(client: Client, first: str, requests: Sequence[_Request], config
     reads: list[_Read] = []
     for index, request in enumerate(requests):
         total = 0
+        stated: int | None = None
         for page in _pages(client, _request_address(first, request), headers, config, request):
             prefix = "" if request.name is None else f"request {request.name!r}, "
+            if page.number == 1 and config["total_at"] is not None:
+                stated = _stated_total(client, page.parsed.document, config["total_at"], request.label(1))
             reads.append(
                 _Read(
                     request=index,
@@ -960,6 +1034,8 @@ def _live_reads(client: Client, first: str, requests: Sequence[_Request], config
                     frame=page.parsed.frame,
                     rows=page.parsed.rows,
                     file=file_read(f"{prefix}page {page.number}: {shown(page.response.url)}", page.response.body, page.parsed.rows),
+                    names=page.parsed.names,
+                    total=stated,
                     method=config["method"].upper(),
                     source=client.secrets.clean(shown(page.asked)),
                     status=page.response.status,
@@ -968,19 +1044,30 @@ def _live_reads(client: Client, first: str, requests: Sequence[_Request], config
             )
             total += page.parsed.rows
             _refuse_max_rows(client, request, total, config)
+        if stated is not None:
+            _refuse_short_of_total(client, request, total, stated, sum(1 for read in reads if read.request == index), config)
     return reads
 
 
 def _replayed_reads(client: Client, requests: Sequence[_Request], config: Mapping[str, Any]) -> list[_Read]:
     """Every landed answer, read back as the live call read it. Nothing is asked of the web API."""
     folder = config["replay_from"]
-    settings = {"method": config["method"], "format": config["format"], "records_at": config["records_at"]}
+    settings = {name: config[name] for name in MATCHED_SETTINGS}
     landed = replayed(_TOOL, folder, settings, [(request.name, request.body) for request in requests], config)
     reads: list[_Read] = []
     totals = [0] * len(requests)
+    stated: list[int | None] = [None] * len(requests)
     for item in landed:
         request = requests[item.request]
         parsed = _parse(client, item.body, config, f"landed file '{item.file}'", None, "")
+        if item.page == 1 and config["total_at"] is not None:
+            stated[item.request] = _stated_total(client, parsed.document, config["total_at"], f"landed file '{item.file}'")
+        if item.total is not None and item.total != stated[item.request]:
+            raise client.refusal(
+                f"read a total of {stated[item.request]} at total_at {config['total_at']!r} from the first answer of "
+                f"{_named(request)} in '{folder}', and its manifest says {item.total} for '{item.file}'; the "
+                "manifest does not match the answers landed"
+            )
         if parsed.rows != item.rows:
             raise client.refusal(
                 f"read {parsed.rows} rows from landed file '{item.file}' in '{folder}', and its manifest says it gave "
@@ -995,10 +1082,16 @@ def _replayed_reads(client: Client, requests: Sequence[_Request], config: Mappin
                 frame=parsed.frame,
                 rows=parsed.rows,
                 file=file_read(f"landed {joined(folder, item.file)}", item.body, parsed.rows),
+                names=parsed.names,
+                total=stated[item.request],
             )
         )
         totals[item.request] += parsed.rows
         _refuse_max_rows(client, request, totals[item.request], config)
+    for index, request in enumerate(requests):
+        count = stated[index]
+        if count is not None:
+            _refuse_short_of_total(client, request, totals[index], count, sum(1 for read in reads if read.request == index), config)
     return reads
 
 
@@ -1007,10 +1100,47 @@ def _refuse_max_rows(client: Client, request: _Request, total: int, config: Mapp
     limit = config["max_rows"]
     if limit is None or total < limit:
         return
-    named = "the request" if request.name is None else f"request {request.name!r}"
     raise client.refusal(
-        f"got {total} rows for {named}, reaching max_rows ({limit}). An answer stopped at a cap looks complete when it "
+        f"got {total} rows for {_named(request)}, reaching max_rows ({limit}). An answer stopped at a cap looks complete when it "
         "is not. Ask for less in each request, such as a shorter window, or raise max_rows"
+    )
+
+
+def _named(request: _Request) -> str:
+    """How a refusal names a whole request: 'the request', or 'request 'week 1''."""
+    return "the request" if request.name is None else f"request {request.name!r}"
+
+
+def _stated_total(client: Client, document: Any, total_at: str, label: str) -> int:
+    """The number of records a request's first answer says the source has, at ``total_at``."""
+    found, value = found_at(document, total_at)
+    if not found:
+        keys = ", ".join(document) if isinstance(document, dict) else kind_of(document)
+        raise client.refusal(
+            f"found no {total_at!r} (total_at) on {label}, the first answer of the request; the answer has: {keys}"
+        )
+    # Only a JSON whole number is a total. Text such as "41250" is refused rather than read: a count
+    # written as text may be formatted or rounded ("41,250", "41K"), and the check is only worth
+    # having when the number is exactly the one the source counted.
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        shown_value = json_text(value) if not isinstance(value, dict | list) else kind_of(value)
+        raise client.refusal(
+            f"found {shown_value} ({kind_of(value)}) at total_at {total_at!r} on {label}; a total is a whole number "
+            "of records, 0 or more"
+        )
+    return value
+
+
+def _refuse_short_of_total(
+    client: Client, request: _Request, rows: int, stated: int, pages: int, config: Mapping[str, Any]
+) -> None:
+    """Refuse a request whose rows are not the number of records its first answer said the source has."""
+    if rows == stated:
+        return
+    raise client.refusal(
+        f"got {rows} rows for {_named(request)} over {pages} page(s), and its first answer says at total_at "
+        f"{config['total_at']!r} that the source has {stated}. The rows do not match the source's own count, so "
+        "the figures would be wrong; the run stops here, before anything is landed or returned"
     )
 
 
@@ -1022,6 +1152,7 @@ class _Parsed:
     records: list[Any] | None
     frame: pl.DataFrame | None
     rows: int
+    names: list[str] | None = None
 
 
 def _parse(client: Client, body: bytes, config: Mapping[str, Any], label: str, url: str | None, kind: str) -> _Parsed:
@@ -1039,6 +1170,11 @@ def _parse(client: Client, body: bytes, config: Mapping[str, Any], label: str, u
             f"got an answer to {label} from {shown(url)} that is not JSON ({kind}): {excerpt(body, client.secrets) or '(empty)'}"
         ) from None
     where = label if url is None else f"{label} ({shown(url)})"
+    if config["column_names_at"] is not None:
+        names = column_names(document, config["column_names_at"], config["column_name_key"], where, client.refusal)
+        rows, place = _found_records(client, document, config["records_at"], where)
+        records = named_rows(rows, names, place, client.refusal)
+        return _Parsed(document, records, None, len(records), names)
     records = _records(client, document, config["records_at"], where)
     return _Parsed(document, records, None, len(records))
 
@@ -1047,6 +1183,7 @@ def _frame(
     client: Client, reads: Sequence[_Read], requests: Sequence[_Request], first: str | None, config: Mapping[str, Any]
 ) -> pl.DataFrame:
     """Every answer's rows stacked in request and page order, with the request column when there is a plan."""
+    names = _same_names(client, reads, requests)
     total = sum(read.rows for read in reads)
     if total == 0 and not config["allow_empty"]:
         source = (
@@ -1065,13 +1202,34 @@ def _frame(
         frame = _csv_rows(reads, requests, column_types, config["allow_empty"])
     else:
         records = [record for read in reads for record in read.records or []]
-        frame = records_frame(_TOOL, records, column_types, config["allow_empty"], source="response")
+        frame = records_frame(_TOOL, records, column_types, config["allow_empty"], source="response", names=names)
     column = config["request_column"]
     if column is None:
         return frame
     check_output_column(frame, column, "request_column", replace=None)
     names = [requests[read.request].name for read in reads for _ in range(read.rows)]
     return frame.with_columns(pl.Series(column, names, dtype=pl.String))
+
+
+def _same_names(client: Client, reads: Sequence[_Read], requests: Sequence[_Request]) -> list[str] | None:
+    """The column names every answer gave (column_names_at), refused when one gives others than the first.
+
+    Each row is read by its own answer's names, so a different order is read right; a name added or
+    lost would leave a column filled on some pages only, so that is refused.
+    """
+    named = [read for read in reads if read.names is not None]
+    if not named:
+        return None
+    first = named[0]
+    for read in named[1:]:
+        assert read.names is not None and first.names is not None
+        if set(read.names) != set(first.names):
+            raise client.refusal(
+                f"got column names ({', '.join(read.names)}) on {requests[read.request].label(read.page)} that differ "
+                f"from those on {requests[first.request].label(first.page)} ({', '.join(first.names)}). Every answer "
+                "must name the same columns, or the stacked table's columns would shift"
+            )
+    return first.names
 
 
 def _csv_rows(
@@ -1106,7 +1264,18 @@ def _csv_rows(
 def _land(client: Client, reads: Sequence[_Read], requests: Sequence[_Request], config: Mapping[str, Any]) -> None:
     """Land every answer read, once all of them have been turned into rows. A secret is never saved."""
     answers = [
-        Answer(read.request, requests[read.request].name, read.page, read.method, read.source, read.status, read.received_at, read.body, read.rows)
+        Answer(
+            read.request,
+            requests[read.request].name,
+            read.page,
+            read.method,
+            read.source,
+            read.status,
+            read.received_at,
+            read.body,
+            read.rows,
+            read.total,
+        )
         for read in reads
     ]
     named = [request.land_name for request in requests]
@@ -1118,7 +1287,11 @@ def _land(client: Client, reads: Sequence[_Read], requests: Sequence[_Request], 
                 "value this step sent, and a secret is never saved. Nothing was landed"
             )
     settings = landing_settings(
-        config["method"], config["format"], config["records_at"], [(request.name, request.body) for request in requests]
+        config["method"],
+        config["format"],
+        config["records_at"],
+        [(request.name, request.body) for request in requests],
+        {name: config[name] for name in OPTIONAL_SETTINGS},
     )
     land(_TOOL, config["land_to"], answers, names, settings, config)
 
@@ -1298,15 +1471,7 @@ def _records(client: Client, document: Any, records_at: str | None, where: str) 
 
     Refused when they are not there, or are something else. The rule for one object is read_json's.
     """
-    if records_at is None:
-        records = document
-        place = where
-    else:
-        found, records = found_at(document, records_at)
-        if not found:
-            keys = ", ".join(document) if isinstance(document, dict) else kind_of(document)
-            raise client.refusal(f"found no {records_at!r} (records_at) on {where}; the answer has: {keys}")
-        place = f"records_at {records_at!r} on {where}"
+    records, place = _found_records(client, document, records_at, where)
     if isinstance(records, dict):
         records = _one_record(client, records, records_at, place)
     if not isinstance(records, list):
@@ -1318,6 +1483,17 @@ def _records(client: Client, document: Any, records_at: str | None, where: str) 
                 f"found {kind_of(record)} as record {index + 1} on {where}; each record must be an object"
             )
     return records
+
+
+def _found_records(client: Client, document: Any, records_at: str | None, where: str) -> tuple[Any, str]:
+    """What sits at ``records_at`` in one answer, or the answer itself, and how a refusal names that place."""
+    if records_at is None:
+        return document, where
+    found, records = found_at(document, records_at)
+    if not found:
+        keys = ", ".join(document) if isinstance(document, dict) else kind_of(document)
+        raise client.refusal(f"found no {records_at!r} (records_at) on {where}; the answer has: {keys}")
+    return records, f"records_at {records_at!r} on {where}"
 
 
 def _one_record(client: Client, found: Mapping[str, Any], records_at: str | None, place: str) -> list[Any]:
@@ -1389,7 +1565,7 @@ _INVOICE_PAGES: Final[dict[str, bytes]] = {
 @contextmanager
 def _example_server(**variables: str) -> Iterator[None]:
     """Serve the examples' answers on this computer, with RATES_API_URL naming the server, for the block."""
-    handler = type("Handler", (_ExampleHandler,), {"answers": {"/valet/observations/FXUSDCAD/json?start_date=2026-01-01": _RATES_ANSWER, **_INVOICE_PAGES, **_WEEKLY_ANSWERS}})
+    handler = type("Handler", (_ExampleHandler,), {"answers": {"/valet/observations/FXUSDCAD/json?start_date=2026-01-01": _RATES_ANSWER, **_INVOICE_PAGES, **_WEEKLY_ANSWERS, **_QUERY_ANSWER}})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     thread.start()
@@ -1520,6 +1696,48 @@ def _landed_plan_example() -> WorkedExample:
                             dtype=pl.Decimal(38, 4),
                         ),
                         "week": ["2026-01 week 1", "2026-01 week 1", "2026-01 week 2"],
+                    }
+                )
+            }
+        ),
+        check_row_order=True,
+        setup=_example_server,
+    )
+
+
+_QUERY_ANSWER: Final[dict[str, bytes]] = {
+    "/api/query/totals": json.dumps(
+        {
+            "data": {"cols": [{"name": "region"}, {"name": "amount"}], "rows": [["North", 1234.56], ["South", 100.1]]},
+            "row_count": 2,
+            "status": "completed",
+        }
+    ).encode(),
+}
+
+
+def _named_rows_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="rows given as lists, named in the answer, checked against its count",
+        configuration={
+            "url_from": _EXAMPLE_VARIABLE,
+            "url_path": "api/query/totals",
+            "records_at": "data.rows",
+            "column_names_at": "data.cols",
+            "column_name_key": "name",
+            "total_at": "row_count",
+            "column_types": [{"column": "amount", "type": "Decimal", "places": 2}],
+        },
+        explanation="The service gives each row as a list of values and the column names once, under 'data.cols', "
+        "each in an object's 'name'. Each list becomes a row in the names' order. 'row_count' says the source has 2 "
+        "rows, and 2 were read; any other number would stop the run.",
+        inputs=Ports({}),
+        outputs=Ports(
+            {
+                "rows": pl.DataFrame(
+                    {
+                        "region": ["North", "South"],
+                        "amount": pl.Series([decimal.Decimal("1234.56"), decimal.Decimal("100.10")], dtype=pl.Decimal(38, 2)),
                     }
                 )
             }

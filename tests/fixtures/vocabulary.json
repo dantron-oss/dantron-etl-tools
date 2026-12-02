@@ -818,6 +818,24 @@
           "required": false,
           "type": "object"
         },
+        "column_name_key": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "column_names_at": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "column_types": {
           "default": null,
           "enum": null,
@@ -1314,6 +1332,15 @@
           "non_empty": false,
           "required": false,
           "type": "number"
+        },
+        "total_at": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
         },
         "url": {
           "default": null,
@@ -3219,6 +3246,24 @@
           "type": "boolean"
         },
         "aws_profile": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "column_name_key": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "column_names_at": {
           "default": null,
           "enum": null,
           "fields": null,

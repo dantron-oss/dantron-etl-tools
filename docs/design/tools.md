@@ -1312,6 +1312,22 @@ requests (names, bodies) differ, because the answers would then be to another qu
 values are never recorded, because they can hold a key, so a replay cannot check them; the request
 names usually carry the window and are checked instead.
 
+**Rows as lists take their names from the same answer.** A query service that answers
+`{"cols": [...], "rows": [[...]]}` is read with `column_names_at` and `column_name_key`, two plain
+paths, not a new path syntax. Each list is turned into an object by the names, so its values follow
+every rule an object's values do. The names are checked like any column names, and every page and
+request must give the same set: a name gained or lost part way would leave a column filled on some
+pages only. The same names in another order are read by name, as CSV pages are. read_json shares the
+code, so a landed answer reads the same way later.
+
+**`total_at` checks the source's own count.** Many services state how many records a query has
+(`@odata.count`). The first answer of each request is the one that counts, because later pages may
+repeat it, drop it or recount. A request whose rows differ, fewer or more, stops the run before
+anything is landed or returned, since either way a figure would be wrong. Only a JSON whole number is
+read as a total; text such as "41250" is refused, because a total written as text may be formatted or
+rounded. The total is kept in each manifest entry and checked again on replay, and `total_at`, like
+the column settings, is written in `landing.json` only when set, so older landings replay unchanged.
+
 **A preview lands too.** A step cannot tell a preview from a real run, and a preview runs every
 reader. Landing in the step's own folder is harmless; the refusal of a folder that already holds a
 manifest is what protects a month-end's answers, and `overwrite: true` is the way to try a flow out.

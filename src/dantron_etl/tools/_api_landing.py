@@ -37,8 +37,12 @@ _KIND: Final[str] = "get_api landing"
 _VERSION: Final[int] = 1
 #: The fields of each manifest entry, in the order they are written.
 ENTRY_FIELDS: Final[tuple[str, ...]] = ("request", "source", "method", "status", "received_at", "bytes", "sha256", "rows", "page")
+#: The settings 'landing.json' holds only when a step sets them, so a landing without them is unchanged.
+OPTIONAL_SETTINGS: Final[tuple[str, ...]] = ("column_names_at", "column_name_key", "total_at")
 #: The settings a replay must share with the landing, because they decide what each answer gives.
-MATCHED_SETTINGS: Final[tuple[str, ...]] = ("method", "format", "records_at")
+MATCHED_SETTINGS: Final[tuple[str, ...]] = ("method", "format", "records_at", *OPTIONAL_SETTINGS)
+#: The field a manifest entry adds when the step checks a total: the number of records the source stated.
+TOTAL: Final[str] = "total"
 #: A landed name that would be taken for a later page of another name, such as 'a.p0002.csv'.
 _PAGE_MARK: Final[re.Pattern[str]] = re.compile(r"\.p\d+\.[^.]+$", re.IGNORECASE)
 
@@ -56,6 +60,7 @@ class Answer:
     received_at: str
     body: bytes
     rows: int
+    total: int | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,7 @@ class Landed:
     page: int
     body: bytes
     rows: int
+    total: int | None = None
 
 
 def extension(file_format: str) -> str:
@@ -198,17 +204,20 @@ def land(
         )
     bodies = dict(zip(names, (answer.body for answer in answers)))
     entries = {
-        name: manifest_entry(
-            request=answer.name,
-            source=answer.source,
-            method=answer.method,
-            status=answer.status,
-            received_at=answer.received_at,
-            size=len(answer.body),
-            sha256=hashlib.sha256(answer.body).hexdigest(),
-            rows=answer.rows,
-            page=answer.page,
-        )
+        name: {
+            **manifest_entry(
+                request=answer.name,
+                source=answer.source,
+                method=answer.method,
+                status=answer.status,
+                received_at=answer.received_at,
+                size=len(answer.body),
+                sha256=hashlib.sha256(answer.body).hexdigest(),
+                rows=answer.rows,
+                page=answer.page,
+            ),
+            **({} if answer.total is None else {TOTAL: answer.total}),
+        }
         for name, answer in zip(names, answers)
     }
     write_landing(
@@ -282,14 +291,24 @@ def write_landing(
     _write(tool, joined(folder, manifest), _json_bytes(dict(entries)), remote, config, atomic=True)
 
 
-def landing_settings(method: str, file_format: str, records_at: str | None, requests: Sequence[tuple[str | None, bytes | None]]) -> dict[str, Any]:
-    """What 'landing.json' holds: the settings a replay must match, and each request's name and the SHA-256 of its body."""
+def landing_settings(
+    method: str,
+    file_format: str,
+    records_at: str | None,
+    requests: Sequence[tuple[str | None, bytes | None]],
+    optional: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """What 'landing.json' holds: the settings a replay must match, and each request's name and the SHA-256 of its body.
+
+    ``optional`` holds OPTIONAL_SETTINGS; each is written only when set.
+    """
     return {
         "kind": _KIND,
         "version": _VERSION,
         "method": method,
         "format": file_format,
         "records_at": records_at,
+        **{name: value for name, value in (optional or {}).items() if name in OPTIONAL_SETTINGS and value is not None},
         "requests": [
             {"name": name, "body_sha256": None if body is None else hashlib.sha256(body).hexdigest()} for name, body in requests
         ],
@@ -394,9 +413,9 @@ def replayed(
 ) -> list[Landed]:
     """Every landed answer in the folder, in request and page order, each checked against its SHA-256.
 
-    ``settings`` are the step's own method, format and records_at, and ``requests`` each request's name
-    and body. A landing made with other settings, or for other requests, is refused: its answers are
-    not what this step would have been given.
+    ``settings`` are the step's own MATCHED_SETTINGS, and ``requests`` each request's name and body.
+    A landing made with other settings, or for other requests, is refused: its answers are not what
+    this step would have been given.
     """
     landing = _read_json(tool, folder, SETTINGS, config)
     manifest = _read_json(tool, folder, MANIFEST, config)
@@ -404,10 +423,10 @@ def replayed(
     if not isinstance(landing, dict) or landing.get("kind") != _KIND or landing.get("version") != _VERSION:
         raise ConfigError(f"{tool} cannot replay '{folder}': {where} is not a get_api landing it can read")
     for name in MATCHED_SETTINGS:
-        if landing.get(name) != settings[name]:
+        if landing.get(name) != settings.get(name):
             raise ConfigError(
                 f"{tool} cannot replay '{folder}': its answers were landed with {name} {landing.get(name)!r}, and this "
-                f"step has {name} {settings[name]!r}. Replay with the settings the answers were landed with"
+                f"step has {name} {settings.get(name)!r}. Replay with the settings the answers were landed with"
             )
     landed_requests = landing.get("requests")
     if not isinstance(landed_requests, list) or not all(isinstance(entry, dict) for entry in landed_requests):
@@ -444,7 +463,7 @@ def replayed(
                     f"is {digest} and its size {len(body)} bytes; the manifest says {entry['sha256']} and "
                     f"{entry['bytes']} bytes"
                 )
-            found.append(Landed(file, number, page, body, entry["rows"]))
+            found.append(Landed(file, number, page, body, entry["rows"], entry.get(TOTAL)))
     return found
 
 
@@ -489,6 +508,11 @@ def _check_entry(tool: str, folder: str, file: str, entry: Any) -> None:
             raise ConfigError(
                 f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' holds {value!r} as {name}, not a count"
             )
+    total = entry.get(TOTAL)
+    if total is not None and (isinstance(total, bool) or not isinstance(total, int) or total < 0):
+        raise ConfigError(
+            f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' holds {total!r} as {TOTAL}, not a count"
+        )
     if not isinstance(entry["sha256"], str):
         raise ConfigError(f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' holds no SHA-256 as text")
 
