@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-02
+
+A command to repair existing workbooks whose pivot caches read another cache's rows.
+
 ### Added
 
 - **`dantron-etl repair-pivots` mends workbooks whose pivot caches read another cache's rows.**
@@ -1203,7 +1207,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.4...HEAD
+[0.20.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.3...v0.20.4
 [0.20.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.2...v0.20.3
 [0.20.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.1...v0.20.2
 [0.20.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.20.0...v0.20.1
