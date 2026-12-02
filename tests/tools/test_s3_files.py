@@ -356,8 +356,17 @@ class TestBeforeAnUpload:
             "sheets": [{"port": "rows", "sheet": "Data", "allow_empty": True}],
         }
         receipt = run("write_excel", {"rows": ROWS.head(0)}, config)["written"]
-        assert receipt.rows() == [(s3("out/report.xlsx"), "skipped")]
+        assert receipt.rows() == [(s3("out/report.xlsx"), "removed")]
         assert keys(aws) == []
+
+    def test_write_pdf_allow_empty_removes_last_runs_object_and_with_none_says_skipped(self, aws: Any) -> None:
+        put(aws, "out/findings.pdf", b"last week")
+        block = {"kind": "table", "port": "rows", "allow_empty": True}
+        config = {"path": s3("out/findings.pdf"), "overwrite": True, "allow_empty": True, "blocks": [block]}
+        empty = ROWS.head(0).select(pl.col(pl.String))
+        assert run("write_pdf", {"rows": empty}, config)["written"].rows() == [(s3("out/findings.pdf"), "removed")]
+        assert keys(aws) == []
+        assert run("write_pdf", {"rows": empty}, config)["written"].rows() == [(s3("out/findings.pdf"), "skipped")]
 
     def test_a_missing_template_and_a_path_naming_the_template_are_refused(self, aws: Any) -> None:
         sheets = [{"port": "rows", "sheet": "Data"}]
