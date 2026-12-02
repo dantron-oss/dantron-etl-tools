@@ -443,6 +443,22 @@ def without_dropped(spec: Mapping[str, Any], dropped: Sequence[str]) -> Mapping[
     return {**spec, "formulas": rules}
 
 
+def rules_in_use(spec: Mapping[str, Any], frame: pl.DataFrame) -> Mapping[str, Any]:
+    """A table's settings less each formula rule whose 'when' is true on none of the table's rows in this workbook.
+
+    Such a rule fills no cell there, so the tables it names need not be in that workbook. A null is not true.
+    A rule without 'when' always stays. `frame` still holds the 'when' columns.
+    """
+    rules = spec.get("formulas")
+    if not rules:
+        return spec
+    kept = [
+        rule for rule in rules
+        if rule.get("when") is None or rule["when"] not in frame.columns or bool(frame[rule["when"]].fill_null(False).any())
+    ]
+    return spec if len(kept) == len(rules) else {**spec, "formulas": kept}
+
+
 def refuse_formulas_on_left_out(
     path: str,
     tables: Sequence[tuple[str, Mapping[str, Any], pl.DataFrame]],
@@ -461,7 +477,8 @@ def refuse_formulas_on_left_out(
     for sheet, spec, _ in tables:
         on_tab.setdefault(sheet, []).append(spec["port"])
     for sheet, spec, frame in tables:
-        trimmed = without_dropped(spec, dropped.get(spec["port"], ()))
+        # A rule whose 'when' picks none of this workbook's rows fills nothing here, so what it names does not matter.
+        trimmed = rules_in_use(without_dropped(spec, dropped.get(spec["port"], ())), frame)
         for rule in trimmed.get("formulas") or ():
             gone = [port for port in formula_ports_named(rule) if port in ports and port not in placed]
             if gone:

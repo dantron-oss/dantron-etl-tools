@@ -2,8 +2,10 @@
 
 A streamed workbook is written with openpyxl's write-only mode: each row goes to the file as it is
 made, so memory stays flat however many rows there are. It gives the same cells as the normal
-writer. The look of a data row depends only on its 'when' columns, so each different set of them is
-styled once, by the normal writer's own code on a scratch tab, and every row with that set takes
+writer. 'streaming: true' on one sheet entry streams that tab alone: the other tabs are built in
+memory as usual, and the streamed tab is a write-only sheet placed among them in the same workbook.
+The look of a data row depends only on its 'when' columns, so each different set of them is styled
+once, by the normal writer's own code on a scratch tab, and every row with that set takes
 its look. 'overflow' carries rows past the most a tab holds onto new tabs.
 
 Why: docs/design/tools.md#write_excel
@@ -27,7 +29,7 @@ from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_cells import _as_text_if_formula_like
 from ._workbook_checks import table_name, validate_tab_name
 from ._workbook_columns import hide_columns
-from ._workbook_file import _CORE_PROPERTIES, _CREATED, _FIXED_TIME, _FORMULA_CELL, _MODIFIED, sheet_parts
+from ._workbook_file import _CORE_PROPERTIES, _CREATED, _FIXED_TIME, _FORMULA_CELL, _MODIFIED, _created_in, _with_saved_values, sheet_parts
 from ._workbook_formulas import _KINDS, Placement, formula_cells
 from ._workbook_layout import _add_table, _set_widths
 from ._workbook_place import Placed, place_tables
@@ -57,11 +59,25 @@ def streaming_field() -> ConfigField:
     )
 
 
+def tab_streaming_field() -> ConfigField:
+    """The sheet-entry 'streaming' setting: this one tab written a slice of rows at a time."""
+    return ConfigField(
+        type="boolean",
+        description="Set true to write this tab a slice of rows at a time, while the other tabs are built as usual. "
+        "The cells are the same. Some settings are refused on this tab.",
+    )
+
+
+def is_streamed(config: Mapping[str, Any], entry: Mapping[str, Any]) -> bool:
+    """Whether a sheet entry's tab is written a slice at a time: the whole workbook is, or the entry says so."""
+    return bool(config.get(STREAMING) or entry.get(STREAMING))
+
+
 def overflow_field() -> ConfigField:
     """The sheet-entry 'overflow' setting."""
     return ConfigField(
         type="object",
-        description="With 'streaming': rows past the most a tab holds go on to new tabs, such as "
+        description="On a streamed tab: rows past the most a tab holds go on to new tabs, such as "
         "{sheet: 'Ledger *', start: 2}. Left out, too many rows stop the run.",
         fields={
             "sheet": ConfigField(
@@ -92,6 +108,11 @@ STREAMING_NOTES: Final[tuple[str, ...]] = (
     "the widths. A name a tab cannot take, or one another tab has, is refused before anything is written.",
     "'overflow' needs 'streaming'. It cannot be used with 'sheet_name_from', or with a table 'name', since each "
     "new tab needs a table of its own name.",
+    "'streaming: true' on a sheet entry streams that tab alone. The other tabs are built in memory as usual, with "
+    "every setting, in the same workbook, such as a cover of notes, a tab of blocks and one long plain tab. The "
+    "streamed tab is refused what a streamed workbook refuses, and 'template_tab'; the other tabs are not. A "
+    "formula on another tab may read the streamed tab's table. With a 'template', the streamed tab may replace a "
+    "template tab, and 'overflow' is refused.",
 )
 
 
@@ -101,17 +122,20 @@ STREAMING_NOTES: Final[tuple[str, ...]] = (
 
 
 def validate_streaming(config: Mapping[str, Any]) -> None:
-    """Refuse a setting a streamed workbook cannot write, naming it, and an 'overflow' that cannot work."""
-    streaming = bool(config.get(STREAMING))
+    """Refuse a setting a streamed tab cannot write, naming it, and an 'overflow' that cannot work.
+
+    A tab is streamed when the whole workbook is ('streaming' at the top) or its own sheet entry says so.
+    """
+    whole = bool(config.get(STREAMING))
     for entry in config["sheets"]:
         overflow = entry.get(OVERFLOW)
         if overflow is None:
             continue
         sheet = entry["sheet"]
-        if not streaming:
+        if not is_streamed(config, entry):
             raise ConfigError(
                 f"write_excel was given 'overflow' on tab {sheet!r} without 'streaming: true'; rows go on to new tabs "
-                f"only in a streamed workbook. Set streaming: true, or take 'overflow' out."
+                f"only from a streamed tab. Set streaming: true on the step or on that sheet entry, or take 'overflow' out."
             )
         pattern = overflow["sheet"]
         if pattern.count("*") != 1:
@@ -133,44 +157,59 @@ def validate_streaming(config: Mapping[str, Any]) -> None:
                 f"write_excel was given a table 'name' with 'overflow' on tab {sheet!r}; each new tab needs a table of "
                 f"its own name. Leave 'name' out, and each table is named after its tab."
             )
-    if not streaming:
-        return
-    if config.get("template") is not None:
+        if config.get("template") is not None:
+            raise ConfigError(
+                f"write_excel was given 'overflow' on tab {sheet!r} with a 'template'; a new tab could take the name of "
+                f"a template tab. Leave 'template' out, or take 'overflow' out."
+            )
+    if whole and config.get("template") is not None:
         raise ConfigError(
             "write_excel was given 'template' with 'streaming: true'; a streamed workbook starts from nothing, since a "
-            "template must be read whole. Leave one of them out."
+            "template must be read whole. Leave one of them out, or set 'streaming: true' on the long tab's sheet "
+            "entry alone."
         )
     for entry in config["sheets"]:
-        sheet = entry["sheet"]
-        if entry.get("kind") in ("notes", "fields"):
+        if is_streamed(config, entry):
+            _refuse_on_streamed_tab(entry)
+
+
+def _refuse_on_streamed_tab(entry: Mapping[str, Any]) -> None:
+    """Refuse a setting a streamed tab cannot write: each needs the whole tab in memory, other rows or other tabs."""
+    sheet = entry["sheet"]
+    if entry.get("kind") in ("notes", "fields"):
+        raise ConfigError(
+            f"write_excel was given 'kind: {entry['kind']}' on tab {sheet!r} with 'streaming: true'; a streamed tab "
+            f"is one table. Write that tab with another write_excel step, or leave 'streaming' out."
+        )
+    if entry.get("orientation") == "columns":
+        raise ConfigError(
+            f"write_excel was given 'orientation: columns' on tab {sheet!r} with 'streaming: true'; a streamed tab "
+            f"writes its rows downward. Take 'orientation' out, or leave 'streaming' out."
+        )
+    if entry.get("template_tab") is not None:
+        raise ConfigError(
+            f"write_excel was given 'template_tab' on tab {sheet!r} with 'streaming: true'; a streamed tab is written "
+            f"new, not filled into a template tab. Take 'template_tab' out, or leave 'streaming' out."
+        )
+    for name in _REFUSED_SETTINGS:
+        if entry.get(name):
             raise ConfigError(
-                f"write_excel was given 'kind: {entry['kind']}' on tab {sheet!r} with 'streaming: true'; a streamed tab "
-                f"is one table. Write that tab with another write_excel step, or leave 'streaming' out."
+                f"write_excel was given {name!r} on tab {sheet!r} with 'streaming: true'; a streamed tab is one "
+                f"table under its title rows. Take {name!r} out, or leave 'streaming' out."
             )
-        if entry.get("orientation") == "columns":
+    for index, rule in enumerate(entry.get("formulas") or ()):
+        where = f"'formulas' rule {index + 1} on tab {sheet!r}"
+        other = [kind for kind in _KINDS if kind != "value" and rule.get(kind) is not None]
+        if other:
             raise ConfigError(
-                f"write_excel was given 'orientation: columns' on tab {sheet!r} with 'streaming: true'; a streamed tab "
-                f"writes its rows downward. Take 'orientation' out, or leave 'streaming' out."
+                f"write_excel was given {other[0]!r} in {where} with 'streaming: true'; a streamed tab takes only "
+                f"'value' formulas, which read their own row. {other[0]!r} reads other rows or tabs."
             )
-        for name in _REFUSED_SETTINGS:
-            if entry.get(name):
-                raise ConfigError(
-                    f"write_excel was given {name!r} on tab {sheet!r} with 'streaming: true'; a streamed tab is one "
-                    f"table under its title rows. Take {name!r} out, or leave 'streaming' out."
-                )
-        for index, rule in enumerate(entry.get("formulas") or ()):
-            where = f"'formulas' rule {index + 1} on tab {sheet!r}"
-            other = [kind for kind in _KINDS if kind != "value" and rule.get(kind) is not None]
-            if other:
-                raise ConfigError(
-                    f"write_excel was given {other[0]!r} in {where} with 'streaming: true'; a streamed tab takes only "
-                    f"'value' formulas, which read their own row. {other[0]!r} reads other rows or tabs."
-                )
-            if rule.get("refs"):
-                raise ConfigError(
-                    f"write_excel was given 'refs' in {where} with 'streaming: true'; a ref reads a cell of another "
-                    f"row or tab. Make the figure a column of the port instead."
-                )
+        if rule.get("refs"):
+            raise ConfigError(
+                f"write_excel was given 'refs' in {where} with 'streaming: true'; a ref reads a cell of another "
+                f"row or tab. Make the figure a column of the port instead."
+            )
 
 
 def _start(overflow: Mapping[str, Any]) -> int:
@@ -301,8 +340,31 @@ def write_streamed(config: Mapping[str, Any], book: Book, written: Sequence[Tab]
     for tab in written:
         look = _Look(workbook, tab, styles)
         for part in _parts(tab, tab_rows):
-            figures[part.sheet] = _write_part(workbook, tab, part, look)
-    _save(workbook, book.path, {sheet: found for sheet, found in figures.items() if found.count}, config)
+            figures[part.sheet] = _write_part(workbook.create_sheet(part.sheet), tab, part, look)
+    save_streamed(workbook, book.path, figures, config)
+
+
+def stream_tab(workbook: Any, placeholder: Any, tab: Tab, tab_rows: int, styles: Mapping[str, Mapping[str, Any]]) -> tuple[list[Any], dict[str, Any]]:
+    """Write one streamed tab into a workbook built in memory, in place of `placeholder`, an empty tab.
+
+    The tab, and each new tab 'overflow' makes, is a write-only sheet: its rows go to a temporary file a
+    slice at a time, and the save copies them into the workbook. Returns the sheets made, in order, and
+    the figures their formula cells are saved with, for `save_streamed`.
+    """
+    from openpyxl.worksheet._write_only import WriteOnlyWorksheet
+
+    where = workbook._sheets.index(placeholder)
+    workbook.remove(placeholder)
+    # Worked out on a scratch tab of this workbook, so every look is one of its own styles.
+    look = _Look(workbook, tab, styles)
+    sheets, figures = [], {}
+    for offset, part in enumerate(_parts(tab, tab_rows)):
+        # Made after the placeholder is gone, so the name is free and kept exactly.
+        sheet = WriteOnlyWorksheet(workbook, part.sheet)
+        workbook._sheets.insert(where + offset, sheet)
+        figures[part.sheet] = _write_part(sheet, tab, part, look)
+        sheets.append(sheet)
+    return sheets, figures
 
 
 class _Look:
@@ -349,15 +411,14 @@ class _Look:
         ]
 
 
-def _write_part(workbook: Any, tab: Tab, part: _Part, look: _Look) -> _Figures:
-    """Write one tab of a streamed workbook: its title rows and headings, then its rows a slice at a time."""
+def _write_part(worksheet: Any, tab: Tab, part: _Part, look: _Look) -> _Figures:
+    """Write one streamed tab into its write-only sheet: its title rows and headings, then its rows a slice at a time."""
     from copy import deepcopy
 
     from openpyxl.cell.cell import Cell
     from openpyxl.utils import get_column_letter
 
     entry = tab.entry
-    worksheet = workbook.create_sheet(part.sheet)
     worksheet.views = deepcopy(look.views)
     worksheet.sheet_properties = deepcopy(look.properties)
     written = written_columns(entry, tab.frame)
@@ -433,29 +494,79 @@ def _append(worksheet: Any, row: int, cells: list[Any], height: float | None) ->
         del worksheet.row_dimensions[row]
 
 
-def _save(workbook: Any, path: str, figures: Mapping[str, _Figures], access: Mapping[str, Any]) -> None:
-    """Save the workbook to `path` as the normal writer does: the same bytes on a rerun, each formula
-    cell holding the flow's figure, owner-only when asked. Each part is copied a piece at a time."""
+def save_streamed(
+    workbook: Any,
+    path: str,
+    figures: Mapping[str, _Figures],
+    access: Mapping[str, Any],
+    *,
+    template: str | None = None,
+    saved_values: Mapping[str, Mapping[str, Any]] | None = None,
+) -> None:
+    """Save a workbook holding streamed tabs to `path` as the normal writer does: the same bytes on a
+    rerun, each formula cell holding the flow's figure, owner-only when asked.
+
+    `figures` gives each streamed tab's formula figures; `saved_values` each tab built in memory's,
+    by cell. A streamed tab's part is copied a piece at a time, so it is never held whole. The moment
+    the workbook was made is the template's own, or none.
+    """
+    figures = {sheet: found for sheet, found in figures.items() if found.count}
+    created = _created_in(template)
     with tempfile.TemporaryDirectory() as folder:
         raw, stable = Path(folder) / "raw.xlsx", Path(folder) / "stable.xlsx"
-        workbook.save(raw)
+        _save_raw(workbook, raw)
         with zipfile.ZipFile(raw) as saved, zipfile.ZipFile(stable, "w", zipfile.ZIP_DEFLATED) as out:
-            parts = sheet_parts(saved) if figures else {}
+            parts = sheet_parts(saved) if figures or saved_values else {}
             filled = {parts[sheet]: found for sheet, found in figures.items()}
+            values = {parts[sheet]: cells for sheet, cells in (saved_values or {}).items() if cells}
             for item in saved.infolist():
                 part = zipfile.ZipInfo(item.filename, date_time=_FIXED_TIME)
                 part.compress_type = zipfile.ZIP_DEFLATED
                 part.external_attr = 0o600 << 16
                 with saved.open(item) as source, out.open(part, "w", force_zip64=item.file_size > 1 << 30) as target:
                     if item.filename == _CORE_PROPERTIES:
-                        # A streamed workbook has no template, so no record of when it was made.
-                        target.write(_CREATED.sub(b"", _MODIFIED.sub(b"", source.read())))
+                        target.write(_CREATED.sub(lambda found: b"" if created is None else found.group(1) + created + found.group(3), _MODIFIED.sub(b"", source.read())))
                     elif item.filename in filled:
                         _fill_figures(source, target, filled[item.filename], item.filename)
+                    elif item.filename in values:
+                        target.write(_with_saved_values(source.read(), values[item.filename]))
                     else:
                         shutil.copyfileobj(source, target, _CHUNK)
         with open(stable, "rb") as source, opened_for_writing(path, access, "write_excel") as target:
             shutil.copyfileobj(source, target, _CHUNK)
+
+
+def _save_raw(workbook: Any, path: Path) -> None:
+    """Save a workbook as openpyxl does, a write-only sheet in a normal workbook included.
+
+    openpyxl's writer asks the workbook, not the sheet, whether a sheet is write-only, so a normal
+    workbook holding one is saved by a writer that asks the sheet. A write-only workbook saves as usual.
+    """
+    if workbook.write_only:
+        workbook.save(path)
+        return
+    from openpyxl.drawing.spreadsheet_drawing import SpreadsheetDrawing
+    from openpyxl.worksheet._write_only import WriteOnlyWorksheet
+    from openpyxl.writer.excel import ExcelWriter
+
+    class _Writer(ExcelWriter):  # type: ignore[misc]
+        def write_worksheet(self, ws: Any) -> None:
+            if not isinstance(ws, WriteOnlyWorksheet):
+                super().write_worksheet(ws)
+                return
+            ws._drawing = SpreadsheetDrawing()
+            ws._drawing.charts = ws._charts
+            ws._drawing.images = ws._images
+            if not ws.closed:
+                ws.close()
+            writer = ws._writer
+            ws._rels = writer._rels
+            self._archive.write(writer.out, ws.path[1:])
+            self.manifest.append(ws)
+            writer.cleanup()
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+        _Writer(workbook, archive).write_data()
 
 
 def _fill_figures(source: Any, target: Any, figures: _Figures, part: str) -> None:
@@ -520,4 +631,38 @@ def streamed_example() -> WorkedExample:
             }
         ),
         outputs=Ports({WRITTEN_PORT: receipt([(_STREAMED_PATH, WRITTEN)])}),
+    )
+
+
+_PACK_PATH: Final[str] = f"{SCRATCH_TOKEN}/pack.xlsx"
+
+
+def tab_streamed_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="stream one long tab of a pack, beside a cover tab built as usual",
+        configuration={
+            "path": _PACK_PATH,
+            "sheets": [
+                {"port": "cover", "sheet": "READ ME", "kind": "notes"},
+                {
+                    "port": "ledger",
+                    "sheet": "Ledger",
+                    "streaming": True,
+                    "formats": [{"column": "amount", "format": "#,##0.00"}],
+                    "freeze": "A2",
+                },
+            ],
+        },
+        explanation="Only the Ledger tab is written a slice of rows at a time, so a ledger of a quarter of a million "
+        "rows does not fill the memory. The cover is a notes tab, which a streamed tab cannot be; it is built as usual, "
+        "in the same workbook. Both tabs look just as they would without 'streaming'.",
+        inputs=Ports(
+            {
+                "cover": pl.DataFrame({"text": ["Ledger 2026-01", "Amounts are in EUR."], "style": ["h1", None]}),
+                "ledger": pl.DataFrame(
+                    {"account": ["4000", "4000", "1000"], "month": ["2026-01", "2026-02", "2026-01"], "amount": [1234.56, -40.0, 1194.56]}
+                ),
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_PACK_PATH, WRITTEN)])}),
     )

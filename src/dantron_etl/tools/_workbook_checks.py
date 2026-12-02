@@ -241,14 +241,17 @@ def table_name(entry: Mapping[str, Any], sheet: str | None = None) -> str:
 
 
 def validate_table_names(entries: Sequence[Mapping[str, Any]]) -> None:
-    """Refuse two tables of one name. A spreadsheet compares table names ignoring case."""
+    """Refuse two tables of one name. A spreadsheet compares table names ignoring case.
+
+    Two entries sharing a tab are never written in one workbook, so their tables may share a name.
+    """
     seen: dict[str, tuple[str, str]] = {}
     for entry in entries:
         if entry.get("table") is None:
             continue
         name = table_name(entry)
         earlier = seen.get(name.lower())
-        if earlier is not None:
+        if earlier is not None and earlier[1].casefold() != entry["sheet"].casefold():
             raise ConfigError(
                 f"write_excel would make two tables of one name: {earlier[0]!r} on tab "
                 f"{earlier[1]!r} and {name!r} on tab {entry['sheet']!r}. A spreadsheet compares "

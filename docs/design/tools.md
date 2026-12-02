@@ -419,6 +419,47 @@ approximated. The saved file is rewritten part by part, so its bytes are as stab
 writer's. 'overflow' carries rows past the most a tab holds on to numbered tabs, each laid out like
 the first, rather than refusing the run or cutting rows.
 
+### One long tab streamed beside tabs built in memory
+
+A real pack is rarely one plain tab. It is a cover of notes, a tab of blocks, and one tab of a quarter
+of a million lines. Streaming the whole workbook refuses the first two, so before 0.20.1 such a pack
+was built wholly in memory: an hour and several gigabytes a quarter. 'streaming: true' on one sheet
+entry streams that tab alone.
+
+openpyxl keeps a workbook either in memory or write-only, never both. Its write-only sheet, though,
+is a sheet object of its own, which writes its rows to a temporary file as they come. So the step
+builds the workbook in memory as usual, and puts a write-only sheet where the streamed tab goes, in
+the place of an empty tab made the usual way (so a template tab of that name is replaced in its place,
+and refused without 'overwrite'). The streamed tab's looks are worked out on a scratch tab of the
+same workbook, so every style it uses is one of that workbook's own styles: there is nothing to merge.
+
+Splicing a separately written sheet into the saved zip, the other way considered, would have meant
+merging two style tables and renumbering every cell's style, and rewriting the relationships and
+content types by hand. Letting openpyxl save both kinds of sheet keeps all of that in one place. Its
+writer asks the workbook, not the sheet, whether a sheet is write-only, so the step saves with a
+writer that asks the sheet. The saved file is then rewritten part by part, as a streamed workbook's
+is: the streamed tab's part is copied a piece at a time with its formula figures filled in, and each
+tab built in memory gets its figures as the normal writer gives them.
+
+A formula on another tab may read the streamed table: its range is known from the rows, which the
+flow holds anyway. A table whose tab has 'overflow' is refused to such a formula, since its rows may
+run on to tabs no single range covers. 'overflow' is refused with a template, whose tabs could take a
+new tab's name. A test writes every streaming case both ways and compares every cell.
+
+### One tab from different ports in different workbooks
+
+One step may write workbooks of two kinds, where a tab of the same name holds different columns:
+'Lines' from one port in kind-A files and from another in kind-B files. Two sheet entries naming one
+tab were refused, since in one workbook one frame would be lost. With 'omit_when_empty: true' on both,
+an entry with no rows in a workbook leaves the tab out there, so the tab is the other entry's. That is
+the one case allowed. A workbook where both have rows is refused, naming both ports, before anything
+is written; one where neither has rows gets no tab of that name.
+
+The tab takes the first entry's place among the tabs, whichever entry fills it, so the tab order of
+every workbook can be read from the file. The entries must agree on 'first'. A tab named from the
+rows ('sheet_name_from', 'sheet_name_from_port') or filled into a template is not shared: its name or
+its cells are not the entry's alone to decide.
+
 ## filter
 
 **Two output ports, nothing dropped.** A filter that kept only matching rows would turn the rest into

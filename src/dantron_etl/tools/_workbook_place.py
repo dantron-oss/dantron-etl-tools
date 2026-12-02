@@ -445,10 +445,14 @@ def write_band(worksheet: Any, table: Placed, written: pl.DataFrame, band: pl.Da
     style = {"align": "center", **own} if own is not None else {**(table.spec.get("header") or {}), "align": "center"}
     from ._workbook_cells import write_text
 
+    font = table.spec.get("font")
     for text, first, last in runs:
         cell = write_text(worksheet, row, first, text)
         if last > first:
             worksheet.merge_cells(start_row=row, start_column=first, end_row=row, end_column=last)
+        if font is not None:
+            # The tab's font first, as the headings take it; the band's own style may then set a size.
+            apply_style(cell, {"font_name": font.get("name"), "size": font.get("size")})
         apply_style(cell, style)
     if setting.get("fill_unbanded"):
         banded = {column for _, first, last in runs for column in range(first, last + 1)}
