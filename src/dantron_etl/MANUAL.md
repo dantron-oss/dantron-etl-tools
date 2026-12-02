@@ -284,6 +284,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   is written, and a matching file this run does not write stops the run unless
   `clear_matching_files: true`. Not one write step per region, which goes stale the week a region
   is added.
+- **A tab of hundreds of thousands of rows** — `write_excel` with `streaming: true`. Rows are
+  written a slice at a time, so memory stays flat, and the cells are the same as without it. Add
+  `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
+  on to `Ledger 2`, `Ledger 3` and so on. A template, blocks and formulas that read other rows are
+  refused with it. Not a CSV handed over instead, and not a split into tabs made in a script.
 - **A deliverable folder, checked, never replacing one sent** — `package_files`, fed the
   `written` receipts of the steps that wrote the files (joined with `union`), so it runs after
   them. It checks every file before copying any, writes a README and a zip, and makes
