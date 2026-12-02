@@ -419,6 +419,36 @@ approximated. The saved file is rewritten part by part, so its bytes are as stab
 writer's. 'overflow' carries rows past the most a tab holds on to numbered tabs, each laid out like
 the first, rather than refusing the run or cutting rows.
 
+### A template's pivot rows are never read
+
+A pivot cache keeps a copy of every row it last read, in its own part of the file. In a large
+template those parts can be bigger than the rest of the workbook together. openpyxl turns each saved
+row into Python objects, and does so again for every tab. On one real template of six tabs and four
+caches, opening it was 93% of a run of half an hour, nearly all of it reading those rows. The step
+never uses them: a pivot on a rewritten tab is worked out again when the file opens, and any other
+pivot keeps the rows it had.
+
+So openpyxl reads a copy of the template in memory in which each cache's rows part holds no rows. The
+links and content types stay as they were, so openpyxl reads every cache as before. Each cache is then
+given an object standing for its rows, found by the same link openpyxl followed. When the workbook is
+saved, that object copies the rows part from the template byte for byte, under the name the saved
+cache links to. openpyxl numbers the caches afresh when it saves, so that name can differ from the
+template's. A test writes every pivot case both ways, the rows read and not, and compares every part.
+On a synthetic template of the same shape (six tabs, four caches of 100,000 rows each) a fill went
+from 183 seconds to 17.
+
+Two faults of openpyxl's own were found on the way, and both are corrected when a template is opened.
+It links a cache to its rows before it numbers them, so in a workbook of several caches every cache
+was linked to the first one's rows. And it reads the caches again for each tab, so two tabs' pivots
+on one cache held two equal copies; it then linked the second pivot to whichever cache it saved
+first. The rows object names itself after its own cache, and every pivot on one cache now holds that
+one cache.
+
+A template is also read fewer times. The checks before anything is written open it once, and read the
+values a spreadsheet saved in it once, for every workbook they check. Writing opens it once for each
+workbook, and reads the saved values once for all of them. With one workbook per value, the template
+opened to check tab names before any file is removed is the one the first workbook is written into.
+
 ### One long tab streamed beside tabs built in memory
 
 A real pack is rarely one plain tab. It is a cover of notes, a tab of blocks, and one tab of a quarter
