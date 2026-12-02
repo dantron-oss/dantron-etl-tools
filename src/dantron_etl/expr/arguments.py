@@ -217,6 +217,79 @@ class DateFormat:
 # A date and time whose every part differs, so a format that drops or mixes up a part reads it back wrong.
 _FORMAT_PROBE: Final[datetime] = datetime(2001, 2, 3, 4, 5, 6)
 
+#: What each part format_date() may write stands for. Names of months and days are English on every computer.
+DATE_PARTS: Final[dict[str, str]] = {
+    "Y": "the year, 2026",
+    "y": "the year in two digits, 26",
+    "m": "the month, 01 to 12",
+    "d": "the day, 01 to 31",
+    "B": "the month's name, November",
+    "b": "the month's short name, Nov",
+    "A": "the day's name, Monday",
+    "a": "the day's short name, Mon",
+    "j": "the day of the year, 001 to 366",
+    "H": "the hour, 00 to 23",
+    "M": "the minute, 00 to 59",
+    "S": "the second, 00 to 59",
+    "%": "a percent sign",
+}
+#: The parts that are a time of day. A Date has none.
+TIME_PARTS: Final[frozenset[str]] = frozenset({"H", "M", "S"})
+#: Parts whose text depends on the computer's language settings.
+_LOCAL_PARTS: Final[frozenset[str]] = frozenset({"c", "x", "X", "p", "P", "r"})
+
+
+class TextFormat:
+    """format_date()'s format: quoted text in the file, each '%' part one this library writes the same everywhere.
+
+    Only the parts in :data:`DATE_PARTS` are taken. A part whose text follows the computer's language
+    settings, such as '%c' or '%p', and a flag such as '%-d', which some computers read and others do
+    not, are refused when the file loads.
+    """
+
+    def read(self, name: str, value: Any, position: str) -> str:
+        if not isinstance(value, str):
+            raise Refusal(
+                f"{name}() needs a quoted format as its {position} argument, as in {name}([report_date], '%Y%m%d'): a "
+                f"format is a fixed decision recorded in the file, so it cannot come out of a column"
+            )
+        allowed = " ".join(f"'%{part}'" for part in DATE_PARTS)
+        parts = date_parts(value)
+        for part in parts:
+            if part in DATE_PARTS:
+                continue
+            if part in _LOCAL_PARTS:
+                why = "its text follows the language settings of the computer the flow runs on"
+            elif part == "":
+                why = "a '%' needs a letter after it; write '%%' for a percent sign"
+            elif part[0] in "-_0#^":
+                why = f"a flag such as '{part[0]}' after the '%' is read by some computers and not others"
+            else:
+                why = "it is not one of the parts format_date() writes"
+            shown = f"'%{part}'" if part else "a '%' at the end"
+            raise Refusal(f"{name}() was given the format '{value}', which holds {shown}: {why}. It may use {allowed}")
+        if not [part for part in parts if part != "%"]:
+            raise Refusal(
+                f"{name}() was given the format '{value}', which holds no part of a date, so every row would get the "
+                f"same text. Use parts such as '%Y', '%m' and '%d'"
+            )
+        return value
+
+
+def date_parts(text: str) -> list[str]:
+    """Each '%' part of a format, without its '%': 'Y' for '%Y', '-d' for '%-d', '' for a '%' at the end."""
+    found = []
+    index = 0
+    while index < len(text):
+        if text[index] != "%":
+            index += 1
+            continue
+        rest = text[index + 1 : index + 3]
+        part = rest[:2] if rest[:1] in "-_0#^" and rest else rest[:1]
+        found.append(part)
+        index += 1 + max(len(part), 1)
+    return found
+
 
 class Namespace:
     """uuid5()'s first argument: a UUID in the file, checked with the same `uuid` library that makes the ids."""
@@ -250,4 +323,4 @@ class PlaceholderName:
         )
 
 
-Param = Value | WholeNumber | QuotedText | Characters | Pattern | Namespace | Choice | DateFormat | PlaceholderName
+Param = Value | WholeNumber | QuotedText | Characters | Pattern | Namespace | Choice | DateFormat | TextFormat | PlaceholderName

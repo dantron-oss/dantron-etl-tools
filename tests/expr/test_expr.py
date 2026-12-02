@@ -736,6 +736,9 @@ class TestSecurity:
         ``fill`` is the first whose arguments come in pairs after the first: a template of text,
         then a placeholder name and its value for each placeholder. It arrived because a sentence
         built with concat() from six pieces hides the sentence; a template keeps it readable.
+
+        ``format_date`` is parse_date's counterpart: a date written as text, for a month's name in a
+        report or a date in a folder's name. No mix of the names above can write 'November'.
         """
         assert isinstance(ALLOWED_FUNCTIONS, frozenset)
         assert ALLOWED_FUNCTIONS == {
@@ -755,6 +758,7 @@ class TestSecurity:
             "month_end",
             "month_start",
             "parse_date",
+            "format_date",
             "abs",
             "floor",
             "ceil",
