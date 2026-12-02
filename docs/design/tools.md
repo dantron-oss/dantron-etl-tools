@@ -1095,6 +1095,21 @@ searched.
 filter. When it is right, `column_types` must list every column, so the empty table has the same
 columns as a full one.
 
+## read_json
+
+**One reader for a JSON file, sharing get_api's code.** A file and a web answer hold the same JSON,
+so they become rows the same way: the shared pieces are in `tools/_json_records.py`. Fetching
+differs (a file, a pattern, an S3 address), so the fetching is read_csv's.
+
+**An object of objects needs a column for its keys.** A manifest keyed by file name has its rows as
+an object's values. Read without `key_column`, the keys would be lost, and they are usually the
+point, so it is refused. With a list, `key_column` is refused, because it would name nothing.
+
+**A key named twice in one object is refused.** Python's JSON reader keeps the last value quietly.
+In an object of objects that drops a row. get_api keeps its earlier behaviour here.
+
+**UTF-8 only.** JSON is UTF-8 by its standard, so there is no `encoding` setting.
+
 ## read_excel
 
 **A sheet is named, never an index.** "The first tab" is a guess dressed as a default: a delivered pack

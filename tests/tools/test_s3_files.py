@@ -13,7 +13,7 @@ The rules pinned here, each with its mirror:
   's3://' address; accepted when one is. 's3_kms_key_id' needs 's3_encryption: aws:kms'.
   'permissions: owner_only' is refused with an 's3://' path, and accepted with a local one.
 - A relative local path is joined to the run's folder; an address is left as written.
-- read_csv and read_excel read an object to the same rows as the same bytes on disk. A missing
+- read_csv, read_excel and read_json read an object to the same rows as the same bytes on disk. A missing
   object, a missing bucket and an empty object are refused, naming the address, never a temporary
   copy. A pattern reads the matching objects in name order; '*' stays within one folder; none
   matching is refused; a lock file beside them is refused.
@@ -205,6 +205,32 @@ class TestReadCsv:
         put(aws, "in/deeper/bank_2026-03.csv", b"amount\n3\n")
         message = refused(ConfigError, "read_csv", {}, {"paths_matching": s3("in/bank_*.csv"), "file_column": "file"})
         assert "found no file matching" in message and s3("in/bank_*.csv") in message
+
+    def test_read_json_reads_an_object_and_records_it(self, aws: Any, tmp_path: Path) -> None:
+        manifest = b'{"prior.xlsx": {"amount": 1234.56}, "current.xlsx": {"amount": 20.10}}'
+        put(aws, "in/manifest.json", manifest)
+        (tmp_path / "manifest.json").write_bytes(manifest)
+        config = {"key_column": "file", "column_types": [{"column": "amount", "type": "Decimal", "places": 2}]}
+        remote = run("read_json", {}, {"path": s3("in/manifest.json"), **config})
+        assert remote["rows"].equals(run("read_json", {}, {"path": str(tmp_path / "manifest.json"), **config})["rows"])
+        assert remote["rows"]["file"].to_list() == ["prior.xlsx", "current.xlsx"]
+        assert [(one.name, one.sha256) for one in remote.files_read] == [(s3("in/manifest.json"), hashlib.sha256(manifest).hexdigest())]
+
+    def test_read_json_refuses_a_missing_or_empty_object(self, aws: Any) -> None:
+        assert f"found no file at '{s3('in/none.json')}'" in refused(ConfigError, "read_json", {}, {"path": s3("in/none.json")})
+        put(aws, "in/empty.json", b"")
+        assert "found no bytes in" in refused(ConfigError, "read_json", {}, {"path": s3("in/empty.json")})
+
+    def test_read_json_stacks_a_pattern_of_objects_in_name_order(self, aws: Any) -> None:
+        put(aws, "in/orders_2026-02.json", b'[{"amount": 2}]')
+        put(aws, "in/orders_2026-01.json", b'[{"amount": 1}]')
+        put(aws, "in/deeper/orders_2026-03.json", b'[{"amount": 3}]')
+        result = run("read_json", {}, {"paths_matching": s3("in/orders_*.json"), "file_column": "file"})
+        assert result["rows"].to_dict(as_series=False) == {
+            "amount": [1, 2],
+            "file": ["orders_2026-01.json", "orders_2026-02.json"],
+        }
+        assert [one.name for one in result.files_read] == ["orders_2026-01.json", "orders_2026-02.json"]
 
     def test_a_lock_file_beside_the_matches_is_refused(self, aws: Any) -> None:
         put(aws, "in/sales.xlsx", b"x")
