@@ -48,6 +48,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
 | `sheets[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
 | `sheets[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
+| `sheets[].table.exclude_columns` | array | optional |  | Columns written beside the table, outside it, such as a check column. They must be the right-most columns written. |
+| `sheets[].table.exclude_columns[]` | string | optional |  | One column. |
 | `sheets[].headings` | boolean | optional |  | Set false to write the rows with no heading row, such as lines that continue the table above with 'gap_after_previous: 0'. |
 | `sheets[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
 | `sheets[].header.bold` | boolean | optional |  | Bold text. |
@@ -161,6 +163,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].lookup.default_text` | string | optional |  | The text where no row matches. |
 | `sheets[].formulas[].count` | object | optional |  | How many rows another table in the workbook has: =ROWS(...). |
 | `sheets[].formulas[].count.port` | string | required |  | The table's port. |
+| `sheets[].formulas[].sum_of` | object | optional |  | The sum of a whole column of another table in the workbook: =SUM(...), or 0 when it has no rows. Such as a total row under a table. |
+| `sheets[].formulas[].sum_of.port` | string | required |  | The table's port. |
+| `sheets[].formulas[].sum_of.column` | string | optional |  | Its column to add up. Left out, the column the formula is in. |
 | `sheets[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
 | `sheets[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
 | `sheets[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
@@ -193,7 +198,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
 | `sheets[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
 | `sheets[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
-| `sheets[].formulas[].round` | integer | optional |  | With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places. |
+| `sheets[].formulas[].across.zero_weight` | string | optional | `refuse`, `blank` | With 'weight': what a cell whose weights add up to 0 does. 'refuse' (left out) stops the run. 'blank' writes =IF(...=0,"",...), and the flow's figure there must be empty. |
+| `sheets[].formulas[].round` | integer | optional |  | With any kind but 'value': round the result to this many decimal places. |
 | `sheets[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
@@ -232,6 +238,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].table` | object | optional |  | Turn the rows into a spreadsheet table with filter dropdowns. Write {} to name it after the tab. |
 | `sheets[].blocks[].table.name` | string | optional |  | The table's name, such as 'Sales'. Left out, it is made from the tab name. |
 | `sheets[].blocks[].table.style` | string | optional |  | A built-in table style, such as 'TableStyleLight1'. Left out, the table is plain. |
+| `sheets[].blocks[].table.exclude_columns` | array | optional |  | Columns written beside the table, outside it, such as a check column. They must be the right-most columns written. |
+| `sheets[].blocks[].table.exclude_columns[]` | string | optional |  | One column. |
 | `sheets[].blocks[].header` | object | optional |  | How the headings look: bold, a size, a colour, a fill, a border, the alignment, wrapping. |
 | `sheets[].blocks[].header.bold` | boolean | optional |  | Bold text. |
 | `sheets[].blocks[].header.italic` | boolean | optional |  | Italic text. |
@@ -335,6 +343,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].lookup.default_text` | string | optional |  | The text where no row matches. |
 | `sheets[].blocks[].formulas[].count` | object | optional |  | How many rows another table in the workbook has: =ROWS(...). |
 | `sheets[].blocks[].formulas[].count.port` | string | required |  | The table's port. |
+| `sheets[].blocks[].formulas[].sum_of` | object | optional |  | The sum of a whole column of another table in the workbook: =SUM(...), or 0 when it has no rows. Such as a total row under a table. |
+| `sheets[].blocks[].formulas[].sum_of.port` | string | required |  | The table's port. |
+| `sheets[].blocks[].formulas[].sum_of.column` | string | optional |  | Its column to add up. Left out, the column the formula is in. |
 | `sheets[].blocks[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
 | `sheets[].blocks[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
 | `sheets[].blocks[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
@@ -367,7 +378,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
 | `sheets[].blocks[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
 | `sheets[].blocks[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
-| `sheets[].blocks[].formulas[].round` | integer | optional |  | With 'total', 'sum_from', 'row_total', 'terms' or 'across': round the result to this many decimal places. |
+| `sheets[].blocks[].formulas[].across.zero_weight` | string | optional | `refuse`, `blank` | With 'weight': what a cell whose weights add up to 0 does. 'refuse' (left out) stops the run. 'blank' writes =IF(...=0,"",...), and the flow's figure there must be empty. |
+| `sheets[].blocks[].formulas[].round` | integer | optional |  | With any kind but 'value': round the result to this many decimal places. |
 | `sheets[].blocks[].formula_tolerance` | number | optional |  | How far a formula's result may be from the flow's figure and still count as the same. Left out, 0.000001. |
 | `sheets[].blocks[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blocks[].blank_headings[]` | string | optional |  | One column. |
@@ -543,6 +555,7 @@ More on some settings:
 - Each formula is worked out on the rows written, as a spreadsheet would, and the step is refused, naming the row, when it gives another figure than the flow's, by more than 'formula_tolerance' (0.000001 when left out). So a workbook shows the flow's figure even after a spreadsheet recalculates it.
 - The flow's figure is also saved in each formula cell, so a program that reads the file before a spreadsheet opens it, read_excel included, sees the figure.
 - A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least and greatest: what a spreadsheet works out the same way. A formula reading an empty cell is refused, since a spreadsheet counts it as 0 and the flow as missing.
+- A 'value' may also use len, left, right and concat on text columns: len([invoice_ref]) is written =LEN(B2), and concat with &. left and right give text, so they go in a text column; len gives a number. Text goes only inside these four. A negative count is refused, since a spreadsheet's LEFT refuses it. So is text a spreadsheet reads or counts differently: _x0041_ it reads as one character, and under len, left or right a character past U+FFFF, such as an emoji, it counts as two.
 - 'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? ~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key with no match gives 0.
 - Formulas come only from the pipeline file. Text in the rows starting with '=' stays text.
 - A rule fills one 'column', several 'columns', or every column of a 'column_type', such as the quarter columns a cross_tab made.
@@ -550,6 +563,7 @@ More on some settings:
 - 'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by side, each listed otherwise.
 - 'terms' builds a journal line from a port of terms, one row per term, tied to the line by 'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). 'negate_when' negates the whole sum on rows where it is true. The terms port is not split by file_name_from.
 - 'across' fills a table whose columns are periods: each cell adds up a column of another table over its rows whose 'heading_match' equals the cell's column heading, ignoring capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; 'sum_from' names, row by row, a column of this table holding it, and a row where that is empty keeps its plain value.
+- A weighted 'across' cell whose weights add up to 0 is refused, since it would divide by zero. With 'zero_weight: blank' it is written =IF(<sum of weights>=0,"",<weighted average>) and shows blank, and the flow's figure there must be empty: a figure there is refused. A cell whose weights add up to more than 0 is written as without it.
 - A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule without one: whole numbers on a count row, percentages on a rate row.
 - A column that only steers a formula ('negate_when', 'sum_from') is not written.
 - 'sum_from' matches columns of different names with 'match_this' and 'match_other', paired in order: this table's 'account' against the lines' 'Debit'.
@@ -565,6 +579,8 @@ More on some settings:
 - 'lookup' takes a value from the one row of another table whose 'match' column equals this row's, ignoring capitals: =IFNA(INDEX(...,MATCH(A2,...,0)),default). It returns text or numbers. A key the other table holds twice is refused; a key it lacks gives 'default_number' or 'default_text', and without one is refused.
 - 'average_from' is 'sum_from' averaged: =AVERAGEIFS(...). A row nothing matches is refused, since a spreadsheet shows #DIV/0! there.
 - 'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when it has none.
+- 'sum_of' adds up a whole column of another table in the workbook: {port: lines, column: amount} is =SUM('Lines'!$C$2:$C$40), or 0 when the table has no rows. 'column' left out is the formula's own column. For a total row under a table: the flow works out the total (group_by), a block writes it 'gap_after_previous: 1' with 'headings: false', and 'sum_of' makes its cell a live sum.
+- 'table: {exclude_columns: [...]}' writes those columns beside the spreadsheet table, outside it, such as a check column. They must be the right-most columns written; the table covers the rest.
 - 'total: subtotal' sums like 'sum' but is written =SUBTOTAL(9,...), which a filtered view takes over the shown rows only.
 - 'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or under the title rows.
 - 'blocks' puts more tables on the tab, each from its own port, at a cell ('at') or 'gap_after_previous' blank rows under the table before it, in that table's column. Each block takes its own table settings (formats, header, styles, table and so on); the tab's 'font' reaches every table.
@@ -947,6 +963,58 @@ Rows out:
 Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of plain numbers. The flow still works out every fee; the step checks each formula gives the same figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are not written.
 
 ## Example 8
+
+an invoice table with a check column beside it and a live total under it
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/invoices.xlsx'
+  sheets:
+  - port: invoices
+    sheet: Invoices
+    table:
+      exclude_columns:
+      - ref_length
+    formulas:
+    - column: ref_length
+      value: len([invoice_ref])
+    blocks:
+    - port: total
+      gap_after_previous: 1
+      headings: false
+      formulas:
+      - column: amount
+        sum_of:
+          port: invoices
+```
+
+Rows in:
+
+`invoices`
+
+| partner | invoice_ref | amount | ref_length |
+|---|---|---|---|
+| Partner A | INV-2026-01-000123 | 1234.56 | 18 |
+| Partner B | INV-2026-01-000124 | 99.0 | 18 |
+
+`total`
+
+| partner | invoice_ref | amount |
+|---|---|---|
+| Total | null | 1333.56 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/invoices.xlsx | written |
+
+The invoices become a table over A1:C3. 'ref_length' is written beside it in column D, outside the table, each cell =LEN(B2), checked against the flow's 18. The flow works out the total with group_by; it sits one blank row under the table with no headings, and its amount cell is =SUM('Invoices'!$C$2:$C$3), checked against the flow's 1,333.56. A month with no invoices writes =0 there.
+
+## Example 9
 
 write one workbook per region, each with the same tab
 

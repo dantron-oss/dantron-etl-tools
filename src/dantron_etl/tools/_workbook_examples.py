@@ -277,6 +277,53 @@ def formulas_example() -> WorkedExample:
     )
 
 
+_INVOICES_PATH: Final[str] = f"{SCRATCH_TOKEN}/invoices.xlsx"
+
+
+def total_under_table_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="an invoice table with a check column beside it and a live total under it",
+        configuration={
+            "path": _INVOICES_PATH,
+            "sheets": [
+                {
+                    "port": "invoices",
+                    "sheet": "Invoices",
+                    "table": {"exclude_columns": ["ref_length"]},
+                    "formulas": [{"column": "ref_length", "value": "len([invoice_ref])"}],
+                    "blocks": [
+                        {
+                            "port": "total",
+                            "gap_after_previous": 1,
+                            "headings": False,
+                            "formulas": [{"column": "amount", "sum_of": {"port": "invoices"}}],
+                        }
+                    ],
+                }
+            ],
+        },
+        explanation="The invoices become a table over A1:C3. 'ref_length' is written beside it in column D, "
+        "outside the table, each cell =LEN(B2), checked against the flow's 18. The flow works out the total "
+        "with group_by; it sits one blank row under the table with no headings, and its amount cell is "
+        "=SUM('Invoices'!$C$2:$C$3), checked against the flow's 1,333.56. A month with no invoices "
+        "writes =0 there.",
+        inputs=Ports(
+            {
+                "invoices": pl.DataFrame(
+                    {
+                        "partner": ["Partner A", "Partner B"],
+                        "invoice_ref": ["INV-2026-01-000123", "INV-2026-01-000124"],
+                        "amount": [1234.56, 99.0],
+                        "ref_length": [18, 18],
+                    }
+                ),
+                "total": pl.DataFrame({"partner": ["Total"], "invoice_ref": [None], "amount": [1333.56]}, schema={"partner": pl.String, "invoice_ref": pl.String, "amount": pl.Float64}),
+            }
+        ),
+        outputs=Ports({WRITTEN_PORT: receipt([(_INVOICES_PATH, WRITTEN)])}),
+    )
+
+
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/sales_*.xlsx"
 
 

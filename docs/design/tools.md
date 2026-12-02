@@ -328,6 +328,23 @@ SUMIFS, some times a rate) is fixed by the library, so no formula text comes fro
 keeps the check against the flow's figure. A line's text is flattened, -(t1)-(t2-(t3)) written
 -t1-t2+t3: the same value, and the readers check the value and the SUMIFS inside, not the brackets.
 
+**Text functions are allowed where a spreadsheet counts the same way** (owner, 2026-12-01). len, left,
+right and concat are written LEN, LEFT, RIGHT and &. Three cases differ, and each is refused rather
+than written: a negative count (the language reads it as SQL does, all but that many; LEFT refuses
+it), a character past U+FFFF under a counting function (a spreadsheet counts UTF-16 units, so an emoji
+is two), and text such as _x0041_, which the file format reads back as one character. Text sits only
+inside these four functions: a bare text cell in a formula shows 0 when it is empty.
+
+**A weighted average over weights that add up to 0 may be blank** (owner, 2026-12-01). A share of
+revenue in a quarter with no revenue has no figure. 'zero_weight: blank' writes =IF(<weights>=0,"",...)
+on just those cells, so the others read as before, and asks the flow for an empty figure there: a
+figure would be a number the workbook does not show.
+
+**A total row under a table is a block and 'sum_of'** (owner, 2026-12-01). The flow works out the
+total, so it stays a figure a run can explain; the block puts it one blank row under the table; and
+'sum_of' makes its cell =SUM over the table's column, checked against that figure. No new layout
+setting was needed.
+
 **A width is what the reader sees.** A spreadsheet stores a column's width with a few pixels of
 padding, so a column stored as 14 shows 13.29 characters. openpyxl writes the number it is given;
 xlsxwriter and pandas add the padding. Compared with a workbook pandas wrote, every column came out

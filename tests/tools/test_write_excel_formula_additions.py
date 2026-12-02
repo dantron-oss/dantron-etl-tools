@@ -1,0 +1,682 @@
+"""write_excel formulas: a blank weighted average where the weights add up to 0, text functions in a
+'value', columns written beside a spreadsheet table, and 'sum_of'.
+
+Each formula written is worked out again here from the cells it points at in the saved file, by a
+small spreadsheet of its own (IF, SUMIFS, SUMPRODUCT over arrays, SUM, ROUND, LEN, LEFT, RIGHT and &,
+counting characters as a spreadsheet does), and must give the figure saved in its cell.
+
+The rules pinned here, each with its mirror:
+
+- 'zero_weight: blank': a cell whose weights add up to 0 is =IF(<weights>=0,"",<weighted average>)
+  and its figure must be empty; a figure there is refused, naming the row and column. Left out, or
+  'refuse', such a cell is refused as before. Weights that add up to more than 0 are written as
+  before, and an empty figure there is still refused. 'round' goes inside the IF.
+  'zero_weight' without 'weight' is refused.
+- A 'value' may use len, left, right and concat: LEN, LEFT, RIGHT and &. Text goes in a text column,
+  a count in a number column, and each way round is refused. A negative count is refused; a count of
+  0 is written. Under len, left or right a character past U+FFFF is refused; under concat it is
+  written. Text such as _x0041_ is refused under every text function. Text outside a text function
+  is refused. An empty text cell is refused; an empty text is written.
+- 'exclude_columns' leaves the right-most columns outside the table; columns that are not the
+  right-most, not written, named twice or every column are refused. Without it the table covers
+  every written column.
+- 'sum_of' is =SUM over a whole column of another table, 0 when it has no rows; the column defaults
+  to the formula's own. A port that is not one table, a column that is not numbers, and a sum of its
+  own cell are refused; another column of its own table is not.
+"""
+
+import re
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import polars as pl
+import pytest
+
+from dantron_etl.authoring import ConfigError, DataError, Ports, run_tool
+from dantron_etl.tools.write_excel import WriteExcel
+
+
+def write(frames: dict[str, pl.DataFrame], config: dict[str, Any]) -> None:
+    run_tool(WriteExcel(), Ports(frames), config)
+
+
+def refusal(error: type[Exception], frames: dict[str, pl.DataFrame], config: dict[str, Any]) -> str:
+    with pytest.raises(error) as caught:
+        write(frames, config)
+    return str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# A small spreadsheet: reads a formula, and works it out over the saved cells
+# ---------------------------------------------------------------------------
+
+_TOKEN = re.compile(
+    r"""\s*(?:
+    (?P<string>"(?:[^"]|"")*")
+    |(?P<range>(?:'(?:[^']|'')+'!)?\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+)
+    |(?P<cell>(?:'(?:[^']|'')+'!)?\$?[A-Z]+\$?\d+(?![A-Z(]))
+    |(?P<function>[A-Z]+)\(
+    |(?P<number>\d+(?:\.\d+)?(?:E[+-]?\d+)?)
+    |(?P<operator><>|<=|>=|[-+*/&=<>(),])
+    )""",
+    re.VERBOSE,
+)
+_ADDRESS = re.compile(r"(?:'((?:[^']|'')+)'!)?\$?([A-Z]+)\$?(\d+)")
+
+
+class Spreadsheet:
+    """Works out one formula over a saved workbook, as a spreadsheet does, for the functions written here."""
+
+    def __init__(self, book: Any, sheet: str) -> None:
+        self.book, self.sheet = book, sheet
+
+    def evaluate(self, formula: str) -> Any:
+        self.tokens = self._tokens(formula.lstrip("="))
+        self.at = 0
+        value = self._comparison()
+        assert self.at == len(self.tokens), (formula, self.tokens[self.at :])
+        return value
+
+    def _tokens(self, text: str) -> list[tuple[str, str]]:
+        tokens, at = [], 0
+        while at < len(text):
+            found = _TOKEN.match(text, at)
+            assert found is not None, (text, at)
+            kind = found.lastgroup
+            assert kind is not None
+            tokens.append((kind, found.group(kind)))
+            at = found.end()
+        return tokens
+
+    def _peek(self) -> str | None:
+        return self.tokens[self.at][1] if self.at < len(self.tokens) and self.tokens[self.at][0] == "operator" else None
+
+    def _take(self, symbol: str) -> None:
+        assert self._peek() == symbol, (symbol, self.tokens[self.at :])
+        self.at += 1
+
+    def _comparison(self) -> Any:
+        left = self._joined()
+        while self._peek() in ("=", "<>"):
+            symbol = self._peek()
+            self.at += 1
+            right = self._joined()
+            same = _each(left, right, _equal)
+            left = same if symbol == "=" else _each(same, None, lambda a, _: not a)
+        return left
+
+    def _joined(self) -> Any:
+        left = self._sum()
+        while self._peek() == "&":
+            self.at += 1
+            left = _each(left, self._sum(), lambda a, b: _text(a) + _text(b))
+        return left
+
+    def _sum(self) -> Any:
+        left = self._product()
+        while self._peek() in ("+", "-"):
+            symbol = self._peek()
+            self.at += 1
+            right = self._product()
+            left = _each(left, right, (lambda a, b: _number(a) + _number(b)) if symbol == "+" else (lambda a, b: _number(a) - _number(b)))
+        return left
+
+    def _product(self) -> Any:
+        left = self._unary()
+        while self._peek() in ("*", "/"):
+            symbol = self._peek()
+            self.at += 1
+            right = self._unary()
+            left = _each(left, right, (lambda a, b: _number(a) * _number(b)) if symbol == "*" else _divide)
+        return left
+
+    def _unary(self) -> Any:
+        if self._peek() == "-":
+            self.at += 1
+            return _each(self._unary(), None, lambda a, _: -_number(a))
+        return self._atom()
+
+    def _atom(self) -> Any:
+        kind, text = self.tokens[self.at]
+        self.at += 1
+        if kind == "string":
+            return text[1:-1].replace('""', '"')
+        if kind == "number":
+            return float(text)
+        if kind == "cell":
+            return self._cell(text)
+        if kind == "range":
+            first, last = text.rsplit(":", 1)
+            tab = first.split("!")[0] + "!" if "!" in first else ""
+            return self._range(first, tab + last)
+        if kind == "function":
+            arguments = []
+            while self._peek() != ")":
+                arguments.append(self._comparison())
+                if self._peek() == ",":
+                    self.at += 1
+            self._take(")")
+            return _FUNCTIONS[text](*arguments)
+        assert text == "(", text
+        value = self._comparison()
+        self._take(")")
+        return value
+
+    def _place(self, address: str) -> tuple[Any, int, int]:
+        from openpyxl.utils import column_index_from_string
+
+        found = _ADDRESS.fullmatch(address)
+        assert found is not None, address
+        tab, letter, row = found.groups()
+        return self.book[(tab or self.sheet).replace("''", "'")], int(row), column_index_from_string(letter)
+
+    def _cell(self, address: str) -> Any:
+        sheet, row, column = self._place(address)
+        value = sheet.cell(row=row, column=column).value
+        return None if value == "" else value
+
+    def _range(self, first: str, last: str) -> list[Any]:
+        sheet, top, left = self._place(first)
+        _, bottom, right = self._place(last)
+        return [sheet.cell(row=row, column=column).value for row in range(top, bottom + 1) for column in range(left, right + 1)]
+
+
+def _each(left: Any, right: Any, operation: Any) -> Any:
+    """An operation over two values, element by element where either is an array."""
+    if isinstance(left, list) or isinstance(right, list):
+        size = len(left) if isinstance(left, list) else len(right)
+        lefts = left if isinstance(left, list) else [left] * size
+        rights = right if isinstance(right, list) else [right] * size
+        return [operation(a, b) for a, b in zip(lefts, rights, strict=True)]
+    return operation(left, right)
+
+
+def _divide(left: Any, right: Any) -> float:
+    """A division; by zero it gives not-a-number, as #DIV/0!, which equals no figure."""
+    return _number(left) / _number(right) if _number(right) else float("nan")
+
+
+def _number(value: Any) -> float:
+    if value is None:
+        return 0.0
+    assert not isinstance(value, str), f"a spreadsheet gives #VALUE! for {value!r} in arithmetic"
+    return float(value)
+
+
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _equal(left: Any, right: Any) -> bool:
+    if isinstance(left, str) or isinstance(right, str):
+        return _text(left).lower() == _text(right).lower()
+    return _number(left) == _number(right)
+
+
+def _units(text: str) -> bytes:
+    """Text as a spreadsheet counts it: two bytes per UTF-16 unit, so a character past U+FFFF counts twice."""
+    return text.encode("utf-16-le")
+
+
+def _len(value: Any) -> float:
+    return float(len(_units(_text(value))) // 2)
+
+
+def _left(value: Any, count: float) -> str:
+    assert count >= 0, "a spreadsheet gives #VALUE! for a negative count"
+    return _units(_text(value))[: 2 * int(count)].decode("utf-16-le", errors="replace")
+
+
+def _right(value: Any, count: float) -> str:
+    assert count >= 0, "a spreadsheet gives #VALUE! for a negative count"
+    units = _units(_text(value))
+    return units[len(units) - 2 * int(count) :].decode("utf-16-le", errors="replace") if count else ""
+
+
+def _sum(*parts: Any) -> float:
+    total = 0.0
+    for part in parts:
+        for value in part if isinstance(part, list) else [part]:
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                total += value
+    return total
+
+
+def _sumifs(values: list[Any], *pairs: Any) -> float:
+    picked = [value for index, value in enumerate(values) if all(_equal(pairs[at][index], pairs[at + 1]) for at in range(0, len(pairs), 2))]
+    return _sum(picked)
+
+
+def _sumproduct(values: list[Any]) -> float:
+    return sum(_number(value) for value in values)
+
+
+def _if(condition: Any, then: Any, otherwise: Any) -> Any:
+    return then if condition else otherwise
+
+
+def _round(value: Any, places: float) -> float:
+    number = _number(value)
+    read = Decimal(f"{abs(number):.15g}").quantize(Decimal(1).scaleb(-int(places)), rounding=ROUND_HALF_UP)
+    return float(read) if number >= 0 else -float(read)
+
+
+_FUNCTIONS = {
+    "SUM": _sum, "SUMIFS": _sumifs, "SUMPRODUCT": _sumproduct, "IF": _if, "ROUND": _round,
+    "LEN": _len, "LEFT": _left, "RIGHT": _right,
+}
+
+
+def every_formula_gives_its_saved_figure(path: Path) -> int:
+    """Work out every formula cell of the workbook and compare it with the figure saved in it; return how many."""
+    formulas, saved = openpyxl.load_workbook(path), openpyxl.load_workbook(path, data_only=True)
+    count = 0
+    for sheet in formulas.worksheets:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and cell.value.startswith("="):
+                    expected = saved[sheet.title][cell.coordinate].value
+                    got = Spreadsheet(saved, sheet.title).evaluate(cell.value)
+                    if isinstance(got, float):
+                        assert got == pytest.approx(expected, abs=1e-9), (sheet.title, cell.coordinate, cell.value, got, expected)
+                    else:
+                        assert (got or None) == (expected or None), (sheet.title, cell.coordinate, cell.value, got, expected)
+                    count += 1
+    return count
+
+
+def formula_at(path: Path, sheet: str, cell: str) -> Any:
+    return openpyxl.load_workbook(path)[sheet][cell].value
+
+
+def saved_at(path: Path, sheet: str, cell: str) -> Any:
+    return openpyxl.load_workbook(path, data_only=True)[sheet][cell].value
+
+
+class TestTheSpreadsheetHere:
+    """The small spreadsheet must itself tell a right formula from a wrong one, or it proves nothing."""
+
+    def test_it_counts_and_compares_as_a_spreadsheet_does(self) -> None:
+        book = openpyxl.Workbook()
+        book.active.title = "T"
+        book["T"]["A1"], book["T"]["A2"], book["T"]["B1"], book["T"]["B2"] = "q1", "Q2", 2.0, 4.0
+        assert Spreadsheet(book, "T").evaluate('=LEN("a\U0001F600")') == 3.0
+        assert Spreadsheet(book, "T").evaluate('=LEFT("abc",2)&RIGHT("xyz",1)') == "abz"
+        assert Spreadsheet(book, "T").evaluate("=SUMPRODUCT((A1:A2=\"Q1\")*B1:B2*B1:B2)/SUMIFS(B1:B2,A1:A2,\"q1\")") == 2.0
+        assert Spreadsheet(book, "T").evaluate('=IF(SUM(C1:C2)=0,"",1)') == ""
+        assert Spreadsheet(book, "T").evaluate("=ROUND(B1/3,2)") == 0.67
+
+
+# ---------------------------------------------------------------------------
+# 'zero_weight' on a weighted 'across'
+# ---------------------------------------------------------------------------
+
+QUARTERS = ["2026-Q1", "2026-Q2", "2026-Q3"]
+REVENUE = pl.DataFrame(
+    {
+        "quarter": ["2026-Q1", "2026-Q1", "2026-Q2", "2026-Q2"],
+        "partner": ["Partner A", "Partner B", "Partner A", "Partner B"],
+        "revenue": [0.0, 0.0, 1000.0, 3000.0],
+        "rate": [0.1, 0.3, 0.1, 0.3],
+    }
+)
+#: 2026-Q1's revenue adds up to 0, and no row of the revenue port is in 2026-Q3.
+SHARES = pl.DataFrame(
+    {"measure": ["Share rate"], "2026-Q1": [None], "2026-Q2": [0.25], "2026-Q3": [None]},
+    schema={"measure": pl.String, "2026-Q1": pl.Float64, "2026-Q2": pl.Float64, "2026-Q3": pl.Float64},
+)
+TODAY = (
+    "SUMPRODUCT(('Revenue'!$A$2:$A$5={h}$1)*'Revenue'!$D$2:$D$5*'Revenue'!$C$2:$C$5)"
+    "/SUMIFS('Revenue'!$C$2:$C$5,'Revenue'!$A$2:$A$5,{h}$1)"
+)
+
+
+def shares_config(path: Path, **across: Any) -> dict[str, Any]:
+    rule = {"columns": QUARTERS, "across": {"port": "revenue", "heading_match": "quarter", "sum": "rate", "weight": "revenue", **across}}
+    return {
+        "path": str(path),
+        "sheets": [{"port": "shares", "sheet": "Shares", "formulas": [rule]}, {"port": "revenue", "sheet": "Revenue"}],
+    }
+
+
+class TestZeroWeight:
+    def test_a_cell_whose_weights_add_up_to_0_is_blank_and_the_others_are_as_today(self, tmp_path: Path) -> None:
+        path = tmp_path / "s.xlsx"
+        write({"shares": SHARES, "revenue": REVENUE}, shares_config(path, zero_weight="blank"))
+        assert formula_at(path, "Shares", "B2") == "=IF(SUMIFS('Revenue'!$C$2:$C$5,'Revenue'!$A$2:$A$5,B$1)=0,\"\"," + TODAY.format(h="B") + ")"
+        assert formula_at(path, "Shares", "C2") == "=" + TODAY.format(h="C"), "weights above 0 are written as before"
+        assert formula_at(path, "Shares", "D2").startswith("=IF("), "no row in the quarter: the weights add up to 0"
+        assert saved_at(path, "Shares", "B2") in (None, "")
+        assert saved_at(path, "Shares", "C2") == pytest.approx(0.25)
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_round_goes_inside_the_if(self, tmp_path: Path) -> None:
+        path = tmp_path / "s.xlsx"
+        config = shares_config(path, zero_weight="blank")
+        config["sheets"][0]["formulas"][0]["round"] = 4
+        write({"shares": SHARES, "revenue": REVENUE}, config)
+        assert formula_at(path, "Shares", "B2") == "=IF(SUMIFS('Revenue'!$C$2:$C$5,'Revenue'!$A$2:$A$5,B$1)=0,\"\",ROUND(" + TODAY.format(h="B") + ",4))"
+        assert formula_at(path, "Shares", "C2") == "=ROUND(" + TODAY.format(h="C") + ",4)"
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    @pytest.mark.parametrize("setting", [{}, {"zero_weight": "refuse"}], ids=["left_out", "refuse"])
+    def test_without_blank_weights_that_add_up_to_0_are_refused(self, tmp_path: Path, setting: dict[str, Any]) -> None:
+        assert "add up to 0" in refusal(DataError, {"shares": SHARES, "revenue": REVENUE}, shares_config(tmp_path / "s.xlsx", **setting))
+        assert not (tmp_path / "s.xlsx").exists()
+
+    def test_a_figure_where_the_weights_add_up_to_0_is_refused_naming_the_row_and_column(self, tmp_path: Path) -> None:
+        figured = SHARES.with_columns(pl.lit(0.0).alias("2026-Q1"))
+        said = refusal(DataError, {"shares": figured, "revenue": REVENUE}, shares_config(tmp_path / "s.xlsx", zero_weight="blank"))
+        assert "'2026-Q1'" in said and "row 2" in said and "0.0" in said and "add up to 0" in said
+
+    def test_an_empty_figure_where_the_weights_add_up_to_more_than_0_is_still_refused(self, tmp_path: Path) -> None:
+        empty = SHARES.with_columns(pl.lit(None, dtype=pl.Float64).alias("2026-Q2"))
+        assert "gives 0.25" in refusal(DataError, {"shares": empty, "revenue": REVENUE}, shares_config(tmp_path / "s.xlsx", zero_weight="blank"))
+
+    def test_a_wrong_figure_where_the_weights_add_up_to_more_than_0_is_refused(self, tmp_path: Path) -> None:
+        wrong = SHARES.with_columns(pl.lit(0.5).alias("2026-Q2"))
+        assert "gives 0.25" in refusal(DataError, {"shares": wrong, "revenue": REVENUE}, shares_config(tmp_path / "s.xlsx", zero_weight="blank"))
+
+    def test_zero_weight_without_weight_is_refused(self, tmp_path: Path) -> None:
+        config = shares_config(tmp_path / "s.xlsx", zero_weight="blank")
+        del config["sheets"][0]["formulas"][0]["across"]["weight"]
+        assert "without 'weight'" in refusal(ConfigError, {"shares": SHARES, "revenue": REVENUE}, config)
+
+
+# ---------------------------------------------------------------------------
+# Text functions in a 'value'
+# ---------------------------------------------------------------------------
+
+INVOICES = pl.DataFrame(
+    {
+        "partner": ["Partner A", "Partner B", "Partner A"],
+        "invoice_ref": ["INV-2026-01-000123", "INV-2026-01-000124", ""],
+        "region": ["North", "South", "North"],
+        "amount": [1234.56, 99.0, 10.0],
+        "ref_length": [18, 18, 0],
+        "prefix": ["INV", "INV", ""],
+        "last_four": ["0123", "0124", ""],
+        "label": ['Partner A "North"', 'Partner B "South"', 'Partner A "North"'],
+    }
+)
+TEXT_RULES = [
+    {"column": "ref_length", "value": "len([invoice_ref])"},
+    {"column": "prefix", "value": "left([invoice_ref], 3)"},
+    {"column": "last_four", "value": "right([invoice_ref], 4)"},
+    {"column": "label", "value": "concat([partner], ' \"', [region], '\"')"},
+]
+
+
+def invoices_config(path: Path, *rules: dict[str, Any], **entry: Any) -> dict[str, Any]:
+    return {"path": str(path), "sheets": [{"port": "invoices", "sheet": "Invoices", "formulas": list(rules or TEXT_RULES), **entry}]}
+
+
+class TestTextFunctions:
+    def test_len_left_right_and_concat_are_written_and_give_the_flows_figures(self, tmp_path: Path) -> None:
+        path = tmp_path / "i.xlsx"
+        write({"invoices": INVOICES}, invoices_config(path))
+        assert formula_at(path, "Invoices", "E2") == "=LEN(B2)"
+        assert formula_at(path, "Invoices", "F2") == "=LEFT(B2,3)"
+        assert formula_at(path, "Invoices", "G3") == "=RIGHT(B3,4)"
+        assert formula_at(path, "Invoices", "H2") == '=A2&" """&C2&""""'
+        assert saved_at(path, "Invoices", "E2") == 18
+        assert saved_at(path, "Invoices", "H3") == 'Partner B "South"'
+        assert every_formula_gives_its_saved_figure(path) == 12, "an empty text is a blank cell: LEN gives 0, LEFT and RIGHT ''"
+
+    def test_nested_text_functions_and_a_count_of_0(self, tmp_path: Path) -> None:
+        frame = INVOICES.select("partner", "region", length=pl.lit(14, dtype=pl.Int64), nothing=pl.lit(""))
+        frame = frame.with_columns(pl.Series("length", [14, 14, 14]))
+        rules = [
+            {"column": "length", "value": "len(concat([partner], left([region], 5)))"},
+            {"column": "nothing", "value": "left([partner], 0)"},
+        ]
+        path = tmp_path / "n.xlsx"
+        write({"invoices": frame}, invoices_config(path, *rules))
+        assert formula_at(path, "Invoices", "C2") == "=LEN(A2&LEFT(B2,5))"
+        assert formula_at(path, "Invoices", "D2") == "=LEFT(A2,0)"
+        assert every_formula_gives_its_saved_figure(path) == 6
+
+    @pytest.mark.parametrize(
+        ("column", "wrong"),
+        [
+            pytest.param("ref_length", pl.Series("ref_length", [18, 17, 0]), id="a_count"),
+            pytest.param("prefix", pl.Series("prefix", ["INV", "inv", ""]), id="text_differs_in_capitals"),
+            pytest.param("label", pl.Series("label", ['Partner A "North"', "Partner B", 'Partner A "North"']), id="joined_text"),
+        ],
+    )
+    def test_a_figure_the_formula_does_not_give_is_refused(self, tmp_path: Path, column: str, wrong: pl.Series) -> None:
+        said = refusal(DataError, {"invoices": INVOICES.with_columns(wrong)}, invoices_config(tmp_path / "i.xlsx"))
+        assert f"column {column!r}" in said and "row 3" in said
+
+    @pytest.mark.parametrize("function", ["left", "right"])
+    def test_a_negative_count_is_refused(self, tmp_path: Path, function: str) -> None:
+        rule = {"column": "prefix", "value": f"{function}([invoice_ref], -2)"}
+        assert "negative count" in refusal(ConfigError, {"invoices": INVOICES}, invoices_config(tmp_path / "i.xlsx", rule))
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param("len([invoice_ref])", id="len"),
+            pytest.param("len(concat([invoice_ref], 'x'))", id="len_of_concat"),
+            pytest.param("len(left([invoice_ref], 30))", id="len_of_left"),
+        ],
+    )
+    def test_a_character_past_ffff_under_a_counting_function_is_refused(self, tmp_path: Path, value: str) -> None:
+        frame = INVOICES.with_columns(pl.Series("invoice_ref", ["INV-1", "INV-\U0001F600", "INV-3"]), pl.Series("ref_length", [5, 5, 5]))
+        said = refusal(DataError, {"invoices": frame}, invoices_config(tmp_path / "i.xlsx", {"column": "ref_length", "value": value}))
+        assert "U+FFFF" in said
+
+    def test_a_character_past_ffff_under_concat_alone_is_written(self, tmp_path: Path) -> None:
+        frame = INVOICES.with_columns(pl.Series("region", ["North \U0001F600", "South", "North"]))
+        frame = frame.with_columns(label=pl.concat_str("partner", "region"))
+        path = tmp_path / "i.xlsx"
+        write({"invoices": frame}, invoices_config(path, {"column": "label", "value": "concat([partner], [region])"}))
+        assert saved_at(path, "Invoices", "H2") == "Partner ANorth \U0001F600"
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_text_a_spreadsheet_reads_as_one_character_is_refused_under_concat_too(self, tmp_path: Path) -> None:
+        frame = INVOICES.with_columns(pl.Series("region", ["North_x0041_", "South", "North"]))
+        frame = frame.with_columns(label=pl.concat_str("partner", "region"))
+        said = refusal(DataError, {"invoices": frame}, invoices_config(tmp_path / "i.xlsx", {"column": "label", "value": "concat([partner], [region])"}))
+        assert "_x0041_" in said
+
+    @pytest.mark.parametrize(
+        ("rule", "says"),
+        [
+            pytest.param({"column": "ref_length", "value": "left([invoice_ref], 3)"}, "gives text", id="text_into_a_number_column"),
+            pytest.param({"column": "prefix", "value": "len([invoice_ref])"}, "not numbers", id="a_count_into_a_text_column"),
+            pytest.param({"column": "prefix", "value": "[invoice_ref]"}, "not numbers", id="text_outside_a_text_function"),
+            pytest.param({"column": "ref_length", "value": "len([amount])"}, "not text", id="a_number_read_as_text"),
+            pytest.param({"column": "label", "value": "concat([partner], [nowhere])"}, "not written", id="a_column_not_written"),
+        ],
+    )
+    def test_a_text_formula_on_the_wrong_columns_is_refused(self, tmp_path: Path, rule: dict[str, Any], says: str) -> None:
+        assert says in refusal(ConfigError, {"invoices": INVOICES}, invoices_config(tmp_path / "i.xlsx", rule))
+
+    @pytest.mark.parametrize(
+        ("value", "says"),
+        [
+            pytest.param("'INV'", "only inside", id="a_text_alone"),
+            pytest.param("concat([partner], '" + "x" * 256 + "')", "longer than 255", id="a_text_too_long"),
+            pytest.param("concat([partner], '_x0041_')", "_x0041_", id="a_text_read_as_one_character"),
+            pytest.param("len(concat([partner], '\U0001F600'))", "U+FFFF", id="a_counted_character_past_ffff"),
+            pytest.param("upper([partner])", "cannot use upper()", id="another_text_function"),
+        ],
+    )
+    def test_text_written_into_a_formula_that_cannot_hold_it_is_refused(self, tmp_path: Path, value: str, says: str) -> None:
+        assert says in refusal(ConfigError, {"invoices": INVOICES}, invoices_config(tmp_path / "i.xlsx", {"column": "label", "value": value}))
+
+    def test_a_text_concat_holds_without_counting_writes_a_character_past_ffff(self, tmp_path: Path) -> None:
+        frame = INVOICES.with_columns(label=pl.concat_str("partner", pl.lit("\U0001F600")))
+        path = tmp_path / "i.xlsx"
+        write({"invoices": frame}, invoices_config(path, {"column": "label", "value": "concat([partner], '\U0001F600')"}))
+        assert formula_at(path, "Invoices", "H2") == '=A2&"\U0001F600"'
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_an_empty_text_cell_is_refused_and_an_empty_text_is_not(self, tmp_path: Path) -> None:
+        empty = INVOICES.with_columns(pl.Series("invoice_ref", ["INV-2026-01-000123", None, ""]))
+        said = refusal(DataError, {"invoices": empty}, invoices_config(tmp_path / "i.xlsx", TEXT_RULES[0]))
+        assert "empty" in said
+        write({"invoices": INVOICES}, invoices_config(tmp_path / "ok.xlsx", TEXT_RULES[0]))
+        assert saved_at(tmp_path / "ok.xlsx", "Invoices", "E4") == 0
+
+
+# ---------------------------------------------------------------------------
+# 'exclude_columns' on a spreadsheet table
+# ---------------------------------------------------------------------------
+
+
+def table_ref(path: Path, sheet: str) -> str:
+    tables = openpyxl.load_workbook(path)[sheet].tables
+    assert len(tables) == 1
+    return next(iter(tables.values())).ref
+
+
+LINES = INVOICES.select("partner", "invoice_ref", "amount", "ref_length")
+
+
+class TestExcludeColumns:
+    def test_the_right_most_columns_are_written_beside_the_table(self, tmp_path: Path) -> None:
+        path = tmp_path / "t.xlsx"
+        config = invoices_config(path, TEXT_RULES[0], table={"exclude_columns": ["ref_length"]})
+        write({"invoices": LINES}, config)
+        assert table_ref(path, "Invoices") == "A1:C4"
+        sheet = openpyxl.load_workbook(path)["Invoices"]
+        assert (sheet["D1"].value, sheet["D2"].value) == ("ref_length", "=LEN(B2)")
+        assert every_formula_gives_its_saved_figure(path) == 3
+
+    def test_without_it_the_table_covers_every_written_column(self, tmp_path: Path) -> None:
+        write({"invoices": LINES}, invoices_config(tmp_path / "t.xlsx", TEXT_RULES[0], table={}))
+        assert table_ref(tmp_path / "t.xlsx", "Invoices") == "A1:D4"
+
+    def test_two_right_most_columns_in_any_order_a_placed_table_and_no_rows(self, tmp_path: Path) -> None:
+        config = invoices_config(tmp_path / "t.xlsx", TEXT_RULES[0], at="B3", table={"exclude_columns": ["ref_length", "amount"]})
+        write({"invoices": LINES}, config)
+        assert table_ref(tmp_path / "t.xlsx", "Invoices") == "B3:C6"
+        write({"invoices": LINES.head(0)}, {**config, "path": str(tmp_path / "e.xlsx"), "sheets": [{**config["sheets"][0], "allow_empty": True}]})
+        assert table_ref(tmp_path / "e.xlsx", "Invoices") == "B3:C4"
+
+    def test_a_column_that_only_picks_rows_is_not_counted_as_written(self, tmp_path: Path) -> None:
+        flagged = LINES.with_columns(is_check=pl.lit(True))
+        config = invoices_config(tmp_path / "t.xlsx", {**TEXT_RULES[0], "when": "is_check"}, table={"exclude_columns": ["ref_length"]})
+        write({"invoices": flagged}, config)
+        assert table_ref(tmp_path / "t.xlsx", "Invoices") == "A1:C4"
+
+    @pytest.mark.parametrize(
+        ("excluded", "says"),
+        [
+            pytest.param(["amount"], "right-most", id="not_the_right_most"),
+            pytest.param(["partner", "ref_length"], "right-most", id="not_side_by_side_at_the_edge"),
+            pytest.param(["nowhere"], "does not write", id="not_written"),
+            pytest.param(["ref_length", "ref_length"], "twice", id="named_twice"),
+            pytest.param(["partner", "invoice_ref", "amount", "ref_length"], "no column", id="every_column"),
+        ],
+    )
+    def test_columns_that_cannot_sit_beside_the_table_are_refused_by_name(self, tmp_path: Path, excluded: list[str], says: str) -> None:
+        said = refusal(ConfigError, {"invoices": LINES}, invoices_config(tmp_path / "t.xlsx", TEXT_RULES[0], table={"exclude_columns": excluded}))
+        assert says in said and repr(excluded[0]) in said
+        assert not (tmp_path / "t.xlsx").exists()
+
+
+# ---------------------------------------------------------------------------
+# 'sum_of'
+# ---------------------------------------------------------------------------
+
+PAYMENTS = pl.DataFrame({"partner": ["Partner A", "Partner B", "Partner C"], "region": ["North", "South", "North"], "amount": [1234.56, 99.0, None]})
+TOTAL = pl.DataFrame({"partner": ["Total"], "region": [None], "amount": [1333.56]}, schema=PAYMENTS.schema)
+
+
+def total_config(path: Path, rule: dict[str, Any] | None = None, **lines: Any) -> dict[str, Any]:
+    total = {"port": "total", "gap_after_previous": 1, "headings": False, "formulas": [rule or {"column": "amount", "sum_of": {"port": "lines"}}]}
+    return {"path": str(path), "sheets": [{"port": "lines", "sheet": "Payments", "table": {}, "blocks": [total], **lines}]}
+
+
+class TestSumOf:
+    def test_a_total_under_the_table_after_a_blank_row_sums_its_column(self, tmp_path: Path) -> None:
+        path = tmp_path / "p.xlsx"
+        write({"lines": PAYMENTS, "total": TOTAL}, total_config(path))
+        assert formula_at(path, "Payments", "C6") == "=SUM('Payments'!$C$2:$C$4)"
+        assert formula_at(path, "Payments", "A5") is None, "one blank row between the table and its total"
+        assert saved_at(path, "Payments", "C6") == pytest.approx(1333.56)
+        assert every_formula_gives_its_saved_figure(path) == 1
+
+    def test_a_named_column_of_a_table_on_another_tab(self, tmp_path: Path) -> None:
+        summary = pl.DataFrame({"what": ["Paid"], "paid": [1333.56]})
+        config = {"path": str(tmp_path / "s.xlsx"), "sheets": [
+            {"port": "summary", "sheet": "Summary", "formulas": [{"column": "paid", "sum_of": {"port": "lines", "column": "amount"}}]},
+            {"port": "lines", "sheet": "Partner's payments"},
+        ]}
+        write({"summary": summary, "lines": PAYMENTS}, config)
+        assert formula_at(tmp_path / "s.xlsx", "Summary", "B2") == "=SUM('Partner''s payments'!$C$2:$C$4)"
+        assert every_formula_gives_its_saved_figure(tmp_path / "s.xlsx") == 1
+
+    def test_another_figure_is_refused(self, tmp_path: Path) -> None:
+        wrong = TOTAL.with_columns(pl.lit(1234.56).alias("amount"))
+        assert "gives 1333.56" in refusal(DataError, {"lines": PAYMENTS, "total": wrong}, total_config(tmp_path / "p.xlsx"))
+
+    def test_a_table_with_no_rows_gives_0(self, tmp_path: Path) -> None:
+        path = tmp_path / "p.xlsx"
+        zero = TOTAL.with_columns(pl.lit(0.0).alias("amount"))
+        write({"lines": PAYMENTS.head(0), "total": zero}, total_config(path, allow_empty=True))
+        assert formula_at(path, "Payments", "C4") == "=0", "the empty table keeps one empty row, then the blank row"
+        assert every_formula_gives_its_saved_figure(path) == 1
+        assert "gives 0.0" in refusal(DataError, {"lines": PAYMENTS.head(0), "total": TOTAL}, total_config(tmp_path / "q.xlsx", allow_empty=True))
+
+    def test_another_column_of_its_own_table_is_summed_and_its_own_cell_is_refused(self, tmp_path: Path) -> None:
+        both = pl.DataFrame({"amount": [1.0, 2.0], "total": [3.0, 3.0]})
+        own = {"path": str(tmp_path / "o.xlsx"), "sheets": [{"port": "both", "sheet": "Both", "formulas": [{"column": "total", "sum_of": {"port": "both", "column": "amount"}}]}]}
+        write({"both": both}, own)
+        assert every_formula_gives_its_saved_figure(tmp_path / "o.xlsx") == 2
+        own["sheets"][0]["formulas"][0]["sum_of"] = {"port": "both"}
+        assert "hold itself" in refusal(ConfigError, {"both": both}, {**own, "overwrite": True})
+
+    @pytest.mark.parametrize(
+        ("rule", "says"),
+        [
+            pytest.param({"column": "amount", "sum_of": {"port": "nowhere"}}, "not a table this step writes", id="not_a_table"),
+            pytest.param({"column": "amount", "sum_of": {"port": "lines", "column": "region"}}, "not a written column of numbers", id="text"),
+            pytest.param({"column": "amount", "sum_of": {"port": "lines", "column": "nothing"}}, "not a written column of numbers", id="no_column"),
+        ],
+    )
+    def test_a_sum_that_cannot_be_written_is_refused(self, tmp_path: Path, rule: dict[str, Any], says: str) -> None:
+        assert says in refusal(ConfigError, {"lines": PAYMENTS, "total": TOTAL}, total_config(tmp_path / "p.xlsx", rule))
+
+    def test_a_port_written_to_several_tabs_is_refused(self, tmp_path: Path) -> None:
+        summary = pl.DataFrame({"what": ["Paid"], "paid": [1333.56]})
+        config = {"path": str(tmp_path / "s.xlsx"), "sheets": [
+            {"port": "summary", "sheet": "Summary", "formulas": [{"column": "paid", "sum_of": {"port": "lines", "column": "amount"}}]},
+            {"port": "lines", "sheet": "Lines *", "sheet_name_from": "region"},
+        ]}
+        assert "2 tabs" in refusal(ConfigError, {"summary": summary, "lines": PAYMENTS}, config)
+
+    def test_a_fields_list_is_refused(self, tmp_path: Path) -> None:
+        summary = pl.DataFrame({"what": ["Paid"], "paid": [0.5]})
+        parameters = pl.DataFrame({"label": ["Share rate"], "number": [0.5]})
+        config = {"path": str(tmp_path / "s.xlsx"), "sheets": [
+            {"port": "summary", "sheet": "Summary", "formulas": [{"column": "paid", "sum_of": {"port": "parameters", "column": "number"}}]},
+            {"port": "parameters", "sheet": "Parameters", "kind": "fields"},
+        ]}
+        assert "fields list" in refusal(ConfigError, {"summary": summary, "parameters": parameters}, config)
+
+
+class TestTheWorkedExample:
+    def test_it_writes_what_its_explanation_says(self, tmp_path: Path) -> None:
+        from dantron_etl.authoring import SCRATCH_TOKEN
+        from dantron_etl.tools._workbook_examples import total_under_table_example
+
+        example = total_under_table_example()
+        path = tmp_path / "invoices.xlsx"
+        config = {**example.configuration, "path": str(example.configuration["path"]).replace(SCRATCH_TOKEN, str(tmp_path))}
+        write({port: example.inputs[port] for port in ("invoices", "total")}, config)
+        assert table_ref(path, "Invoices") == "A1:C3"
+        assert formula_at(path, "Invoices", "D2") == "=LEN(B2)"
+        assert formula_at(path, "Invoices", "A4") is None
+        assert formula_at(path, "Invoices", "C5") == "=SUM('Invoices'!$C$2:$C$3)"
+        assert saved_at(path, "Invoices", "C5") == pytest.approx(1333.56)
+        assert every_formula_gives_its_saved_figure(path) == 3

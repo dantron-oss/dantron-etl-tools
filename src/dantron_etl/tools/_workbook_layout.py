@@ -11,7 +11,7 @@ from typing import Any, Final
 import polars as pl
 
 from ..column_types import exact_to_float
-from ._workbook_checks import table_name
+from ._workbook_checks import table_name, table_width
 from ._workbook_rules import column_formats, format_rules, resolve_rules
 
 #: The widest a fitted column gets, so a paragraph does not make a column hundreds wide.
@@ -110,13 +110,13 @@ def _add_table(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], to
     """Make the tab's heading and rows a spreadsheet table, plain unless a built-in style is named.
 
     A port with no rows still gets a table: its heading and one empty row, the smallest table a
-    spreadsheet accepts.
+    spreadsheet accepts. Columns in 'exclude_columns', the right-most ones, are left outside it.
     """
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.table import Table, TableStyleInfo
 
     last_row = top + max(frame.height, 1)
-    ref = f"{get_column_letter(left)}{top}:{get_column_letter(left + frame.width - 1)}{last_row}"
+    ref = f"{get_column_letter(left)}{top}:{get_column_letter(left + table_width(entry, frame) - 1)}{last_row}"
     style = entry["table"].get("style")
     info = None if style is None else TableStyleInfo(name=style, showRowStripes=True)
     worksheet.add_table(Table(displayName=name or table_name(entry), ref=ref, tableStyleInfo=info))

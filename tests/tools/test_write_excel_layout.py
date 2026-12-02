@@ -976,7 +976,7 @@ class TestLayoutIsDeclaredAndDocumented:
 
         table = fields["table"]
         assert table.type == "object" and table.fields is not None
-        assert set(table.fields) == {"name", "style"}
+        assert set(table.fields) == {"name", "style", "exclude_columns"}
         assert table.fields["name"].required is False, "a name left out is derived from the tab"
         assert table.fields["style"].required is False, "no style stated is a plain table"
 

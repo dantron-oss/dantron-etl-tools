@@ -56,6 +56,7 @@ from ._workbook_examples import (
     plain_write_example,
     styled_tab_example,
     template_example,
+    total_under_table_example,
 )
 from ._workbook_file import empty_tab, kept_tabs, opened_once, refuse_names_in_use, save_stable, stored_results, template_tabs
 from ._receipts import SKIPPED, WRITTEN, WRITTEN_PORT, receipt
@@ -309,6 +310,13 @@ class WriteExcel:
                                     "Left out, the table is plain.",
                                     non_empty=True,
                                 ),
+                                "exclude_columns": ConfigField(
+                                    type="array",
+                                    description="Columns written beside the table, outside it, such as a check "
+                                    "column. They must be the right-most columns written.",
+                                    non_empty=True,
+                                    items=ConfigField(type="string", description="One column.", non_empty=True),
+                                ),
                             },
                         ),
                         "headings": ConfigField(
@@ -411,6 +419,7 @@ class WriteExcel:
                 pack_with_cover_example(),
                 placed_tables_example(),
                 formulas_example(),
+                total_under_table_example(),
                 one_workbook_per_value_example(),
             ),
             notes=(
@@ -574,6 +583,12 @@ class WriteExcel:
                 "A 'value' formula may use numbers, columns, + - * /, a minus sign, round, abs, least "
                 "and greatest: what a spreadsheet works out the same way. A formula reading an empty "
                 "cell is refused, since a spreadsheet counts it as 0 and the flow as missing.",
+                "A 'value' may also use len, left, right and concat on text columns: len([invoice_ref]) "
+                "is written =LEN(B2), and concat with &. left and right give text, so they go in a text "
+                "column; len gives a number. Text goes only inside these four. A negative count is "
+                "refused, since a spreadsheet's LEFT refuses it. So is text a spreadsheet reads or counts "
+                "differently: _x0041_ it reads as one character, and under len, left or right a "
+                "character past U+FFFF, such as an emoji, it counts as two.",
                 "'sum_from' matches text ignoring capitals, as a spreadsheet does, and a key with * ? "
                 "~ or a leading < > = is refused, since a spreadsheet reads it as a pattern. A key "
                 "with no match gives 0.",
@@ -599,6 +614,10 @@ class WriteExcel:
                 "capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; "
                 "'sum_from' names, row by row, a column of this table holding it, and a row where that "
                 "is empty keeps its plain value.",
+                "A weighted 'across' cell whose weights add up to 0 is refused, since it would divide by "
+                "zero. With 'zero_weight: blank' it is written =IF(<sum of weights>=0,\"\",<weighted "
+                "average>) and shows blank, and the flow's figure there must be empty: a figure there is "
+                "refused. A cell whose weights add up to more than 0 is written as without it.",
                 "A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule "
                 "without one: whole numbers on a count row, percentages on a rate row.",
                 "A column that only steers a formula ('negate_when', 'sum_from') is not written.",
@@ -635,6 +654,14 @@ class WriteExcel:
                 "refused, since a spreadsheet shows #DIV/0! there.",
                 "'count' is the number of rows of another table: =ROWS('Accounts'!$A$2:$A$9), or 0 when "
                 "it has none.",
+                "'sum_of' adds up a whole column of another table in the workbook: {port: lines, column: "
+                "amount} is =SUM('Lines'!$C$2:$C$40), or 0 when the table has no rows. 'column' left out "
+                "is the formula's own column. For a total row under a table: the flow works out the total "
+                "(group_by), a block writes it 'gap_after_previous: 1' with 'headings: false', and "
+                "'sum_of' makes its cell a live sum.",
+                "'table: {exclude_columns: [...]}' writes those columns beside the spreadsheet table, "
+                "outside it, such as a check column. They must be the right-most columns written; the "
+                "table covers the rest.",
                 "'total: subtotal' sums like 'sum' but is written =SUBTOTAL(9,...), which a filtered view "
                 "takes over the shown rows only.",
                 "'at' puts a table's headings at a cell, such as 'A11'. Left out, they go in A1, or "
@@ -970,8 +997,8 @@ def _table_ports(config: Mapping[str, Any]) -> list[str]:
 def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, list[Formula]]:
     """Every formula cell in a workbook, by tab, each checked against the flow's figure.
 
-    A table is found for 'sum_from' by its port; a port written to several tabs, one per value, names
-    no one table, and is refused there.
+    A table is found for 'sum_from' or 'sum_of' by its port; a port written to several tabs, one per
+    value, names no one table, and is refused there.
     """
     placements: list[tuple[Mapping[str, Any], Placement]] = []
     for tab in book.tabs:
@@ -996,12 +1023,13 @@ def _formulas_of(book: Book, frames: Mapping[str, pl.DataFrame]) -> dict[str, li
     cells: dict[str, list[Formula]] = {}
     for spec, placement in placements:
         for rule in spec.get("formulas") or ():
-            source = (rule.get("sum_from") or {}).get("port")
-            if source is not None and counts.get(source, 0) > 1:
-                raise ConfigError(
-                    f"write_excel was given 'sum_from' port {source!r} on tab {placement.sheet!r}, which is written to "
-                    f"{counts[source]} tabs of '{Path(book.path).name}', one per value; name a table written once."
-                )
+            for kind in ("sum_from", "sum_of"):
+                source = (rule.get(kind) or {}).get("port")
+                if source is not None and counts.get(source, 0) > 1:
+                    raise ConfigError(
+                        f"write_excel was given {kind!r} port {source!r} on tab {placement.sheet!r}, which is written to "
+                        f"{counts[source]} tabs of '{Path(book.path).name}', one per value; name a table written once."
+                    )
         cells.setdefault(placement.sheet, []).extend(formula_cells(placement, spec, tables, frames))
     return cells
 
