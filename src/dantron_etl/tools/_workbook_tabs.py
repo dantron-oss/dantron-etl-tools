@@ -14,7 +14,7 @@ from typing import Any, Final
 import polars as pl
 
 from ..authoring import ConfigError, DataError
-from ._workbook_cells import write_tab, write_text
+from ._workbook_cells import GENERAL, write_tab, write_text
 from ._workbook_layout import lay_out_tab
 from ._workbook_place import Placed, cell_at, write_band
 from ._workbook_rules import format_rules
@@ -36,7 +36,10 @@ _LINE_HEIGHT: Final[float] = 15 / 11
 _NOTES_WIDTH: Final[float] = 100
 #: The settings a notes tab may take. Everything else is about a table, and a notes tab has none.
 NOTES_SETTINGS: Final[frozenset[str]] = frozenset(
-    {"port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells", "wrap_paragraphs", "tab_colour", "row_height"}
+    {
+        "port", "sheet", "kind", "allow_empty", "omit_when_empty", "first", "font", "gridlines", "blocks", "cells", "wrap_paragraphs", "tab_colour",
+        "row_height", "template_tab", "clear",
+    }
 )
 
 
@@ -61,18 +64,21 @@ def write_planned_tab(
     names: Mapping[str, str | None],
     frames: Mapping[str, pl.DataFrame],
     styles: Mapping[str, Mapping[str, Any]] = TEXT_STYLES,
+    *,
+    fill: bool = False,
 ) -> None:
     """Write one tab of a planned workbook: notes paragraphs or title rows, fixed cells, and tables.
 
     `tables` are placed already, a notes tab's paragraphs first; `names` holds each table's
     spreadsheet-table name by port; `frames` holds every port, for the header bands; `styles` the
-    named text styles.
+    named text styles. With `fill` the tab is a template's, filled in place: a cell keeps its own
+    number format unless a rule sets one.
     """
     if entry.get("kind") == "notes":
         _write_notes(worksheet, entry, tables[0].frame, styles)
         tables = tables[1:]
     elif entry.get("kind") == "fields":
-        _write_fields(worksheet, entry, tables[0], styles)
+        _write_fields(worksheet, entry, tables[0], styles, fill=fill)
         tables = tables[1:]
     for row, line in enumerate(entry.get("title") or (), start=1):
         apply_style(write_text(worksheet, row, _title_column(line, 1), line["text"]), styles[line.get("style") or "body"])
@@ -86,7 +92,7 @@ def write_planned_tab(
             apply_style(write_text(worksheet, table.start + offset, at, line["text"]), styles[line.get("style") or "body"])
         written = written_columns(spec, frame)
         # Values and number formats first; then layout and styles, which must never change either.
-        write_tab(worksheet, written, format_rules(spec), table.top, table.left, headings=table.heading_rows == 1)
+        write_tab(worksheet, written, format_rules(spec), table.top, table.left, headings=table.heading_rows == 1, fill=fill)
         apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
         lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]))
         style_tab(worksheet, written, frame, spec, table.top, table.left)
@@ -160,7 +166,7 @@ FIELD_VALUES: Final[Mapping[str, str]] = {"text": "text", "number": "numbers", "
 FIELDS_SETTINGS: Final[frozenset[str]] = (NOTES_SETTINGS - {"wrap_paragraphs"}) | {"title", "at", "label_style", "label_width", "value_width"}
 
 
-def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, styles: Mapping[str, Mapping[str, Any]]) -> None:
+def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, styles: Mapping[str, Mapping[str, Any]], *, fill: bool = False) -> None:
     """One label and one value per row: the value from whichever of 'text', 'number', 'date' the row fills."""
     frame = table.frame
     values = [name for name in FIELD_VALUES if name in frame.columns]
@@ -171,12 +177,14 @@ def _write_fields(worksheet: Any, entry: Mapping[str, Any], table: Placed, style
         label = write_text(worksheet, at, table.left, row["label"])
         value_name = next(name for name in values if row[name] is not None)
         value = row[value_name]
+        # Read before the value goes in: openpyxl gives a date cell a format of its own.
+        general = worksheet.cell(row=at, column=table.left + 1).number_format == GENERAL
         cell = write_text(worksheet, at, table.left + 1, value) if value_name == "text" else worksheet.cell(row=at, column=table.left + 1, value=value)
         if font is not None:
             for each in (label, cell):
                 apply_style(each, {"font_name": font.get("name"), "size": font.get("size")})
         apply_style(label, styles[entry.get("label_style") or "body"])
-        code = formats[index] or ("yyyy-mm-dd" if value_name == "date" else None)
+        code = formats[index] or ("yyyy-mm-dd" if value_name == "date" and (not fill or general) else None)
         if code is not None:
             cell.number_format = code
     from openpyxl.utils import get_column_letter

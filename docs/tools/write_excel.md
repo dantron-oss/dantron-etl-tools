@@ -161,12 +161,13 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].lookup.default_text` | string | optional |  | The text where no row matches. |
 | `sheets[].formulas[].count` | object | optional |  | How many rows another table in the workbook has: =ROWS(...). |
 | `sheets[].formulas[].count.port` | string | required |  | The table's port. |
-| `sheets[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
+| `sheets[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total, or for one cell of a template tab the step keeps. |
 | `sheets[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
 | `sheets[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
 | `sheets[].formulas[].refs[].same_column` | boolean | optional |  | The cell is in this table, in the column the formula is in, on the row 'where' picks: a figure from another row of the same column. |
-| `sheets[].formulas[].refs[].where` | object | required |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. |
+| `sheets[].formulas[].refs[].where` | object | optional |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. Needed unless 'template_cell' is given. |
 | `sheets[].formulas[].refs[].column` | string | optional |  | The column of that row. Left out with 'same_column'. |
+| `sheets[].formulas[].refs[].template_cell` | string | optional |  | Instead of a table: one cell of a template tab this step keeps or fills, such as "'Ledger'!L2". The formula reads that cell, and is checked against the figure the template last saved in it. |
 | `sheets[].formulas[].row_total` | object | optional |  | The sum of other columns on the same row, such as a total across quarters; or, with 'port' and 'where', across one row of another table. |
 | `sheets[].formulas[].row_total.port` | string | optional |  | Another table, whose row is added up. |
 | `sheets[].formulas[].row_total.where` | object | optional |  | With 'port': column and value pairs picking its one row. |
@@ -198,6 +199,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].wrap_paragraphs` | boolean | optional |  | On a notes tab: set false to leave each paragraph on one line rather than wrapped and sat at the top of its row. |
 | `sheets[].blank_headings` | array | optional |  | Columns whose heading cell is left empty, such as a column of rates under a label that already says what they are. |
 | `sheets[].blank_headings[]` | string | optional |  | One column. |
+| `sheets[].template_tab` | string | optional | `replace`, `fill` | With 'template', for a tab the template already has: 'replace' (left out) writes the tab afresh in its place; 'fill' keeps the tab, with its own cells, styles, pictures and formulas, and writes the rows into it at 'at'. |
+| `sheets[].clear` | array | optional |  | With 'template_tab: fill': ranges whose values are emptied before the rows are written, their styles kept, such as 'A2:H' (row 2 down to the tab's last used row) or 'J3:K3'. |
+| `sheets[].clear[]` | string | optional |  | One range, such as 'A2:H10', or 'A2:H' to run to the tab's last used row. |
 | `sheets[].at` | string | optional |  | The cell the table's headings start at, such as 'A11'. Left out, A1, or the row under the title rows. |
 | `sheets[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].header_band.port` | string | required |  | The port naming each column's band. |
@@ -335,12 +339,13 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].lookup.default_text` | string | optional |  | The text where no row matches. |
 | `sheets[].blocks[].formulas[].count` | object | optional |  | How many rows another table in the workbook has: =ROWS(...). |
 | `sheets[].blocks[].formulas[].count.port` | string | required |  | The table's port. |
-| `sheets[].blocks[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total. |
+| `sheets[].blocks[].formulas[].refs` | array | optional |  | With 'value': names in the expression that stand for one cell of a table written in this workbook, such as a rate in a parameters table or another tab's total, or for one cell of a template tab the step keeps. |
 | `sheets[].blocks[].formulas[].refs[].name` | string | required |  | The name, written [name] in the value. |
 | `sheets[].blocks[].formulas[].refs[].port` | string | optional |  | The port of the table holding the cell. |
 | `sheets[].blocks[].formulas[].refs[].same_column` | boolean | optional |  | The cell is in this table, in the column the formula is in, on the row 'where' picks: a figure from another row of the same column. |
-| `sheets[].blocks[].formulas[].refs[].where` | object | required |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. |
+| `sheets[].blocks[].formulas[].refs[].where` | object | optional |  | Column and value pairs picking exactly one row of that table, such as {name: fee_rate} or {is_total: true}. Needed unless 'template_cell' is given. |
 | `sheets[].blocks[].formulas[].refs[].column` | string | optional |  | The column of that row. Left out with 'same_column'. |
+| `sheets[].blocks[].formulas[].refs[].template_cell` | string | optional |  | Instead of a table: one cell of a template tab this step keeps or fills, such as "'Ledger'!L2". The formula reads that cell, and is checked against the figure the template last saved in it. |
 | `sheets[].blocks[].formulas[].row_total` | object | optional |  | The sum of other columns on the same row, such as a total across quarters; or, with 'port' and 'where', across one row of another table. |
 | `sheets[].blocks[].formulas[].row_total.port` | string | optional |  | Another table, whose row is added up. |
 | `sheets[].blocks[].formulas[].row_total.where` | object | optional |  | With 'port': column and value pairs picking its one row. |
@@ -380,6 +385,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `pivots.refresh_on_open` | boolean | optional |  | Set true to point each such pivot at the rows written and have the spreadsheet work it out again when it opens the file. Needed whenever a pivot reads a tab this step writes. |
 | `pivots.clear_filters` | boolean | optional |  | Set true to show every item in those pivots, clearing the template's filters, such as a page filter set to one product. |
 | `template_values_only` | boolean | default `false` |  | With 'template': set true to write each formula on a template tab that stays as the result the template last saved, a plain value. |
+| `template_formula_errors` | string | default `refuse` | `refuse`, `keep`, `blank` | With 'template_values_only': what to do with a formula whose saved result is an error, such as #N/A. 'refuse' (left out) stops the run, naming the cell; 'keep' writes the error as the cell's value; 'blank' leaves the cell empty. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each workbook. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
@@ -477,6 +483,14 @@ More on some settings:
 - 'template_values_only: true' writes each formula on a template tab that stays as the result the template last saved, a plain value that every program reads alike. A formula with no saved result, from a template never saved in a spreadsheet, or with an error such as #N/A, is refused, naming the cell.
 - The file already at 'path' is never read. Each run builds the workbook again from the template, or from nothing, so a tab the flow stops writing does not linger.
 - A file already at 'path', or a template tab that a sheet entry names, is refused unless 'overwrite' is true.
+- 'template_tab: fill' fills a template tab in place instead of replacing it: the tab must be in the template, 'clear' empties the values of its ranges and keeps their styles, and the rows are written at 'at'. Every other cell, style, merged range, picture, chart, comment, conditional format, data validation, filter and pivot on the tab stays. It needs no 'overwrite'.
+- A 'clear' range such as 'A2:H' runs to the tab's last used row; 'A2:H10' stops at row 10. Without 'clear', a row of last month's below this month's rows stays on the tab.
+- On a filled tab a written cell keeps the template's style and number format unless a rule sets one. A date written into a cell whose format is General gets the date format. A null empties the cell.
+- A filled tab is refused, naming the cell, where a written cell would land on a template formula outside 'clear', a merged range, a template table or a pivot. A 'table' over a template filter is refused too.
+- The workbook is read and written again, which loses some things a tab can hold: text boxes and shapes, form controls, sparklines and other newer features kept in an extension, pictures in the header or footer, a background picture, switched-off error warnings, and formulas that spill. A tab to fill holding one is refused, naming it. The printer's own settings are not kept; the page setup is.
+- On a filled tab, formulas stay formulas even with 'template_values_only': their saved results came from last run's rows.
+- A 'refs' entry may name a template cell instead of a table: {name: prior, template_cell: "'Ledger'!L2"} makes [prior] read ='Ledger'!$L$2, and the formula is checked against the figure the template last saved there. The cell must be on a tab the step keeps or fills, outside what a fill writes or clears, and hold a plain figure; a formula there is refused unless 'template_values_only' writes it as its figure.
+- 'template_formula_errors' says what 'template_values_only' does with a formula whose saved result is an error: 'refuse' (left out) stops the run, 'keep' writes the error, such as #N/A, as the cell's value, and 'blank' leaves the cell empty. The run's note says how many, on which tabs.
 - A template tab that is replaced keeps its place among the other tabs.
 - The whole template is read into memory and written out again, not copied byte for byte. Pivot tables, charts, named ranges and the values behind a pivot's filter dropdowns come through.
 - One thing is known to be lost: a pivot cache's extension block, where a slicer link and newer formatting options live. A slicer can come back disconnected.
@@ -657,6 +671,42 @@ The template already has a Notes tab. The Figures tab is written into a copy of 
 
 ## Example 3
 
+fill a partner's fixed template tab in place, keeping its own cells
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/partner_pack.xlsx'
+  template: '{scratch}/partner_template.xlsx'
+  sheets:
+  - port: detail
+    sheet: Detail
+    template_tab: fill
+    clear:
+    - A2:H
+```
+
+Rows in:
+
+`detail`
+
+| account | region | amount |
+|---|---|---|
+| 4000 | North | 1234.56 |
+| 1000 | South | -5.5 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/partner_pack.xlsx | written |
+
+The template's Detail tab holds last month's three rows and a rate in I2. 'clear' empties A2:H down to the tab's last used row, so no old row lingers under this month's two. The rows are written under the template's bold headings, and the rate in I1:I2 stays as it was. No 'overwrite' is needed: the tab is meant to be filled.
+
+## Example 4
+
 lay out one tab as a filterable table and another as a title over paragraphs
 
 ```yaml fragment
@@ -712,7 +762,7 @@ Rows out:
 
 The Figures tab becomes a table called 'Figures', with filter dropdowns on bold headings, and each column fits its heading or its longest figure as shown. The Notes tab has one column 100 characters wide, a bold 14-point heading as its title, and wrapped paragraphs. The values and number formats are the same as without these settings.
 
-## Example 4
+## Example 5
 
 a payments tab styled as a finished deliverable, with its total row in bold
 
@@ -774,7 +824,7 @@ Rows out:
 
 The headings are bold on a pale blue fill with a thin border, the period heading yellow instead, stay in view while scrolling, and carry filter dropdowns. Every data cell is boxed with a thin border. The Total row is bold with a line above it, and the negative amount is red. The columns 'is_total' and 'is_negative' only pick those rows, so they are not written: the tab has three columns. The values and formats are as without the styles.
 
-## Example 5
+## Example 6
 
 a statement pack: a cover tab of notes first, a titled statement, one tab per partner
 
@@ -835,7 +885,7 @@ Rows out:
 
 READ ME comes first: a heading and a paragraph, one per row of 'readme'. The Statement tab has two title rows, so its headings are on row 3. 'unmatched' becomes one tab per partner, 'Unmatched Partner A' and 'Unmatched Partner B', each holding that partner's rows without the 'partner' column.
 
-## Example 6
+## Example 7
 
 a journal tab: a label and a rates table at the top right, the lines below, a total under them
 
@@ -906,7 +956,7 @@ Rows out:
 
 The title is in A1 and the label 'Fee rates' in E2, with the rates table under it at E3 showing percentages. The lines start at A6: a band row there puts 'Debit side' over the debit and amount headings, which are on row 7. The totals table follows one blank row under the lines, in their column, with bold headings.
 
-## Example 7
+## Example 8
 
 show how each fee and the total are reached, with formulas a reader can click on
 
@@ -946,7 +996,7 @@ Rows out:
 
 Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead of plain numbers. The flow still works out every fee; the step checks each formula gives the same figure, and saves the figure in the cell too. 'is_line' and 'is_total' only pick rows, so they are not written.
 
-## Example 8
+## Example 9
 
 write one workbook per region, each with the same tab
 
