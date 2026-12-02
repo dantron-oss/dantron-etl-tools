@@ -26,13 +26,22 @@ _DEFAULT_FONT_SIZE: Final[float] = 11
 _GENERAL_NUMBER_LENGTH: Final[int] = 11
 
 
-def lay_out_tab(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], top: int = 1, left: int = 1, table: str | None = None) -> None:
+def lay_out_tab(
+    worksheet: Any,
+    frame: pl.DataFrame,
+    entry: Mapping[str, Any],
+    top: int = 1,
+    left: int = 1,
+    table: str | None = None,
+    labels: Mapping[str, str] | None = None,
+) -> None:
     """Apply a sheet entry's layout settings to a table whose headings are in row `top` from column `left`.
 
     Each step sets a width, an alignment or a table, never a value or a number format.
-    `TestLayoutNeverTouchesAFigure` fails if that stops being true. `table` is the table's name.
+    `TestLayoutNeverTouchesAFigure` fails if that stops being true. `table` is the table's name;
+    `labels` the text a heading cell shows in place of its column's name, which a fitted width measures.
     """
-    _set_widths(worksheet, frame, entry, left)
+    _set_widths(worksheet, frame, entry, left, labels or {})
     _wrap_columns(worksheet, frame, entry.get("wrap") or (), top, left)
     if entry.get("table") is not None:
         _add_table(worksheet, frame, entry, top, left, table)
@@ -50,14 +59,14 @@ def stored_width(characters: float) -> float:
     return math.trunc((characters * 7 + 5) / 7 * 256) / 256
 
 
-def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], left: int) -> None:
+def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], left: int, labels: Mapping[str, str]) -> None:
     """Set each column's width: fitted first if asked for, then any stated width on top.
 
     A column another table on the tab already made wider keeps its width, so every table fits.
     """
     from openpyxl.utils import get_column_letter
 
-    widths = _fitted_widths(frame, entry) if entry.get("fit_widths") else {}
+    widths = _fitted_widths(frame, entry, labels) if entry.get("fit_widths") else {}
     widths.update(resolve_rules(frame.schema, entry.get("widths") or (), "width"))
     for name, width in widths.items():
         letter = get_column_letter(frame.columns.index(name) + left)
@@ -68,11 +77,12 @@ def _set_widths(worksheet: Any, frame: pl.DataFrame, entry: Mapping[str, Any], l
         worksheet.column_dimensions[letter].width = stored
 
 
-def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, float]:
+def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any], labels: Mapping[str, str]) -> dict[str, float]:
     """The width 'fit_widths' gives each column.
 
     A column is as wide as its heading or its longest value as shown, whichever is longer. Then it
-    gets room either side, and it is never wider than the cap: 'fit_max_width', or 60.
+    gets room either side, and it is never wider than the cap: 'fit_max_width', or 60, nor narrower
+    than 'fit_min_width'. A heading label is measured, not the column's name.
 
     The heading is measured at its own font size, so a 14-point heading takes more room than an
     11-point one. On a table, each heading also needs room for its filter button.
@@ -82,13 +92,15 @@ def _fitted_widths(frame: pl.DataFrame, entry: Mapping[str, Any]) -> dict[str, f
     heading_size = (entry.get("header") or {}).get("size") or body_size
     button = _FILTER_BUTTON if entry.get("table") is not None or entry.get("autofilter") else 0
     cap = entry.get("fit_max_width") or _FIT_CAP
+    floor = entry.get("fit_min_width") or 0
 
     blank = set(entry.get("blank_headings") or ())
     widths: dict[str, float] = {}
     for name in frame.columns:
-        heading = 0 if name in blank or entry.get("headings") is False else len(name) * heading_size / _DEFAULT_FONT_SIZE + button
+        text = labels.get(name, name)
+        heading = 0 if name in blank or entry.get("headings") is False else len(text) * heading_size / _DEFAULT_FONT_SIZE + button
         shown = _longest_shown(frame[name], formats[name]) * body_size / _DEFAULT_FONT_SIZE
-        widths[name] = min(max(heading, shown) + _FIT_PADDING, cap)
+        widths[name] = max(min(max(heading, shown) + _FIT_PADDING, cap), floor)
     return widths
 
 

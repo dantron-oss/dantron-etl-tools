@@ -957,6 +957,7 @@ class TestLayoutIsDeclaredAndDocumented:
             "port", "sheet", "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table",
             "header", "font", "freeze", "autofilter", "gridlines", "row_styles", "cell_styles", "omit_when_empty",
             "body", "header_styles", "title", "kind", "first", "sheet_name_from", "at", "header_band", "cells", "blocks", "formulas", "formula_tolerance", "blank_headings", "wrap_paragraphs", "label_style", "label_width", "value_width", "headings", "tab_colour", "row_height",
+            "fit_min_width", "notes_width", "drop_empty_columns", "heading_labels", "heading_labels_from", "orientation",
         }
         for name in ("widths", "fit_widths", "wrap", "table", "header"):
             assert fields[name].required is False, f"{name} is optional: a tab that states nothing is written as before"
@@ -982,8 +983,8 @@ class TestLayoutIsDeclaredAndDocumented:
 
         header = fields["header"]
         assert header.type == "object" and header.fields is not None
-        # A heading takes the same style properties as a row or a cell rule.
-        assert set(header.fields) == set(STYLE_PROPERTIES)
+        # A heading takes the same style properties as a row or a cell rule, and the heading row's height.
+        assert set(header.fields) == {*STYLE_PROPERTIES, "height"}
         assert header.fields["bold"].type == "boolean"
         assert header.fields["size"].type == "number"
         for name in ("row_styles", "cell_styles"):
