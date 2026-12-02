@@ -1,13 +1,16 @@
 """WriteCsv: write one frame to one delimited text file, and pass the same rows on.
 
 UTF-8, line feeds, a header row. A null and empty text are both written as an empty field. An empty
-frame stops the run unless `allow_empty`. A file already at `path` needs `overwrite`.
+frame stops the run unless `allow_empty`. A file already at `path` needs `overwrite`. With
+`file_name_from` it writes one file per value, or, with `file_name_port`, one file named from a port of
+one row. `make_folders` makes a missing folder just before writing.
 
 Why: docs/design/tools.md#write_csv
 """
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Final
 
 import polars as pl
@@ -24,7 +27,7 @@ from ..authoring import (
     scratch_path,
 )
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, opened_for_writing, permissions_field, refuse_owner_only_on_windows
-from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
+from ._files import MAKE_FOLDERS, MAKE_FOLDERS_HELP, make_folders_field, refuse_to_overwrite, require_output_folder, validate_delimiter
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._per_value import (
     CLEAR_MATCHING_FILES,
@@ -32,13 +35,20 @@ from ._per_value import (
     EXCEPT_MATCHING_HELP,
     EXCEPT_MATCHING_NOTE,
     FILE_NAME_FROM,
+    FILE_NAME_PORT,
+    FILE_NAME_PORT_HELP,
+    FILE_NAME_PORT_NOTE,
     check_except_matching,
+    check_file_name_port,
     check_folder,
     check_path,
     clear,
     except_matching_field,
+    file_name_port_field,
+    name_from_port,
     named,
     split,
+    target,
 )
 from ._storage import (
     STORAGE_WRITE_NOTES,
@@ -54,6 +64,7 @@ _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
 _PLAIN_PATH: Final[str] = f"{SCRATCH_TOKEN}/plain.csv"
 _OVERWRITE_PATH: Final[str] = f"{SCRATCH_TOKEN}/overwrite.csv"
 _PER_REGION_PATH: Final[str] = f"{SCRATCH_TOKEN}/report_*.csv"
+_NAMED_BY_PORT_PATH: Final[str] = f"{SCRATCH_TOKEN}/2026-01/ledger_*.csv"
 
 
 class WriteCsv:
@@ -62,8 +73,14 @@ class WriteCsv:
     name = "write_csv"
     description = "Write a table to a CSV file."
     category = "output"
-    input_ports = ("rows",)
+    # Empty: 'rows', and the port 'file_name_port' names, through input_ports_for.
+    input_ports = ()
     output_ports = ("rows", WRITTEN_PORT)
+
+    def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
+        """'rows', then the port 'file_name_port' names, if any. A malformed one is skipped; the config check refuses it."""
+        port = config.get(FILE_NAME_PORT)
+        return ("rows", port) if isinstance(port, str) and port and port != "rows" else ("rows",)
 
     def config_template(self) -> Mapping[str, ConfigField]:
         return {
@@ -104,7 +121,9 @@ class WriteCsv:
                 "out, a matching file this run does not write stops the run.",
                 default=False,
             ),
+            FILE_NAME_PORT: file_name_port_field(),
             EXCEPT_MATCHING: except_matching_field(),
+            MAKE_FOLDERS: make_folders_field(),
             **storage_settings(writes=True),
         }
 
@@ -114,7 +133,7 @@ class WriteCsv:
                 "Use write_csv to deliver a table as a CSV file: a header row, then every row of data. "
                 "The same rows also pass on through `rows`, so the flow can continue after it."
             ),
-            examples=(_plain_write_example(), _overwrite_example(), _one_file_per_report_example()),
+            examples=(_plain_write_example(), _overwrite_example(), _one_file_per_report_example(), _named_by_port_example()),
             notes=(
                 OWNER_ONLY_NOTE,
                 "A file already at 'path' is refused unless 'overwrite' is true. 'overwrite: true' with "
@@ -133,8 +152,9 @@ class WriteCsv:
                 "caused by a failure upstream looks like a quiet month.",
                 "Allowed, an empty table is written as a header-only file, so the delivery is visibly "
                 "empty, not missing.",
-                "The folder must already exist. All checks happen before the file is opened, so a "
-                "refusal leaves no half-written file.",
+                "The folder must already exist, unless make_folders is true: then it, and any folder above "
+                "it, is made after every check has passed, just before the file is opened. All checks "
+                "happen first, so a refusal leaves no half-written file and no new folder.",
                 "file_name_from writes one file per value of a text column, the value taking the place "
                 "of the '*' in 'path': 'out/reports/*.csv' and the value 'Acme_2026-06' give "
                 "'out/reports/Acme_2026-06.csv'. The column names the file and is not written into it.",
@@ -149,6 +169,9 @@ class WriteCsv:
                 "file first. A file this run writes again needs overwrite: true.",
                 EXCEPT_MATCHING_NOTE,
                 "With file_name_from, a table with no rows writes no file, and needs allow_empty.",
+                FILE_NAME_PORT_NOTE,
+                "With file_name_port, 'rows' is written whole, any 'file_name_from' column in it included, "
+                "and a table with no rows, allowed, is a header-only file under that name.",
                 *STORAGE_WRITE_NOTES,
             ),
             field_help={
@@ -160,14 +183,16 @@ class WriteCsv:
                 "set to 'output/regions/*.csv'.",
                 CLEAR_MATCHING_FILES: "Set it when the folder is reused from run to run and a value can "
                 "drop out, such as a region with nothing this week.",
+                FILE_NAME_PORT: FILE_NAME_PORT_HELP,
                 EXCEPT_MATCHING: EXCEPT_MATCHING_HELP,
+                MAKE_FOLDERS: MAKE_FOLDERS_HELP,
                 **storage_field_help(writes=True),
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
-        """Refuse the wrong extension, a bad delimiter, a missing folder, an overwrite not allowed, and
-        owner-only permissions on Windows."""
+        """Refuse the wrong extension, a bad delimiter, a missing folder (unless made), an overwrite not
+        allowed, and owner-only permissions on Windows."""
         refuse_owner_only_on_windows("write_csv", config)
         check_addresses("write_csv", config, ("path",), written=("path",))
         path = config["path"]
@@ -176,9 +201,10 @@ class WriteCsv:
 
         validate_delimiter(config["delimiter"])
 
+        check_file_name_port("write_csv", config, ("rows",))
         check_path("write_csv", path, config.get(FILE_NAME_FROM))
         check_except_matching("write_csv", path, config)
-        require_output_folder("write_csv", path)
+        require_output_folder("write_csv", path, make=bool(config.get(MAKE_FOLDERS)))
         if config.get(FILE_NAME_FROM) is not None:
             return
         if config.get(CLEAR_MATCHING_FILES):
@@ -205,8 +231,7 @@ class WriteCsv:
                 )
         column = config.get(FILE_NAME_FROM)
         if column is not None:
-            files = split("write_csv", frame, column, config["path"], "rows")
-            written = [file for _, file, _ in files]
+            written = [file for _, file, _ in _files(inputs, config)]
             check_folder("write_csv", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES], config)
         elif is_remote(config["path"]):
             refuse_to_overwrite_object("write_csv", config["path"], "overwrite", config["overwrite"], config)
@@ -217,13 +242,21 @@ class WriteCsv:
         if column is None:
             _write_csv(frame, config["path"], config)
             return Ports({"rows": frame, WRITTEN_PORT: receipt([(config["path"], WRITTEN)])})
-        files = split("write_csv", frame, column, config["path"], "rows")
+        files = _files(inputs, config)
         if config[CLEAR_MATCHING_FILES]:
             clear(config["path"], config, "write_csv")
         for value, _, rows in files:
             # Spelled as the step gave it, so an address in storage keeps its '//'.
             _write_csv(rows, named(config["path"], value), config)
         return Ports({"rows": frame, WRITTEN_PORT: receipt([(named(config["path"], value), WRITTEN) for value, _, _ in files])})
+
+
+def _files(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, Path, pl.DataFrame]]:
+    """Each file with file_name_from: its value, its path and its rows. With file_name_port, one file of every row."""
+    value = name_from_port("write_csv", inputs, config)
+    if value is not None:
+        return [(value, target(config["path"], value), inputs["rows"])]
+    return split("write_csv", inputs["rows"], config[FILE_NAME_FROM], config["path"], "rows")
 
 
 def _write_csv(frame: pl.DataFrame, path: str, config: Mapping[str, Any]) -> None:
@@ -307,6 +340,22 @@ def _one_file_per_report_example() -> WorkedExample:
                 ),
             }
         ),
+        check_row_order=True,
+    )
+
+
+def _named_by_port_example() -> WorkedExample:
+    frame = pl.DataFrame({"key": ["r1", "r2"], "amount": [1234.56, -5.5]})
+    period = pl.DataFrame({"period": ["2026-01"], "file": ["2026-01"]})
+    written = _NAMED_BY_PORT_PATH.replace("*", "2026-01")
+    return WorkedExample(
+        scenario="write one file named from a port of one row, into a folder made for it",
+        configuration={"path": _NAMED_BY_PORT_PATH, FILE_NAME_FROM: "file", FILE_NAME_PORT: "period", MAKE_FOLDERS: True},
+        explanation="'period' has one row, so its 'file' column names the one file: ledger_2026-01.csv. The rows "
+        "do not carry that column and are written whole. The folder 2026-01 is not there yet, so make_folders "
+        "makes it just before the file is written.",
+        inputs=Ports({"rows": frame, "period": period}),
+        outputs=Ports({"rows": frame, WRITTEN_PORT: receipt([(written, WRITTEN)])}),
         check_row_order=True,
     )
 

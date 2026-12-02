@@ -19,6 +19,8 @@ Use land_files to keep the files a run uses, such as a spreadsheet someone sent,
 | `manifest` | string | default `manifest.json` |  | The name of the manifest file listing the landed files. Give another name, such as 'files.json', to land beside answers a get_api step landed in the same folder. |
 | `overwrite` | boolean | default `false` |  | Set true to replace a file already at a landed name, and the manifest this step wrote before. Left out, either stops the run. |
 | `allow_empty` | boolean | default `false` |  | Set true to land nothing when 'files' lists no file. Left out, that stops the run. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder 'folder' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
+| `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open the landed files and the manifest. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 | `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
 | `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
@@ -29,6 +31,7 @@ More on some settings:
 - `manifest`: For example 'files.json', when a get_api step lands its answers in the same folder.
 - `overwrite`: Set true while trying a flow out, or a second run is refused for the manifest the first one wrote.
 - `allow_empty`: Set true where no file is a normal outcome, such as an inbox with nothing new.
+- `make_folders`: Set it when the folder above 'folder' may be missing, such as 'landed/2026-01/' on a period's first run.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 - `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
 - `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
@@ -43,6 +46,9 @@ More on some settings:
 - A folder already holding this step's manifest is refused unless overwrite: true. overwrite: true replaces the manifest and any file at a landed name, and removes a file the old manifest listed that this run does not land, so it does not linger.
 - An empty 'files' port stops the run unless allow_empty: true, because an empty landing looks like a quiet month even when a step upstream failed. With it, the manifest lists nothing.
 - A preview never lands: land_files is an output step, so a preview holds it back.
+- The folder is made when the folder it goes in exists. With make_folders: true, every missing folder above it is made too, after every check has passed, just before the first file is copied.
+- permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
+- With permissions: owner_only the folder land_files makes is the owner's alone too. A folder already there keeps its permissions, and so do folders make_folders makes above it; the landed files and the manifest in it are the owner's alone either way. It is refused with an 's3://' folder, where the bucket's policy decides.
 - A source may be an 's3://' address, as list_files gives one, and the folder may be one too.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.

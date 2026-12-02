@@ -150,7 +150,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
 | `sheets[].formulas[].total` | string | optional | `sum`, `weighted_average`, `subtotal` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
 | `sheets[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
-| `sheets[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's, and whose 'where' columns hold the values given. |
 | `sheets[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
 | `sheets[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
 | `sheets[].formulas[].sum_from.match` | array | optional |  | The columns to match, named the same on both tables. |
@@ -159,7 +159,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].sum_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].formulas[].sum_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].formulas[].sum_from.match_other[]` | string | optional |  | One column of the other table. |
-| `sheets[].formulas[].average_from` | object | optional |  | The average of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].formulas[].sum_from.where` | object | optional |  | Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a whole number or true/false. With 'match', or alone for one figure such as a total beside a label. |
+| `sheets[].formulas[].average_from` | object | optional |  | The average of a column of another table in the workbook over its rows whose 'match' columns match this row's, and whose 'where' columns hold the values given. |
 | `sheets[].formulas[].average_from.port` | string | required |  | The port of the other table. |
 | `sheets[].formulas[].average_from.column` | string | required |  | Its column to add up. |
 | `sheets[].formulas[].average_from.match` | array | optional |  | The columns to match, named the same on both tables. |
@@ -168,7 +169,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
-| `sheets[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns: =COUNTIFS(...). |
+| `sheets[].formulas[].average_from.where` | object | optional |  | Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a whole number or true/false. With 'match', or alone for one figure such as a total beside a label. |
+| `sheets[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns and hold the values 'where' gives: =COUNTIFS(...). |
 | `sheets[].formulas[].count_from.port` | string | required |  | The port of the other table. |
 | `sheets[].formulas[].count_from.match` | array | optional |  | The columns to match, named the same on both tables. |
 | `sheets[].formulas[].count_from.match[]` | string | optional |  | One column to match. |
@@ -176,6 +178,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].count_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].formulas[].count_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].formulas[].count_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].formulas[].count_from.where` | object | optional |  | Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a whole number or true/false. With 'match', or alone for one figure such as a total beside a label. |
 | `sheets[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
 | `sheets[].formulas[].lookup.port` | string | required |  | The other table's port. |
 | `sheets[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
@@ -216,9 +219,15 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].formulas[].terms.rates.name` | string | required |  | Its column of rate names. |
 | `sheets[].formulas[].terms.rates.value` | string | required |  | Its column of rates. |
 | `sheets[].formulas[].terms.negate_when` | string | optional |  | A true/false column of this table: where it is true the whole sum is negated, =ROUND(-(...),2). It is not written. |
-| `sheets[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading. |
+| `sheets[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading and, with 'match', whose key columns equal the cell's row. |
 | `sheets[].formulas[].across.port` | string | required |  | The other table's port. |
 | `sheets[].formulas[].across.heading_match` | string | required |  | Its column matched against each column heading. |
+| `sheets[].formulas[].across.match` | array | optional |  | Columns matched on the row too, named the same on both tables, such as [partner]: each cell then takes only the rows of its own row's partner. |
+| `sheets[].formulas[].across.match[]` | string | optional |  | One column to match. |
+| `sheets[].formulas[].across.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].formulas[].across.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].formulas[].across.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this'. |
+| `sheets[].formulas[].across.match_other[]` | string | optional |  | One column of the other table. |
 | `sheets[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
 | `sheets[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
 | `sheets[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
@@ -369,7 +378,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].value` | string | optional |  | A formula over the same row, in the expression language, such as 'round([gross] * [rate], 2)'. |
 | `sheets[].blocks[].formulas[].total` | string | optional | `sum`, `weighted_average`, `subtotal` | 'sum' or 'weighted_average' of the column over the rows above, back to the previous row where 'when' is true. |
 | `sheets[].blocks[].formulas[].weight` | string | optional |  | With 'total: weighted_average': the column of weights. |
-| `sheets[].blocks[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].blocks[].formulas[].sum_from` | object | optional |  | The sum of a column of another table in the workbook over its rows whose 'match' columns match this row's, and whose 'where' columns hold the values given. |
 | `sheets[].blocks[].formulas[].sum_from.port` | string | required |  | The port of the other table. |
 | `sheets[].blocks[].formulas[].sum_from.column` | string | required |  | Its column to add up. |
 | `sheets[].blocks[].formulas[].sum_from.match` | array | optional |  | The columns to match, named the same on both tables. |
@@ -378,7 +387,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].sum_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].blocks[].formulas[].sum_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].blocks[].formulas[].sum_from.match_other[]` | string | optional |  | One column of the other table. |
-| `sheets[].blocks[].formulas[].average_from` | object | optional |  | The average of a column of another table in the workbook over its rows whose 'match' columns match this row's. |
+| `sheets[].blocks[].formulas[].sum_from.where` | object | optional |  | Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a whole number or true/false. With 'match', or alone for one figure such as a total beside a label. |
+| `sheets[].blocks[].formulas[].average_from` | object | optional |  | The average of a column of another table in the workbook over its rows whose 'match' columns match this row's, and whose 'where' columns hold the values given. |
 | `sheets[].blocks[].formulas[].average_from.port` | string | required |  | The port of the other table. |
 | `sheets[].blocks[].formulas[].average_from.column` | string | required |  | Its column to add up. |
 | `sheets[].blocks[].formulas[].average_from.match` | array | optional |  | The columns to match, named the same on both tables. |
@@ -387,7 +397,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].average_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].blocks[].formulas[].average_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].blocks[].formulas[].average_from.match_other[]` | string | optional |  | One column of the other table. |
-| `sheets[].blocks[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns: =COUNTIFS(...). |
+| `sheets[].blocks[].formulas[].average_from.where` | object | optional |  | Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a whole number or true/false. With 'match', or alone for one figure such as a total beside a label. |
+| `sheets[].blocks[].formulas[].count_from` | object | optional |  | How many rows of another table in the workbook match this row's 'match' columns and hold the values 'where' gives: =COUNTIFS(...). |
 | `sheets[].blocks[].formulas[].count_from.port` | string | required |  | The port of the other table. |
 | `sheets[].blocks[].formulas[].count_from.match` | array | optional |  | The columns to match, named the same on both tables. |
 | `sheets[].blocks[].formulas[].count_from.match[]` | string | optional |  | One column to match. |
@@ -395,6 +406,7 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].count_from.match_this[]` | string | optional |  | One column of this table. |
 | `sheets[].blocks[].formulas[].count_from.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this', such as ['Debit'] for this table's ['account']. |
 | `sheets[].blocks[].formulas[].count_from.match_other[]` | string | optional |  | One column of the other table. |
+| `sheets[].blocks[].formulas[].count_from.where` | object | optional |  | Column and value pairs every row counted must hold, such as {partner: Partner A}: text, a whole number or true/false. With 'match', or alone for one figure such as a total beside a label. |
 | `sheets[].blocks[].formulas[].lookup` | object | optional |  | A column of the one row of another table whose key equals this row's, text or numbers: =IFNA(INDEX(...,MATCH(...,0)),default). |
 | `sheets[].blocks[].formulas[].lookup.port` | string | required |  | The other table's port. |
 | `sheets[].blocks[].formulas[].lookup.match` | string | optional |  | The key column, named the same on both tables. |
@@ -435,9 +447,15 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].formulas[].terms.rates.name` | string | required |  | Its column of rate names. |
 | `sheets[].blocks[].formulas[].terms.rates.value` | string | required |  | Its column of rates. |
 | `sheets[].blocks[].formulas[].terms.negate_when` | string | optional |  | A true/false column of this table: where it is true the whole sum is negated, =ROUND(-(...),2). It is not written. |
-| `sheets[].blocks[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading. |
+| `sheets[].blocks[].formulas[].across` | object | optional |  | For a table whose columns are periods: each cell adds up, or weights, a column of another table over its rows whose 'heading_match' equals the cell's column heading and, with 'match', whose key columns equal the cell's row. |
 | `sheets[].blocks[].formulas[].across.port` | string | required |  | The other table's port. |
 | `sheets[].blocks[].formulas[].across.heading_match` | string | required |  | Its column matched against each column heading. |
+| `sheets[].blocks[].formulas[].across.match` | array | optional |  | Columns matched on the row too, named the same on both tables, such as [partner]: each cell then takes only the rows of its own row's partner. |
+| `sheets[].blocks[].formulas[].across.match[]` | string | optional |  | One column to match. |
+| `sheets[].blocks[].formulas[].across.match_this` | array | optional |  | Instead of 'match': this table's columns, matched in order with 'match_other'. |
+| `sheets[].blocks[].formulas[].across.match_this[]` | string | optional |  | One column of this table. |
+| `sheets[].blocks[].formulas[].across.match_other` | array | optional |  | The other table's columns, matched in order with 'match_this'. |
+| `sheets[].blocks[].formulas[].across.match_other[]` | string | optional |  | One column of the other table. |
 | `sheets[].blocks[].formulas[].across.sum` | string | optional |  | Its column to add up, the same on every row. |
 | `sheets[].blocks[].formulas[].across.sum_from` | string | optional |  | Instead of 'sum': this table's column naming, row by row, the column to add up. A row where it is empty keeps its plain value. It is not written. |
 | `sheets[].blocks[].formulas[].across.weight` | string | optional |  | Its column of weights: the cell is the weighted average, SUMPRODUCT over SUMIFS. |
@@ -491,7 +509,9 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each workbook. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
-| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it. Left out, one workbook. |
+| `file_name_from` | string | optional |  | Write one workbook per value of this column: each value takes the place of the '*' in 'path'. Every sheet entry's port must carry it, unless 'file_name_port' names the one port to read it from. Left out, one workbook. |
+| `file_name_port` | string | optional |  | With 'file_name_from': a port of exactly one row whose 'file_name_from' column names the one file this step writes. The other ports need not carry the column. Left out, the column is read from the rows written, one file per value. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder 'path' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
 | `text_styles` | object | optional |  | Changes to the named text styles of title rows, notes and labels, for this workbook: such as {note: {font_colour: '#404040'}, h2: {size: 11}}. |
 | `text_styles.h1` | object | optional |  | Changes to h1. |
 | `text_styles.h1.bold` | boolean | optional |  | Bold text. |
@@ -587,8 +607,10 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 
 More on some settings:
 
-- `path`: For example 'output/monthly_report.xlsx'. The folder must already exist.
+- `path`: For example 'output/monthly_report.xlsx'. The folder must already exist, unless make_folders is true.
 - `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
+- `file_name_port`: Set it to name one file after a value the rows do not carry, such as path 'out/ledger_*.csv' with file_name_from 'file_name' and file_name_port 'period', a port of one row.
+- `make_folders`: Set it when the folder changes from run to run, such as 'out/2026-01/', so no script has to make it first.
 - `sheets`: For example {port: summary, sheet: Summary}. Each port named here becomes an input of this step.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `template`: For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. It is never written to, so the same template works again next run.
@@ -694,6 +716,8 @@ More on some settings:
 - 'row_total' adds up other columns of the same row: =SUM(B9:E9) when they sit side by side, each listed otherwise.
 - 'terms' builds a journal line from a port of terms, one row per term, tied to the line by 'match': each term adds up a column ('sum') of the one table on a tab ('tab') over the rows its 'criteria' columns pick, times its 'coef', and times a rate cell when 'rate' names one in 'rates'. The line is the sum: =ROUND(SUMIFS(...)-SUMIFS(...)*'Journal'!$H$4,2). 'negate_when' negates the whole sum on rows where it is true. The terms port is not split by file_name_from.
 - 'across' fills a table whose columns are periods: each cell adds up a column of another table over its rows whose 'heading_match' equals the cell's column heading, ignoring capitals; with 'weight' it is the weighted average. 'sum' names the column to add up; 'sum_from' names, row by row, a column of this table holding it, and a row where that is empty keeps its plain value.
+- 'across' with 'match' also matches the row: {port: lines, heading_match: month, sum: amount, match: [partner]} makes each cell =SUMIFS('Data'!$C$2:$C$99,'Data'!$B$2:$B$99,D$4,'Data'!$A$2:$A$99,$A5), the partner from its row and the month from its heading. It takes 'match_this' and 'match_other', and matches and escapes keys, as 'sum_from' does. With 'weight' both halves of the weighted average take the keys.
+- 'where' on 'sum_from', 'average_from' or 'count_from' adds fixed criteria: {port: lines, column: amount, where: {partner: Partner A}} is =SUMIFS('Data'!$M$2:$M$99,'Data'!$A$2:$A$99,"Partner A"). Give it with 'match', or alone for one figure such as a total beside a label. A value is text, a whole number or true/false, matched against a column of that type; text matches ignoring capitals, and * ? ~ or a leading < > = match only themselves.
 - A weighted 'across' cell whose weights add up to 0 is refused, since it would divide by zero. With 'zero_weight: blank' it is written =IF(<sum of weights>=0,"",<weighted average>) and shows blank, and the flow's figure there must be empty: a figure there is refused. A cell whose weights add up to more than 0 is written as without it.
 - A 'formats' rule with 'when' holds only on the rows that column picks and beats a rule without one: whole numbers on a count row, percentages on a rate row.
 - A column that only steers a formula ('negate_when', 'sum_from') is not written.
@@ -726,6 +750,9 @@ More on some settings:
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A workbook this run writes again needs overwrite: true. A spreadsheet's lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.
 - except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
 - With file_name_from, a port with no rows writes no workbook, and needs allow_empty on its sheet entry.
+- file_name_port names a port holding exactly one row, such as a period's one row; its 'file_name_from' column names the one file the step writes, in place of the '*' in 'path'. The other ports are written whole and need not carry that column. Zero rows or several are refused before anything is written. The name is checked as each name of file_name_from is, and the folder too: except_matching, clear_matching_files, a matching file this run does not write, and overwrite.
+- With file_name_port, every tab is written whole into the one workbook. The naming port may be a sheet entry's port too, written without the naming column, or a port read only for the name.
+- The folder of 'path' must already exist, unless make_folders is true: then it is made after every check has passed, just before the workbook is saved.
 - 'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The columns to its right move left. A rule names a type, such as {type: Float64} for every quarter column, or one column. On a table with no rows every listed column holds nothing.
 - Where a column is left out, the width, format, style, wrap and label rules about it do nothing in that file, and a formula rule filling it is skipped there. A formula or ref that reads it is refused before any file is written, naming the file, the tab and the column. A table left with no column is refused.
 - 'hidden_columns' lists written columns to hide, such as [account_key], on a sheet entry or a block. Each hidden column is still written, keeps its width, and a reader can show it again. A name the table does not write is refused, rows or none. A column 'drop_empty_columns' leaves out of a file is not there to hide. A hidden column is hidden down the whole tab, so another table writing into that column without hiding it there is refused, naming both. Refused on a turned table.
@@ -1216,6 +1243,73 @@ The invoices become a table over A1:C3. 'ref_length' is written beside it in col
 
 ## Example 10
 
+a grid of each partner's monthly amounts, every cell a SUMIFS over the lines, and one partner's total beside a label
+
+```yaml fragment
+tool: write_excel
+config:
+  path: '{scratch}/quarters.xlsx'
+  sheets:
+  - port: grid
+    sheet: Grid
+    formulas:
+    - columns:
+      - 2026-01
+      - 2026-02
+      across:
+        port: lines
+        heading_match: month
+        sum: amount
+        match:
+        - partner
+  - port: totals
+    sheet: Totals
+    formulas:
+    - column: amount
+      sum_from:
+        port: lines
+        column: amount
+        where:
+          partner: Partner A
+  - port: lines
+    sheet: Lines
+```
+
+Rows in:
+
+`grid`
+
+| partner | 2026-01 | 2026-02 |
+|---|---|---|
+| Partner A | 1234.56 | 10.0 |
+| Partner B | 40.0 | 0.0 |
+
+`totals`
+
+| label | amount |
+|---|---|
+| Partner A | 1244.56 |
+
+`lines`
+
+| partner | month | amount |
+|---|---|---|
+| Partner A | 2026-01 | 1234.56 |
+| Partner B | 2026-01 | 40.0 |
+| Partner A | 2026-02 | 10.0 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/quarters.xlsx | written |
+
+Each grid cell adds up the lines of its row's partner in its column's month: B2 is =SUMIFS('Lines'!$C$2:$C$4,'Lines'!$B$2:$B$4,B$1,'Lines'!$A$2:$A$4,$A2), so it can be filled across and down. Partner B has no line in 2026-02, so that cell gives 0. The total beside the label 'Partner A' has no partner column on its row, so 'where' names the partner: =SUMIFS('Lines'!$C$2:$C$4,'Lines'!$A$2:$A$4,"Partner A"). Each formula is checked against the flow's figure.
+
+## Example 11
+
 write one workbook per region, each with the same tab
 
 ```yaml fragment
@@ -1252,7 +1346,7 @@ Rows out:
 
 Two regions give two workbooks, sales_North.xlsx and sales_South.xlsx, each with one tab named Sales holding that region's rows in the order they came. The 'region' column names the file and is not written into it.
 
-## Example 11
+## Example 12
 
 one tab per partner of a quarter grid, each showing only the quarters it has figures for, under labels
 
@@ -1293,7 +1387,7 @@ Rows out:
 
 Each partner gets its own tab, 'Grid Partner A' and 'Grid Partner B'. 'drop_empty_columns' reaches every decimal column, and a quarter column empty on all of a partner's rows is left out of that partner's tab only. Partner A has figures in both quarters, so its tab is headed Line, Apr-Jun 2026 and 2026-Q3. Partner B has 2026-Q3 only, so its tab is headed Line and 2026-Q3, in A and B; the label for 2026-Q2 has no column to sit over there and is not written. The columns keep their names for every other setting: a rule about 'line' still reaches the column headed Line.
 
-## Example 12
+## Example 13
 
 one workbook per partner, its fee table two blank columns right of its quarter grid, however wide the grid is
 
@@ -1352,7 +1446,7 @@ Rows out:
 
 Partner A's grid has figures for one quarter, so it is 'line' and 2026-Q2, in A and B, and its fee table starts in E, after two blank columns, with its headings in row 2 beside the grid's and its title 'Fees' in E1. Partner B's grid has two quarters, A to C, so its fee table starts in F. Only Partner B has adjustments: in Partner A's workbook that block is left out, and in Partner B's it sits one blank row under the fee table, in its column.
 
-## Example 13
+## Example 14
 
 payments laid across the tab, one payment per column, with a date row, a quarter row and an amount row
 
@@ -1394,7 +1488,7 @@ Rows out:
 
 The table is turned: the column names go down column B from B2, in bold, and each payment takes the next column along, so the dates are in C2 and D2, the quarters in C3 and D3 and the amounts in C4 and D4, shown as money. The amount row's heading reads 'Amount paid'. A third payment would take E.
 
-## Example 14
+## Example 15
 
 write a long ledger a slice of rows at a time, carrying rows past a tab's limit on to new tabs
 
@@ -1437,7 +1531,7 @@ Rows out:
 
 The rows are written a slice at a time, so a ledger of a million rows does not fill the memory. The tab looks just as it would without 'streaming'. Rows past the most a tab holds would go on to 'Ledger 2', 'Ledger 3' and so on, each with the headings again; these three rows fit on one tab.
 
-## Example 15
+## Example 16
 
 stream one long tab of a pack, beside a cover tab built as usual
 

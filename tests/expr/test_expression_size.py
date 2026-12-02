@@ -1023,7 +1023,7 @@ class TestTheSizeGuard:
             "abs": "abs([b])", "add_days": "add_days([d], [i])", "add_months": "add_months([t], [i])", "ceil": "ceil([b])",
             "coalesce": "coalesce([a], [b])", "concat": "concat([s], [s])", "contains": "contains([s], 'x')", "day": "day([t])",
             "day_of_week": "day_of_week([t])", "days_between": "days_between([t], [t], 'elapsed')", "ends_with": "ends_with([s], 'x')",
-            "fill": "fill('{a}{b}', 'a', [s], 'b', [s])", "floor": "floor([b])", "format_number": "format_number([b], 2, ',', '.')",
+            "fill": "fill('{a}{b}', 'a', [s], 'b', [s])", "floor": "floor([b])", "format_date": "format_date([t], '%Y%m%d %H')", "format_number": "format_number([b], 2, ',', '.')",
             "greatest": "greatest([a], [b])", "least": "least([a], [b])", "left": "left([s], 3)", "len": "len([s])", "lower": "lower([s])",
             "make_date": "make_date([i], [i], [i])", "mod": "mod([a], [b])", "month": "month([t])", "month_end": "month_end([t])",
             "month_start": "month_start([t])", "months_between": "months_between([t], [t], 'inclusive')", "nullif": "nullif([a], [b])",

@@ -4,7 +4,7 @@
 
 *output tool.* Put the files a run wrote into one deliverable folder and zip, checked, never replacing one already sent.
 
-Use package_files to put a run's deliverables into one folder, ready to send: each file copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its 'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', and 'must_contain', text its name must hold. Wire the 'written' receipts of the steps that wrote the files into it, joined with union, so this step runs after them. A row with no 'path' and a 'folder' makes that folder in the bundle, empty.
+Use package_files to put a run's deliverables into one folder, ready to send: each file copied in, a README.txt, and a zip. The 'files' port lists them, one row per file: its 'path', and optionally the 'folder' inside the bundle it goes in, a new 'name', 'must_contain', text its name must hold, and 'must_match', a pattern its name must match. Wire the 'written' receipts of the steps that wrote the files into it, joined with union, so this step runs after them. A row with no 'path' and a 'folder' makes that folder in the bundle, empty. To name the bundle from data, write 'folder' with a '*', such as 'out/bundles/*', and name a column of the 'folder_name' port in folder_name_from.
 
 ## Ports
 
@@ -16,7 +16,9 @@ Use package_files to put a run's deliverables into one folder, ready to send: ea
 
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
-| `folder` | string | required |  | The folder to make, such as 'out/bundles/Monthly_2026-11'. Its parent must exist. |
+| `folder` | string | required |  | The folder to make, such as 'out/bundles/Monthly_2026-11'. Its parent must exist, unless make_folders is true. With folder_name_from, a '*' in its name, such as 'out/bundles/*', stands for the name. |
+| `folder_name_from` | string | optional |  | The column on the 'folder_name' port whose one value takes the place of the '*' in 'folder', such as a name made from the report date. The port must hold exactly one row. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder, and the folders above it, when it is not there. It is made only once every check has passed. |
 | `on_existing` | string | default `refuse` | `refuse`, `new_version` | When the folder is already there: 'refuse' stops the run; 'new_version' makes '<folder>_v2', '_v3' and so on. A bundle already there is never replaced. |
 | `readme` | boolean | default `false` |  | Set true to write README.txt from the 'readme' port's 'text' column, one line per row. |
 | `zip` | boolean | default `false` |  | Set true to also write '<folder>.zip' holding the folder's files, checked by reading it back. |
@@ -27,11 +29,15 @@ More on some settings:
 
 - `folder`: Put the period in the name, such as 'out/bundles/Monthly_${rules.period}', so each run makes its own.
 - `readme`: The 'readme' port has a 'text' column. Build the lines in the flow.
+- `folder_name_from`: Build the one row in the flow, such as a formula giving concat('Bundle_', format_date([report_date], '%Y%m%d')), or a case_when choosing the name.
 
 ## Notes
 
 - package_files works on this computer only, for now. A 'folder' or a file on the 'files' port that is an address in storage, such as 's3://bucket/key', is refused. Package the files locally, then write the zip where it is needed.
-- Every file is checked before anything is copied: it is there and is a file; a workbook, document or zip opens as one; a PDF starts and ends as one; its name holds its 'must_contain' text, which catches a file left from another period; and no two files land on one name, capitals ignored.
+- Every file is checked before anything is copied: it is there and is a file; a workbook, document or zip opens as one; a PDF starts and ends as one; its name holds its 'must_contain' text, which catches a file left from another period; it matches its 'must_match' pattern; and no two files land on one name, capitals ignored.
+- 'must_contain' is text the file's name must hold, and 'must_match' a regular expression the name must match somewhere in it, such as 'November|Nov|2026-11|202611'. Both compare capitals exactly; write (?i) at the start of a pattern to ignore them. A row may have both, and then both must hold. Every pattern is checked before anything is copied.
+- folder_name_from names the bundle from data: 'folder' holds one '*', in the folder's own name, such as 'out/bundles/Bundle_*', and the one row of the 'folder_name' port gives the text for it. No row or several rows stop the run. The text must be safe as a name on any computer: no '/', '..', characters Windows refuses, device names such as CON, or a full stop or space at the end. A '*' without folder_name_from is refused, and so is the setting without a '*'.
+- make_folders: true makes the folder that 'folder' goes in, and the folders above it, when they are not there. They are made only after every check has passed, so a refused step leaves no folder behind. Left out, the folder 'folder' goes in must exist.
 - A row whose 'status' is 'skipped' or 'removed', as a writer's receipt says of a file it did not write, is left out.
 - A bundle already there is never replaced. on_existing: new_version makes the next free '<folder>_v2', '_v3' and so on instead of stopping.
 - The folder is built beside its place and moved there in one step, so a refusal or a failure leaves no half-built bundle.
@@ -40,7 +46,7 @@ More on some settings:
 - permissions: owner_only is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - An empty 'files' port stops the run unless allow_empty: true, because an empty bundle looks like a quiet month even when a step upstream failed. Rows that only make a folder do not count as files here.
 - A row whose 'path' is empty and whose 'folder' is set makes that folder in the bundle, with nothing in it, so a README can say a section is empty this month. Its 'bundled' row has no source, the folder with '/' at the end, 0 bytes and no checksum, and the zip holds it as a folder. A row with neither 'path' nor 'folder' is refused.
-- A folder made empty must stay empty: a file, or another folder, placed inside it is refused, and so is the same folder twice. Such a row may not have a 'name' or a 'must_contain', which describe a file. Its 'status' may be empty; 'skipped' leaves it out.
+- A folder made empty must stay empty: a file, or another folder, placed inside it is refused, and so is the same folder twice. Such a row may not have a 'name', a 'must_contain' or a 'must_match', which describe a file. Its 'status' may be empty; 'skipped' leaves it out.
 
 ## Example 1
 
@@ -119,6 +125,44 @@ Rows out:
 | null | README.txt | 50 | 51d8f68cb37640c82da221631760fd2c1fc268572a844b3386a693e6b6f89ead |
 
 The second row has no 'path', so it makes the folder 'Late notices' with nothing in it, and the README says why. Its 'bundled' row has no source, 0 bytes and no checksum.
+
+## Example 3
+
+name the bundle from the report date, in a folder made for it
+
+```yaml fragment
+tool: package_files
+config:
+  folder: '{scratch}/bundles/Bundle_*'
+  folder_name_from: name
+  make_folders: true
+```
+
+Rows in:
+
+`files`
+
+| path | must_match |
+|---|---|
+| {scratch}/payments_2026-11.csv | 2026-11\|202611\|Nov |
+| {scratch}/summary_2026-11.csv | 2026-11\|202611\|Nov |
+
+`folder_name`
+
+| name |
+|---|
+| 20261130 |
+
+Rows out:
+
+`bundled`
+
+| source | bundled | bytes | sha256 |
+|---|---|---|---|
+| {scratch}/payments_2026-11.csv | payments_2026-11.csv | 20 | 1df0428f1c4193c2da6e03440a9c1fdf2457bbd46d0725e6cdc1e2c1f95091a6 |
+| {scratch}/summary_2026-11.csv | summary_2026-11.csv | 9 | f0f7e93557acee1d457f68b4c7fd7d3d9379b32efd7e294b546e16f83c6ae0b4 |
+
+The one row of 'folder_name' gives '20261130', so the bundle is 'bundles/Bundle_20261130', and make_folders makes 'bundles' first. A step before this one would build the name, such as format_date([report_date], '%Y%m%d'). Each file's name matches its 'must_match' pattern, so neither is a file from another month.
 
 ---
 

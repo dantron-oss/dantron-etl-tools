@@ -17,12 +17,14 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | setting | type | required or default | allowed values | what it is |
 |---|---|---|---|---|
 | `path` | string | required |  | The PDF to write, ending in .pdf. With 'file_name_from', a '*' in the name stands for each value. |
-| `file_name_from` | string | optional |  | Write one PDF per value of this column. Every port must carry it. Left out, one PDF. |
+| `file_name_from` | string | optional |  | Write one PDF per value of this column. Every port must carry it, unless 'file_name_port' names the one port to read it from. Left out, one PDF. |
+| `file_name_port` | string | optional |  | With 'file_name_from': a port of exactly one row whose 'file_name_from' column names the one file this step writes. The other ports need not carry the column. Left out, the column is read from the rows written, one file per value. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. |
 | `except_matching` | array | optional |  | With 'file_name_from': file names that fit 'path' but are not this step's, such as ['report_*_backup.xlsx']. They are never counted as left over and never removed. Left out, every file that fits 'path' is this step's. |
 | `except_matching[]` | string | optional |  | A file name, with at most one '*'. |
 | `allow_empty` | boolean | default `false` |  | With 'file_name_from': when there are no rows, so no documents, write no PDF and hand on one 'skipped' row instead of stopping the run. |
 | `overwrite` | boolean | default `false` |  | Set true to replace a file already there. |
+| `make_folders` | boolean | default `false` |  | Set true to make the folder 'path' goes in, and any folder above it, when it is missing. It is made only after every check has passed, just before the first file is written. Left out, a missing folder stops the run. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each PDF. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
 | `page_size` | string | default `letter` | `letter`, `a4` | 'letter' or 'a4'. |
 | `orientation` | string | default `portrait` | `portrait`, `landscape` | 'portrait' or 'landscape'. |
@@ -113,6 +115,8 @@ More on some settings:
 - `path`: For example 'out/invoices/*.pdf' with file_name_from: invoice_file.
 - `logo`: For example 'config/assets/logo.png'.
 - `except_matching`: Set it when another step, or a person, keeps files in the same folder whose names fit 'path', such as backups: path 'out/report_*.xlsx' with except_matching ['report_*_backup.xlsx'].
+- `file_name_port`: Set it to name one file after a value the rows do not carry, such as path 'out/ledger_*.csv' with file_name_from 'file_name' and file_name_port 'period', a port of one row.
+- `make_folders`: Set it when the folder changes from run to run, such as 'out/2026-01/', so no script has to make it first.
 - `logo_width`: For example 1.5, with 'logo_height' left out to keep the picture's shape.
 - `allow_empty`: Set it when a month may have no documents, such as no partner owed a statement.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
@@ -144,6 +148,9 @@ More on some settings:
 - Every document is drawn and checked before any file is written, and the same rows always give the same file, byte for byte.
 - With 'file_name_from' the rules of write_csv and write_excel apply: each value must be a safe file name, and a matching file this run does not write stops the run unless clear_matching_files is true.
 - except_matching lists file names in the folder that fit 'path' but belong to someone else, such as ['report_*_backup.xlsx'] beside 'out/report_*.xlsx'. They are never counted as left over and never removed by clear_matching_files. A value that would give such a name is refused before anything is written. Each entry is a file name with no folder and at most one '*', compared ignoring capitals.
+- file_name_port names a port holding exactly one row, such as a period's one row; its 'file_name_from' column names the one file the step writes, in place of the '*' in 'path'. The other ports are written whole and need not carry that column. Zero rows or several are refused before anything is written. The name is checked as each name of file_name_from is, and the folder too: except_matching, clear_matching_files, a matching file this run does not write, and overwrite.
+- With 'file_name_port' every port is drawn whole into the one document, the naming port excepted: it gives the name only, and is a port of its own.
+- The folder of 'path' must already exist, unless 'make_folders' is true: then it is made after every check has passed, just before the PDF is written.
 - With 'file_name_from' and no rows at all there is no document to write, and the run stops, unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and 'written' has one row: the configured path, with status 'skipped'.
 - Without 'file_name_from', 'allow_empty: true' writes no PDF when every port has no rows. A PDF left at 'path' by last run is removed (it needs 'overwrite'), so it cannot stand in for this run's, and 'written' says 'removed'; with none there, 'skipped'.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
