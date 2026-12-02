@@ -113,7 +113,16 @@ from ._workbook_fill import (
 from ._receipts import REMOVED, SKIPPED, WRITTEN, WRITTEN_PORT, receipt
 from ._workbook_pivots import check_pivots, pivot_sources, pivots_field, point_pivots
 from ._workbook_formulas import Formula, Placement, formula_cells, formula_fields, validate_formula_columns, validate_formula_rules
+from ._workbook_formulas import _per_column as per_column_rules
 from ._workbook_place import MAX_COLUMNS, block_spec, place_tables, refuse_overlaps, validate_band, validate_placement, with_placement
+from ._workbook_date_headings import (
+    DATE_HEADINGS,
+    DATE_HEADINGS_NOTES,
+    date_headings_field,
+    refuse_date_headings_under_pivots,
+    validate_date_heading_columns,
+    validate_date_headings,
+)
 from ._workbook_columns import (
     column_fields,
     is_turned,
@@ -463,6 +472,7 @@ class WriteExcel:
                             description="Set true to give each blank heading cell the heading row's look (bold, border, "
                             "fill, alignment), so a boxed heading row has no gap. Left out, a blank heading is a bare cell.",
                         ),
+                        DATE_HEADINGS: date_headings_field(),
                         **fill_fields(),
                     }, tuple(TEXT_STYLES)),
                 ),
@@ -866,7 +876,8 @@ class WriteExcel:
                 "its run of neighbouring columns, in a row above the headings, which move down one. "
                 "The band port is not split by file_name_from.",
                 "Two things that would take the same cell (title rows, fixed cells, tables and their "
-                "bands) are refused before anything is written, naming both. Where two tables share "
+                "bands) are refused before anything is written, naming both. A tab's title row takes only "
+                "the cell it is written in, so a block and its title may sit beside it. Where two tables share "
                 "a column, the column takes the wider width.",
                 "file_name_from writes one workbook per value of a text column, such as one per "
                 "region, the value taking the place of the '*' in 'path': 'out/*.xlsx' and the value "
@@ -911,6 +922,7 @@ class WriteExcel:
                 "A label for a column that is not written, or two labels for one column, are refused. Two "
                 "columns may show the same label, but not with 'table', which needs headings that differ. A "
                 "column an 'across' formula fills is matched by its heading cell, so it cannot be relabelled.",
+                *DATE_HEADINGS_NOTES,
                 "'columns_after_previous' puts a block's headings in the same row as the table before it, that "
                 "many blank columns right of its last column, so a grid that is wider in one workbook pushes the "
                 "block further right there. A block takes exactly one of 'at', 'gap_after_previous' and "
@@ -1058,6 +1070,7 @@ class WriteExcel:
                     validate_style("(the whole workbook)", f"the text style {name!r}", change)
                 validate_row_height(f"the text style {name!r}", change.get("row_height"))
         for spec in _table_specs(config):
+            validate_date_headings(spec)
             blank = spec.get("blank_headings") or ()
             if spec.get("blank_headings_styled") and not blank:
                 raise ConfigError(
@@ -1270,6 +1283,7 @@ def _validate_book(
 ) -> None:
     """Refuse what one workbook cannot hold: its pivots, its template's formulas, its tabs, rows and formulas."""
     check_pivots(config, sources, {tab.sheet: _pivot_columns(tab) for tab in book.tabs})
+    refuse_date_headings_under_pivots([source.sheet for source in sources if source.sheet is not None], {tab.sheet: tab.entry for tab in book.tabs})
     figures = _checked_template(config, book, view, sources) if view is not None else {}
     written = frozenset(tab.sheet for tab in book.tabs)
     if config["template_values_only"] and written not in checked:
@@ -1339,6 +1353,8 @@ def _checked_plan(config: Mapping[str, Any], inputs: Ports) -> list[Book]:
                 f"write_excel was given 'blank_headings' {stray} on tab {spec['sheet']!r}, which port {spec['port']!r} does not "
                 f"write; it writes: {', '.join(written.columns)}"
             )
+        across = [rule["column"] for rule in per_column_rules(spec, written) if rule.get("across") is not None]
+        validate_date_heading_columns(spec, written, across)
         if spec.get("header_band") is not None:
             validate_band(spec, written, inputs[spec["header_band"]["port"]])
     return plan(config, {port: inputs[port] for port in _ports(config)})
