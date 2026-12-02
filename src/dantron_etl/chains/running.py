@@ -37,6 +37,7 @@ from ..viewer.project import (
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
 from .chain_file import ChainError, read_chain_file, value_for
 from .plan import ChainPlan, load_chain, open_project
+from .run_lock import lock_path, take_lock
 
 __all__ = [
     "CHAIN_RUNS_SUFFIX",
@@ -119,6 +120,9 @@ def run_chain(
     time_zone, before any pipeline starts, and every pipeline gets that one date. When the chain has an
     ``as_of`` parameter, the two must be the same date. ``as_of_zone`` names the zone ``as_of`` was read
     in, when it was read from the clock rather than given, so the saved run says so.
+
+    Only one real run of a chain with the same values goes at a time. A second is refused with
+    :class:`~.run_lock.ChainAlreadyRunning`, naming who holds the lock and since when.
     """
     project = load_project(open_project(where).root)
     plan = load_chain(project, name, parameters)
@@ -131,6 +135,28 @@ def run_chain(
     day, zone = chain_date(project, plan, covered, as_of, as_of_zone)
     say = report or (lambda line: None)
     make = executor or _process_pool
+    # One real run per chain and values at a time; taken before the first pipeline starts.
+    folder = plan.project.runs_folder / f"{plan.name}{CHAIN_RUNS_SUFFIX}"
+    _make_folder(folder)
+    lock = take_lock(lock_path(folder, name, plan.values), name, say)
+    try:
+        return _run_members(project, plan, name, covered, day, zone, say, make, echo_steps)
+    finally:
+        lock.release()
+
+
+def _run_members(
+    project: Project,
+    plan: ChainPlan,
+    name: str,
+    covered: tuple[str, ...],
+    day: date | None,
+    zone: str | None,
+    say: Callable[[str], None],
+    make: Callable[[int], Executor],
+    echo_steps: bool,
+) -> ChainRun:
+    """Run the covered pipelines, each once those it runs after have finished, and save the chain's run."""
     started = _now()
     results: dict[str, MemberResult] = {}
     running: dict[Future[dict[str, Any]], str] = {}

@@ -418,6 +418,15 @@
           "required": true,
           "type": "string"
         },
+        "names_order_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
         "values_from": {
           "default": null,
           "enum": null,
@@ -916,13 +925,23 @@
           "fields": null,
           "items": null,
           "non_empty": true,
-          "required": true,
+          "required": false,
+          "type": "string"
+        },
+        "patterns_from": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
           "type": "string"
         }
       },
-      "input_ports": [],
+      "input_ports": "from config",
       "output_ports": [
-        "rows"
+        "rows",
+        "unmatched"
       ]
     },
     "list_to_rows": {

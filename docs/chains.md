@@ -88,6 +88,9 @@ table it reads and writes. The chain is refused, naming the pipeline, the file a
 
 Every disagreement is listed at once. A file is matched by its full path, after rules are filled in.
 A pattern read (`paths_matching: stage/bank_*.csv`) is matched with every file it could take in.
+A `list_files` step given its patterns in rows (`patterns_from`) cannot be known before it runs, so
+it is taken to read any file: its pipeline must run after every pipeline in the chain that writes a
+file.
 A table is matched by its connection's environment variable name, its schema and its name, without
 regard to capitals; a table written without a schema matches the same table in any schema. Two
 different variable names that point at the same database are not seen as the same database.
@@ -134,6 +137,15 @@ pipelines, what comes from outside the chain and what it leaves behind. Nothing 
 With `--write` it also lists every file and table each pipeline will write, and asks you to type the
 chain's name. If a pipeline, the chain file or a value changes between being shown and being run,
 the run is refused and nothing runs. `--yes` skips the question, for scheduled jobs.
+
+**One real run at a time.** A chain run with `--write`, or with Real run in the viewer, takes a lock
+before its first pipeline starts and lets go when it ends, however it ends. A second real run of the
+same chain with the same values is refused while the first is going, naming who started it, on which
+computer, and when (in UTC). The same chain with other values, another week say, can run alongside.
+The lock is a small file in `<runs folder>/<chain>.chain/`. If a run was killed and left its lock
+behind, the next run on the same computer sees that its process has gone, clears the lock and says
+so. A lock left from another computer is never cleared by itself: if that computer is gone, delete
+the file the refusal names. A run without `--write` changes nothing, so it takes no lock.
 
 **When a pipeline fails**, every pipeline that waits for it, however far on, is not started. The
 pipelines that do not depend on it carry on, because their figures do not depend on the failure.
