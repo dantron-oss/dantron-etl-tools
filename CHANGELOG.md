@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-02
+
+Layout gaps found while rebuilding real workbooks and PDF invoices on 0.18.1.
+
 ### Added
 
 - **A blank heading can keep the heading row's look.** `blank_headings_styled: true` gives each
@@ -907,7 +911,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.16.0...v0.17.0
