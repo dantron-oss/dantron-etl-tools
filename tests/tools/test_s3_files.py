@@ -31,6 +31,7 @@ The rules pinned here, each with its mirror:
 - The region is the profile's, then AWS_REGION.
 """
 
+import os
 import hashlib
 import sys
 from collections.abc import Iterator
@@ -149,6 +150,7 @@ class TestAddresses:
         )
         assert "without 's3_encryption: aws:kms'" in message
 
+    @pytest.mark.skipif(os.name == "nt", reason="on Windows owner_only is refused for every path, before the address is looked at")
     def test_owner_only_is_refused_with_an_s3_path(self) -> None:
         message = refused(ConfigError, "write_csv", {"rows": ROWS}, {"path": "s3://b/a.csv", "permissions": "owner_only"})
         assert "'permissions: owner_only' on 's3://b/a.csv'" in message and "bucket's own policy" in message
