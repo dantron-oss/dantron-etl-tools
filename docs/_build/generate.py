@@ -298,6 +298,8 @@ def _argument(parameter: Any) -> str:
         return "a quoted UUID"
     if kind == "DateFormat":
         return "a quoted date format, such as '%d/%m/%Y'"
+    if kind == "PlaceholderName":
+        return "a quoted name of letters, digits and underscores"
     return kind
 
 
@@ -311,6 +313,10 @@ def functions_table() -> str:
             arguments[index] += " (may be left out)"
         if definition.variadic:
             arguments = [f"two or more, each {arguments[0]}"]
+        if definition.repeats:
+            head = len(arguments) - definition.repeats
+            group = ", ".join(arguments[head:])
+            arguments = [*arguments[:head], f"then, one or more times: {group}"]
         rows.append([f"`{definition.name}`", "; ".join(arguments), definition.summary, f"`{definition.example}`"])
     lines = [
         f"{len(DEFINITIONS)} functions. `dantron-etl functions` prints the same list.",

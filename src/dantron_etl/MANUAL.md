@@ -437,6 +437,7 @@ regex_replace(lower([name]), '[^a-z0-9]+', ' ')
 add_months([starts_on], [months] - 1)
 format_number([total], 2, ',', '.')
 uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', concat([code], '|', [period]))
+fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 [placed_on] >= date'2025-01-01'
 ```
 
@@ -445,7 +446,7 @@ Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `da
 `parse_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`, `today`.
+`format_number`, `uuid5`, `fill`, `today`.
 
 **The run's date.** `today()` gives the date the run was given, the same in every row and every
 step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
@@ -514,6 +515,23 @@ on every run and every computer. Use it where the natural key is several columns
 - The value must be text. A number is refused, because `1` and `1.0` would be one value and two ids.
 - It works a row at a time (about five microseconds a row). Derive the id once, where the key is
   built, not in every step that joins on it.
+
+`fill(template, name, value, ...)` fills named placeholders in text. The template holds `{name}`
+where a value goes; then comes a name and its value for each placeholder:
+`fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])` gives
+`Fee is 15% of revenue`.
+
+- Each name is quoted, written in the file, and made of letters, digits and underscores. Names
+  match exactly, case included. A name given twice is refused.
+- Every value must be text. Write a number as text first with `format_number`.
+- Every placeholder must be filled. When the template is written in the file, a placeholder with
+  no pair, a pair the template never uses, and a brace on its own are refused when the file loads.
+  When the template comes from a column, a row holding a placeholder no pair fills stops the step,
+  naming the placeholder and the rows.
+- `{{` and `}}` write one brace: `fill('{{draft}} {a}', 'a', [code])` writes `{draft}` as it is.
+- A value is put in as it is, never read for placeholders of its own.
+- A null template or a null value gives null, as `concat` does.
+- It is not one of the functions a `write_excel` formula may use.
 
 Operators: `and`, `or`, `not`, `+`, `-`, `*`, `/`, `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`,
 `is null`, `is not null`.

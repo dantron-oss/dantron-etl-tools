@@ -5,6 +5,7 @@ written in the file as a literal: a whole number, quoted text, a regular express
 UUID namespace. Each of those is read and checked before any row is.
 """
 
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,7 +22,18 @@ from .families import Family
 _SMALL_NUMBER_LIMIT: Final[int] = 65_535
 
 # How a refusal names an argument by where it sits.
-POSITIONS: Final[tuple[str, ...]] = ("first", "second", "third", "fourth")
+POSITIONS: Final[tuple[str, ...]] = (
+    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+)
+
+
+def ordinal(index: int) -> str:
+    """How a refusal names the argument at ``index`` (from 0): 'first', 'second' ... then '11th', '12th'."""
+    if index < len(POSITIONS):
+        return POSITIONS[index]
+    number = index + 1
+    suffix = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}"
 
 # Why an argument has to be quoted text written in the file. Three wordings, because the three
 # arguments that carry this rule worry about different things: one is what the data becomes, one is
@@ -220,4 +232,22 @@ class Namespace:
             ) from None
 
 
-Param = Value | WholeNumber | QuotedText | Characters | Pattern | Namespace | Choice | DateFormat
+#: A placeholder name: letters, digits and underscores, as written between braces in fill()'s text.
+PLACEHOLDER_NAME: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_]+")
+
+
+class PlaceholderName:
+    """fill()'s name for a placeholder: quoted text of letters, digits and underscores, such as 'pct'."""
+
+    def read(self, name: str, value: Any, position: str) -> str:
+        if isinstance(value, str) and PLACEHOLDER_NAME.fullmatch(value):
+            return value
+        given = f", not {value!r}" if isinstance(value, str) else ""
+        raise Refusal(
+            f"{name}() needs a placeholder name in quotes as its {position} argument, made of letters, digits and "
+            f"underscores, such as 'pct'{given}: the names are written in the file, so a reader sees which "
+            f"placeholder each value fills"
+        )
+
+
+Param = Value | WholeNumber | QuotedText | Characters | Pattern | Namespace | Choice | DateFormat | PlaceholderName

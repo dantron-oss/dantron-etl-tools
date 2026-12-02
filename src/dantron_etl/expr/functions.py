@@ -5,15 +5,17 @@ and what it is for. The whitelist, the arity check and the result types are all 
 table. To add a function, add one entry and the function that builds its column.
 """
 
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 import polars as pl
 
 from .arguments import (
     LARGEST_COUNT,
+    PLACEHOLDER_NAME,
     REWRITE_REASON,
     SEPARATOR_REASON,
     Characters,
@@ -22,6 +24,7 @@ from .arguments import (
     Namespace,
     Param,
     Pattern,
+    PlaceholderName,
     QuotedText,
     Value,
     WholeNumber,
@@ -43,7 +46,8 @@ class NoAnswer:
     {0}, {1} ... stand for the arguments as the author wrote them, and {found} for the values found
     in argument number `shows`. `remedy` says what to do. `written`, where set, is the range a number
     written in the file as that argument must lie in: outside it, no row could have an answer, so it
-    is refused when the file loads.
+    is refused when the file loads. `shown`, where set, gives the values {found} quotes instead of
+    argument `shows`; it is given what `when` is given.
     """
 
     when: Callable[..., pl.Expr]
@@ -51,6 +55,7 @@ class NoAnswer:
     shows: int
     remedy: str
     written: tuple[int, int] | None = None
+    shown: Callable[..., pl.Expr] | None = None
 
 
 @dataclass(frozen=True)
@@ -59,13 +64,16 @@ class Function:
 
     `params` lists the arguments in order. The last `optional` of them may be left out, and the builder
     is then given fewer. A `variadic` function has one entry that every argument must meet, and needs at
-    least two. `result` is the family returned ("common": the
+    least two. `repeats`, where set, makes the last `repeats` arguments a group that may be written
+    again and again, at least once: fill()'s name and value. `result` is the family returned ("common": the
     family the arguments agree on). `result_dtype` is the exact type where known ("subject": the first
     argument's; "common": worked out from all). `to_polars` builds the column from a polars expression
     per value argument and the Python value per literal argument. `typed` passes the first argument's
     dtype as `dtype=` (None without a schema): round() and format_number() need it, and every function
     that meets a typeless null (pl.Null) with it, to answer null instead of an engine error. `no_answer`
-    names the rows the function has no answer for; a tool stops the step on them.
+    names the rows the function has no answer for; a tool stops the step on them. `check_written` is
+    given every argument as written in the file (None for one worked out per row) and refuses, with a
+    Refusal, a combination no row could use.
     """
 
     name: str
@@ -89,6 +97,8 @@ class Function:
     #: How the function works when one of its values is an exact decimal: given each value and its
     #: type, it gives the exact answer. None means the function treats an exact value as any other.
     on_exact: Callable[..., exact.Exact] | None = None
+    repeats: int = 0
+    check_written: Callable[..., None] | None = None
 
 
 def _today() -> pl.Expr:
@@ -476,6 +486,94 @@ def _regex_replace(subject: pl.Expr, pattern: str, replacement: str) -> pl.Expr:
     engine_replacement = replacement.replace("$", "$$")
     probe_pattern("regex_replace", pattern, lambda probe: probe.str.replace_all(engine_pattern, engine_replacement))
     return subject.str.replace_all(engine_pattern, engine_replacement)
+
+
+# fill()'s text in pieces: {{ and }} (a brace as text), {name} (a placeholder), a brace on its own,
+# and a run of text with no brace. _BRACES is the same without the runs of text.
+_BRACES: Final[str] = r"\{\{|\}\}|\{[^{}]*\}|[{}]"
+_PIECES: Final[str] = _BRACES + r"|[^{}]+"
+
+
+def _fill(template: pl.Expr, *pairs: Any) -> pl.Expr:
+    """The template with each {name} replaced by its value, in one pass, so a value is never read as a placeholder.
+
+    The text is cut into pieces, each piece is swapped for what it stands for, and the pieces are joined
+    again: whole columns at a time, with no Python per row. Null if the template or any value is null,
+    as concat() is. Why: docs/design/expressions.md#the-function-table
+    """
+    names: tuple[str, ...] = pairs[0::2]
+    values: tuple[pl.Expr, ...] = pairs[1::2]
+    # Positions, not names, carry the parts through the struct: a column may fill two placeholders.
+    parts = pl.struct([template, *(value.alias(f"fill() value {index}") for index, value in enumerate(values))])
+    filled = parts.map_batches(lambda batch: _filled(batch, names), return_dtype=pl.String, is_elementwise=True)
+    missing = pl.any_horizontal([template.is_null(), *(value.is_null() for value in values)])
+    return pl.when(~missing).then(filled)
+
+
+def _filled(batch: pl.Series, names: tuple[str, ...]) -> pl.Series:
+    """fill() on one batch of rows, worked out on whole columns."""
+    frame = batch.struct.unnest()
+    template, *values = frame.columns
+    pieces = (
+        frame.with_row_index("fill() row")
+        .with_columns(pl.col(template).str.extract_all(_PIECES).alias("fill() piece"))
+        .explode("fill() piece", empty_as_null=True)
+    )
+    piece = pl.col("fill() piece")
+    swapped = pl.when(piece == "{{").then(pl.lit("{")).when(piece == "}}").then(pl.lit("}"))
+    for name, value in zip(names, values, strict=True):
+        swapped = swapped.when(piece == f"{{{name}}}").then(pl.col(value))
+    joined = pieces.group_by("fill() row", maintain_order=True).agg(swapped.otherwise(piece).str.join(""))
+    return joined.to_series(1).alias(batch.name)
+
+
+def _unfilled(template: pl.Expr, *pairs: Any) -> pl.Expr:
+    """Per row, the pieces of the template no pair fills: a placeholder with no value, or a brace on its own."""
+    filled = ["{{", "}}", *(f"{{{name}}}" for name in pairs[0::2])]
+    braces = template.str.extract_all(_BRACES)
+    return braces.list.eval(pl.element().filter(~pl.element().is_in(filled)))
+
+
+def _has_unfilled(template: pl.Expr, *pairs: Any) -> pl.Expr:
+    return _unfilled(template, *pairs).list.len() > 0
+
+
+def _first_unfilled(template: pl.Expr, *pairs: Any) -> pl.Expr:
+    return _unfilled(template, *pairs).list.first()
+
+
+def _check_fill(template: Any, *pairs: Any) -> None:
+    """Refuse a name given twice; and, for a template written in the file, a placeholder no pair fills or a pair it never uses."""
+    names: tuple[str, ...] = pairs[0::2]
+    for index, name in enumerate(names):
+        if name in names[:index]:
+            raise Refusal(f"fill() was given the name {name!r} twice; give each placeholder one value")
+    if not isinstance(template, str):
+        return  # worked out per row: each row is checked when the step runs
+    pieces = re.findall(_BRACES, template)
+    for piece in pieces:
+        if piece in ("{{", "}}") or piece[1:-1] in names:
+            continue
+        if piece in ("{", "}"):
+            raise Refusal(
+                f"fill()'s text holds a {piece!r} on its own, which is not part of a placeholder; write a brace "
+                f"meant as text as {piece * 2!r}"
+            )
+        if not PLACEHOLDER_NAME.fullmatch(piece[1:-1]):
+            raise Refusal(
+                f"fill()'s text holds {piece!r}, which is not a placeholder: a name is letters, digits and "
+                f"underscores. Write braces meant as text as {{{{ and }}}}"
+            )
+        raise Refusal(
+            f"fill()'s text holds the placeholder {piece!r}, but no pair names {piece[1:-1]!r}; give it a name and "
+            f"a value, as in fill(..., {piece[1:-1]!r}, [column])"
+        )
+    for name in names:
+        if f"{{{name}}}" not in pieces:
+            raise Refusal(
+                f"fill() was given the name {name!r}, but its text holds no {{{name}}}; take the pair out, or put "
+                f"{{{name}}} in the text where the value belongs"
+            )
 
 
 _ON_TEXT: Final[Value] = Value(Family.TEXT, "works on text")
@@ -952,6 +1050,32 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
         to_polars=_uuid5,
         summary="A stable id (RFC 4122 version 5) from a namespace and some text; the same text, the same id.",
         example="uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', concat([code], '|', [period]))",
+    ),
+    Function(
+        "fill",
+        params=(
+            Value(Family.TEXT, "fills placeholders in text"),
+            PlaceholderName(),
+            Value(Family.TEXT, "fills a placeholder only with text; write a number as text first with format_number()"),
+        ),
+        repeats=2,
+        result=Family.TEXT,
+        result_dtype=pl.String(),
+        to_polars=_fill,
+        check_written=_check_fill,
+        summary="Text with each {name} in it replaced by the value given for that name; every placeholder must be "
+        "filled, and {{ and }} write a brace.",
+        example="fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])",
+        no_answer=NoAnswer(
+            when=_has_unfilled,
+            shown=_first_unfilled,
+            problem="fills text with fill(), and {0} holds a placeholder no pair fills, or a brace on its own: {found}",
+            shows=0,
+            remedy=(
+                "The step stops rather than write the placeholder into the text. Give fill() a name and a value for "
+                "each placeholder, and write a brace meant as text as {{ or }}"
+            ),
+        ),
     ),
 )
 

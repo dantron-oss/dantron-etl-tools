@@ -46,7 +46,9 @@ as a broken report. An empty tab reads as "nothing this month".
 
 **What a cell cannot hold is refused.** A whole number past 2**53 - 1, a Decimal value of more than 15
 significant digits, a Time, a Duration, a list, a struct, a frame taller than a sheet. The numbers are the ones in
-``_spreadsheet.py``, imported below rather than written down twice.
+``_spreadsheet.py``, imported below rather than written down twice. The Decimal refusal names the places to round
+to, and rounding to them in a formula step writes the column; where the whole number alone is too long, it says
+rounding cannot help.
 
 Vocabulary is deliberately generic -- key, amount, code -- because the library carries no caller's
 nouns.
@@ -74,6 +76,7 @@ from dantron_etl.column_types import DECLARED_TYPES
 from dantron_etl.authoring import CATEGORIES, ConfigError, DataError, Ports, REGISTRY, check_tool, run_tool
 from dantron_etl.config import expression_fields
 from dantron_etl.contract import input_ports_for, ports_from_config
+from dantron_etl.expr import compile_expr
 from dantron_etl.tools._spreadsheet import MAX_CELL_DIGITS, MAX_DATA_ROWS, MAX_EXACT_INTEGER
 from dantron_etl.tools._workbook_layout import stored_width
 from dantron_etl.tools.write_excel import WriteExcel
@@ -2812,6 +2815,46 @@ class TestAnExactColumnIsWrittenWhenACellKeepsIt:
             assert word in message, f"refusal should name {word!r}: {message}"
         assert caught.value.examples[0]["key"] == "r2"
         assert not target.exists(), "a refused write creates nothing"
+
+    @pytest.mark.parametrize(
+        ("value", "places", "fit"),
+        [
+            ("12345678901234.56", 2, 1),
+            ("-12345678901234.56", 2, 1),
+            ("0.1234567890123456", 16, 15),
+            ("0.000000000000001234567890123456", 30, 29),
+            ("999999999999999.9", 1, 0),
+        ],
+        ids=["fourteen_whole_digits", "below_zero", "all_after_the_point", "zeros_after_the_point", "fifteen_whole_digits"],
+    )
+    def test_the_refusal_names_the_places_that_fit_and_rounding_to_them_writes_the_column(
+        self, tmp_path: Path, value: str, places: int, fit: int
+    ) -> None:
+        target = tmp_path / "pack.xlsx"
+        frame = pl.DataFrame({"key": ["r1", "r2"], "amount": _exact("amount", ["1.5", value], places)})
+        config = {"path": str(target), "sheets": [{"port": "one", "sheet": "Figures"}]}
+
+        with pytest.raises(DataError) as caught:
+            _write({"one": frame}, config)
+        advice = f"round([amount], {fit}) in a formula step before this one"
+        assert advice in str(caught.value)
+        assert "cast it to String" in str(caught.value), "the other way out is still offered"
+
+        # Following the advice writes the column: the places named are enough, and not one too few.
+        rounded = frame.with_columns(compile_expr(f"round([amount], {fit})", frame.schema).alias("amount"))
+        _write({"one": rounded}, config)
+        assert _cell_values(target, "Figures", 2)[1] == float(rounded["amount"][1])
+        one_more = frame.with_columns(compile_expr(f"round([amount], {fit + 1})", frame.schema).alias("amount"))
+        with pytest.raises(DataError):
+            _write({"one": one_more}, {**config, "path": str(tmp_path / "more.xlsx")})
+
+    def test_a_whole_number_too_long_for_a_cell_is_told_rounding_cannot_help(self, tmp_path: Path) -> None:
+        frame = pl.DataFrame({"key": ["r1"], "amount": _exact("amount", ["1234567890123456000"], 0)})
+        with pytest.raises(DataError) as caught:
+            _write({"one": frame}, {"path": str(tmp_path / "pack.xlsx"), "sheets": [{"port": "one", "sheet": "Figures"}]})
+        message = str(caught.value)
+        assert "rounding cannot help" in message and "cast the column to String" in message
+        assert "round([" not in message, "no places would fit, so none are offered"
 
     def test_a_decimal_format_rule_reaches_every_exact_column_and_no_float(self, tmp_path: Path) -> None:
         target = tmp_path / "pack.xlsx"

@@ -76,7 +76,10 @@ def _pipeline_file_keys() -> dict[str, list[str]]:
 
 
 def _arity(function: Any) -> int | str:
-    """How many arguments a function takes: a number, "two or more", or a range such as "2 or 3"."""
+    """How many arguments a function takes: a number, "two or more", a range such as "2 or 3", or "3, 5, 7 ..."."""
+    if function.repeats:
+        head = len(function.params) - function.repeats
+        return ", ".join(str(head + function.repeats * times) for times in (1, 2, 3)) + " ..."
     if function.variadic:
         return "two or more"
     if function.optional:
