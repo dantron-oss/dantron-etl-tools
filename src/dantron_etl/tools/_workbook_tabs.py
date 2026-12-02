@@ -108,10 +108,11 @@ def write_planned_tab(
             if name not in written.columns:
                 # Left out of this file by 'drop_empty_columns'.
                 continue
-            # Not a heading at all: no text and none of the heading's look.
+            # No text. Left out, none of the heading's look either; 'blank_headings_styled' keeps the look.
             blank = worksheet.cell(row=table.top, column=table.left + written.columns.index(name))
             blank.value = None
-            blank.style = "Normal"
+            if not spec.get("blank_headings_styled"):
+                blank.style = "Normal"
         if spec.get("header_band") is not None:
             write_band(worksheet, table, written, frames[spec["header_band"]["port"]], apply_style)
         height = (spec.get("header") or {}).get("height")
