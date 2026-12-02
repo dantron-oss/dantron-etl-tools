@@ -7,6 +7,24 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A workbook with several pivot caches links each cache to its own rows.** Since pivot support
+  (0.17), every cache of a template with more than one was saved linked to the first cache's rows,
+  and a spreadsheet could repair the file on opening. A pivot sharing its cache with a pivot on
+  another tab could also be linked to the wrong cache. Both come from the spreadsheet library's save
+  and are now corrected whenever a template is opened.
+- **A template's pivot rows are no longer read.** write_excel turned every row a pivot cache keeps
+  into objects, once for every tab, which was most of the run on a large template. The rows are now
+  copied into the written workbook byte for byte. A fill on a template of six tabs and four caches of
+  100,000 rows went from 183 s to 17 s.
+
+### Changed
+
+- **A template is read fewer times.** With `template_values_only`, the checks share one read and the
+  saved values are read once for every workbook a step writes. With `file_name_from`, the template
+  opened to check tab names is the one the first workbook is written into.
+
 ## [0.20.2] - 2026-12-02
 
 Four defects an adversarial review of 0.20.1 proved, one of them a wrong figure.
