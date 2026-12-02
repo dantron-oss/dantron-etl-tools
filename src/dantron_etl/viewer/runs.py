@@ -233,7 +233,8 @@ def writes(spec: Pipeline, root: Path) -> tuple[Write, ...]:
         settings = _compact(config)
         tables = config.get("tables")
         if isinstance(config.get("path"), str):
-            target = str(Path(root) / config["path"])
+            # An address in cloud storage, such as 's3://bucket/key', is shown as written, not as a local path.
+            target = config["path"] if "://" in config["path"] else str(Path(root) / config["path"])
             found.append(Write(step_id, step.tool, "file", target, _detail(config, template, file=True), settings))
         elif isinstance(config.get("folder"), str):
             target = str(Path(root) / config["folder"])

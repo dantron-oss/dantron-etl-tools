@@ -114,13 +114,21 @@ class S3:
         try:
             return int(client.head_object(Bucket=address.bucket, Key=address.key)["ContentLength"])
         except Exception as error:  # noqa: BLE001 -- every AWS error is told by name below
-            if _code(error) not in _MISSING:
+            if _code(error) not in _MISSING and _code(error) not in _DENIED:
                 raise _refusal(tool, address.text, config, error, "read") from error
-        # Nothing at the key. Ask about the bucket, so a missing bucket is not taken for a missing file.
+            first = error
+        # S3 answers a missing key with 'access denied' when the account may list only part of the bucket,
+        # and the bucket check needs listing the whole bucket. Listing the key itself needs only the part
+        # it is in, so it tells a missing file from a missing bucket for an account kept to one prefix.
+        # Why: docs/design/tools.md#files-in-cloud-storage
         try:
-            client.head_bucket(Bucket=address.bucket)
+            answer = client.list_objects_v2(Bucket=address.bucket, Prefix=address.key, MaxKeys=1)
         except Exception as error:  # noqa: BLE001
-            raise _refusal(tool, address.text, config, error, "read", bucket=True) from error
+            raise _refusal(tool, address.text, config, error, "read", bucket=True) from first
+        # Keys come in order, so the key itself, if there, is the first that starts with it.
+        for item in answer.get("Contents", ()):
+            if item["Key"] == address.key:
+                return int(item["Size"])
         return None
 
     def fetch(self, tool: str, field: str, address: Any, config: Mapping[str, Any]) -> bytes:
