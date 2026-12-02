@@ -11,7 +11,7 @@ Why: docs/design/tools.md#get_api
 import decimal
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
 import polars as pl
@@ -67,6 +67,96 @@ def found_at(document: Any, path: str) -> tuple[bool, Any]:
         if not dot or head not in current:
             return False, None
         current, remaining = current[head], rest
+
+
+def check_column_name_settings(tool: str, config: Mapping[str, Any]) -> None:
+    """Refuse 'column_name_key' without 'column_names_at', and 'column_names_at' without 'records_at'."""
+    if config["column_name_key"] is not None and config["column_names_at"] is None:
+        raise ConfigError(
+            f"{tool} takes 'column_name_key' only with 'column_names_at', the list whose objects it reads names from"
+        )
+    if config["column_names_at"] is not None and config["records_at"] is None:
+        raise ConfigError(
+            f"{tool} with 'column_names_at' needs 'records_at', where the rows sit; the names and the rows are "
+            "two parts of one answer"
+        )
+
+
+def column_names(
+    document: Any, names_at: str, name_key: str | None, where: str, refuse: Callable[[str], Exception]
+) -> list[str]:
+    """The column names an answer or file holds at ``names_at``, in order, each checked.
+
+    The list holds text, or objects whose ``name_key`` holds the name. ``where`` names the answer or
+    file in a refusal. ``refuse`` turns a message into the error to raise.
+    """
+    found, names = found_at(document, names_at)
+    if not found:
+        has = ", ".join(document) if isinstance(document, dict) else kind_of(document)
+        raise refuse(f"found no {names_at!r} (column_names_at) on {where}; it has: {has}")
+    place = f"column_names_at {names_at!r} on {where}"
+    if not isinstance(names, list):
+        raise refuse(f"got {kind_of(names)} at {place}, not a list of column names")
+    if not names:
+        raise refuse(f"got an empty list at {place}; there are no column names to read the rows by")
+    found_names: list[str] = []
+    for number, item in enumerate(names, start=1):
+        if name_key is None:
+            if isinstance(item, dict):
+                raise refuse(
+                    f"got an object as column {number} at {place} (keys: {', '.join(item)}). Name the key that "
+                    "holds each name in column_name_key, such as column_name_key: name"
+                )
+            name = item
+        else:
+            if not isinstance(item, dict):
+                raise refuse(
+                    f"got {kind_of(item)} as column {number} at {place}, not an object; column_name_key "
+                    f"{name_key!r} reads each name from an object. For a list of names as text, leave "
+                    "column_name_key out"
+                )
+            if name_key not in item:
+                raise refuse(
+                    f"found no {name_key!r} (column_name_key) in column {number} at {place}; it has: {', '.join(item)}"
+                )
+            name = item[name_key]
+        if not isinstance(name, str):
+            raise refuse(f"got {kind_of(name)} as the name of column {number} at {place}; a column name is text")
+        if not name.strip():
+            raise refuse(f"got a blank name for column {number} at {place}; every column needs a name")
+        if name in found_names:
+            raise refuse(
+                f"got column name {name!r} twice at {place}, as columns {found_names.index(name) + 1} and {number}; "
+                "each column needs its own name"
+            )
+        found_names.append(name)
+    return found_names
+
+
+def named_rows(
+    rows: Any, names: Sequence[str], place: str, refuse: Callable[[str], Exception]
+) -> list[dict[str, Any]]:
+    """Each row, a list of values, as a record keyed by ``names`` in order.
+
+    A value is then read exactly as a value in an object record is. ``place`` says where the rows
+    are in a refusal.
+    """
+    if not isinstance(rows, list):
+        raise refuse(
+            f"got {kind_of(rows)} at {place}, not a list of rows; with column_names_at each row is a list of values"
+        )
+    for number, row in enumerate(rows, start=1):
+        if not isinstance(row, list):
+            raise refuse(
+                f"found {kind_of(row)} as row {number} at {place}; with column_names_at each row must be a list "
+                "of values, one per column name"
+            )
+        if len(row) != len(names):
+            raise refuse(
+                f"found {len(row)} value(s) in row {number} at {place}, and column_names_at names {len(names)} "
+                f"column(s) ({', '.join(names)}); each row needs one value per name"
+            )
+    return [dict(zip(names, row)) for row in rows]
 
 
 #: Why an object cannot be one record: it has no keys.
@@ -203,13 +293,18 @@ def records_frame(
     allow_empty: bool,
     *,
     source: str,
+    names: Sequence[str] | None = None,
 ) -> pl.DataFrame:
     """The records as a table, each column typed as declared, or worked out from every value.
 
-    ``source`` is what the records came from, as a refusal names it: 'response' or 'file'.
+    ``source`` is what the records came from, as a refusal names it: 'response' or 'file'. ``names``
+    are the column names the answer gave beside its rows (column_names_at), so that no rows still
+    has known columns: each must then match column_types.
     """
     declared = {entry["column"]: entry for entry in column_types}
     if not records:
+        if names is not None:
+            _match_names(tool, names, declared, source)
         return pl.DataFrame(
             [pl.Series(name, [], dtype=declared_dtype(entry["type"], entry.get("places"))) for name, entry in declared.items()]
         )
@@ -237,6 +332,25 @@ def records_frame(
             for name in order
         ]
     )
+
+
+def _match_names(tool: str, names: Sequence[str], declared: Mapping[str, Any], source: str) -> None:
+    """Refuse column names and column_types that disagree when there are no rows to read the columns from.
+
+    A declared 'rate.v' matches the name 'rate', since a row's object there would give that column.
+    """
+    unknown = [column for column in declared if not any(column == name or column.startswith(name + ".") for name in names)]
+    if unknown:
+        raise ConfigError(
+            f"{tool} declares column_types for column(s) {', '.join(unknown)} that the column names do not "
+            f"have; the {source} names: {', '.join(names)}"
+        )
+    undeclared = [name for name in names if not any(column == name or column.startswith(name + ".") for column in declared)]
+    if undeclared:
+        raise ConfigError(
+            f"{tool} with allow_empty: true needs every column in column_types, so an empty {source} gives the "
+            f"same columns; not listed: {', '.join(undeclared)}"
+        )
 
 
 def _as_text(value: Any) -> str | None:
