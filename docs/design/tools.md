@@ -1188,6 +1188,15 @@ column's type depend on where this month's odd value sits. `column_types` correc
 inference gets wrong. Dates stay text unless declared, because a file cannot say which order its digits
 are in.
 
+<a id="declared-datetime"></a>
+**A declared Datetime or Time with no format reads the forms people write.** A Datetime is a date
+alone (its midnight), or the date, a `T` or a space, and `14:05`, `14:05:09` or `14:05:09.5`. A Time
+takes the same time forms. Every part has two digits, and a fraction is cut to six. A time zone
+(`Z`, `+02:00`) is refused rather than dropped. read_csv, read_json, get_api and cast_columns read
+text through one function, and a test runs the same list through both paths, so they cannot drift
+apart. Until 0.21, the readers took only the form with a fraction, and cast_columns took a zone and
+dropped it.
+
 **A bad value or a ragged line stops the run.** Padding a short line, or turning a bad value into null,
 both give a frame that looks right and is not. The refusal names the line or the value.
 
@@ -1627,6 +1636,17 @@ first two letters, as Excel shortens it), so `report_*.xlsx` sees it too. And a 
 another step names a file the pattern fits is refused when it loads: the per-value step would take
 that file for its own and refuse it, or remove it with `clear_matching_files`. A failure the disk
 raises while writing (a full disk) can still stop the run part way; nothing checkable is left to it.
+
+**`except_matching` names files in the folder that are not the step's.** Another step, or a person,
+may keep files beside the per-value files whose names fit the same pattern, such as backups:
+`out/report_*_backup.xlsx` beside `out/report_*.xlsx`. Listed in `except_matching`, those names are
+never counted as left over, never removed by `clear_matching_files`, and their lock files do not stop
+the run. The step must not write such a name itself, so a value that would give one is refused before
+anything is written. Each entry is a file name with at most one `*`, compared ignoring capitals; one
+that fits no name of the pattern, or every name of it, is refused. When the pipeline loads, a step's
+pattern no longer claims another step's file if every name that file can take fits one of its entries.
+We chose this over loosening the load check to names that actually collide, because that would let
+one step delete the other's files.
 
 **No rows writes no file.** With `allow_empty`, an empty frame writes nothing, and the folder check
 still applies, so last week's files are not left behind looking current.

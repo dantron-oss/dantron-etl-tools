@@ -26,7 +26,20 @@ from ..authoring import (
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, opened_for_writing, permissions_field, refuse_owner_only_on_windows
 from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
-from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, named, split
+from ._per_value import (
+    CLEAR_MATCHING_FILES,
+    EXCEPT_MATCHING,
+    EXCEPT_MATCHING_HELP,
+    EXCEPT_MATCHING_NOTE,
+    FILE_NAME_FROM,
+    check_except_matching,
+    check_folder,
+    check_path,
+    clear,
+    except_matching_field,
+    named,
+    split,
+)
 from ._storage import (
     STORAGE_WRITE_NOTES,
     check_addresses,
@@ -91,6 +104,7 @@ class WriteCsv:
                 "out, a matching file this run does not write stops the run.",
                 default=False,
             ),
+            EXCEPT_MATCHING: except_matching_field(),
             **storage_settings(writes=True),
         }
 
@@ -133,6 +147,7 @@ class WriteCsv:
                 "A file in the folder matching 'path' that this run does not write stops the run, since it "
                 "would look like part of this run. clear_matching_files: true removes every matching "
                 "file first. A file this run writes again needs overwrite: true.",
+                EXCEPT_MATCHING_NOTE,
                 "With file_name_from, a table with no rows writes no file, and needs allow_empty.",
                 *STORAGE_WRITE_NOTES,
             ),
@@ -145,6 +160,7 @@ class WriteCsv:
                 "set to 'output/regions/*.csv'.",
                 CLEAR_MATCHING_FILES: "Set it when the folder is reused from run to run and a value can "
                 "drop out, such as a region with nothing this week.",
+                EXCEPT_MATCHING: EXCEPT_MATCHING_HELP,
                 **storage_field_help(writes=True),
             },
         )
@@ -161,6 +177,7 @@ class WriteCsv:
         validate_delimiter(config["delimiter"])
 
         check_path("write_csv", path, config.get(FILE_NAME_FROM))
+        check_except_matching("write_csv", path, config)
         require_output_folder("write_csv", path)
         if config.get(FILE_NAME_FROM) is not None:
             return

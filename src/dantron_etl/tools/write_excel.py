@@ -38,7 +38,19 @@ from ._spreadsheet import (
 )
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
 from ._files import refuse_to_overwrite, require_output_folder
-from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits
+from ._per_value import (
+    CLEAR_MATCHING_FILES,
+    EXCEPT_MATCHING,
+    EXCEPT_MATCHING_HELP,
+    EXCEPT_MATCHING_NOTE,
+    FILE_NAME_FROM,
+    check_except_matching,
+    check_folder,
+    check_path,
+    clear,
+    except_matching_field,
+    fits,
+)
 from ._storage import (
     STORAGE_WRITE_NOTES,
     check_addresses,
@@ -568,6 +580,7 @@ class WriteExcel:
                 "out, a matching file this run does not write stops the run.",
                 default=False,
             ),
+            EXCEPT_MATCHING: except_matching_field(),
             **storage_settings(writes=True),
         }
 
@@ -916,6 +929,7 @@ class WriteExcel:
                 "it would look like part of this run. clear_matching_files: true removes every matching "
                 "file first. A workbook this run writes again needs overwrite: true. A spreadsheet's "
                 "lock file in the folder ('~$name.xlsx') always stops the run: someone has it open.",
+                EXCEPT_MATCHING_NOTE,
                 "With file_name_from, a port with no rows writes no workbook, and needs allow_empty on "
                 "its sheet entry.",
                 "'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with "
@@ -981,6 +995,7 @@ class WriteExcel:
             ),
             field_help={
                 "path": "For example 'output/monthly_report.xlsx'. The folder must already exist.",
+                EXCEPT_MATCHING: EXCEPT_MATCHING_HELP,
                 "sheets": "For example {port: summary, sheet: Summary}. Each port named here becomes "
                 "an input of this step.",
                 "overwrite": "Set it to true for a flow that runs again and again: without it, the "
@@ -1127,6 +1142,7 @@ class WriteExcel:
 
         column = config.get(FILE_NAME_FROM)
         check_path("write_excel", path, column)
+        check_except_matching("write_excel", path, config)
         require_output_folder("write_excel", path)
         template = config["template"]
         _refuse_template_settings(config)
@@ -1142,7 +1158,7 @@ class WriteExcel:
                 f"'template_values_only'; it says what to do with an error a formula saved, when formulas are written as their results."
             )
         if column is not None:
-            if template is not None and fits(path, template):
+            if template is not None and fits(path, template, config.get(EXCEPT_MATCHING)):
                 raise ConfigError(
                     f"write_excel refuses a template that fits its own path: '{template}' matches '{path}', so "
                     f"it would be taken for one of this run's workbooks, and removed or overwritten"

@@ -40,6 +40,7 @@ from ..authoring import (
     row_status,
     unreadable_report,
 )
+from ._declared_types import DEFAULT_FORMS, read_temporal_text
 
 # 'set_null', not 'null': YAML reads an unquoted null as no value at all.
 _ON_INVALID_ENUM: Final[tuple[str, ...]] = ("error", "set_null")
@@ -114,7 +115,11 @@ class CastColumns:
             notes=(
                 "Text read as a 'Datetime' may be a bare date, read as its midnight ('2026-01-05' gives "
                 "2026-01-05 00:00), and may put a space or a 'T' between the date and the time, so a column "
-                "that mixes the forms converts in one step.",
+                "that mixes the forms converts in one step. The time may leave out its seconds (10:30) or "
+                "carry a fraction (10:30:00.25). Text read as a 'Time' takes the same forms: 10:30, 10:30:00 "
+                "or 10:30:00.25. read_csv's column_types reads exactly the same text.",
+                "Text with a time zone ('2026-01-05T10:30:00Z' or '+02:00') stops the run rather than lose "
+                "the zone. Every part has two digits: '2026-1-5' is refused.",
                 "Put this in front of a union whose two sides disagree about a column's type. union "
                 "refuses rather than choosing which side to change.",
                 "A value that will not convert stops the run by default, naming the column, the type "
@@ -219,14 +224,24 @@ class CastColumns:
             if declared == EXACT_TYPE:
                 frame = _to_exact(inputs["rows"], frame, column, entry["places"], lenient, marks, notes)
                 continue
-            if declared == "Datetime" and frame.schema[column] == pl.String:
-                # A bare date reads as its midnight, and a space may stand where the 'T' goes, so a column
-                # that mixes the two forms, as a spreadsheet's text often does, reads in one step.
-                frame = frame.with_columns(
-                    pl.col(column)
-                    .str.replace(r"^(\d{4}-\d{2}-\d{2})$", "${1}T00:00:00")
-                    .str.replace(r"^(\d{4}-\d{2}-\d{2}) (\d)", "${1}T${2}")
-                )
+            if declared in ("Datetime", "Time") and frame.schema[column] == pl.String:
+                # Read as read_csv reads a declared column, so the two read the same text the same way.
+                read = read_temporal_text(frame[column], declared)
+                failed = frame[column].is_not_null() & read.is_null()
+                if failed.any() and not lenient:
+                    shown = ", ".join(repr(value) for value in frame[column].filter(failed).unique(maintain_order=True).head(3))
+                    raise DataError(
+                        f"column {column!r} does not read as {declared}: it holds {shown}, and text reads as "
+                        f"{DEFAULT_FORMS}",
+                        offending=inputs["rows"].filter(failed),
+                        total=inputs["rows"].height,
+                    )
+                if failed.any():
+                    reasons, note = unreadable_report(frame, column, failed, declared)
+                    marks.append((column, reasons))
+                    notes.append(note)
+                frame = frame.with_columns(read.alias(column))
+                continue
             if declared == "Float64" and isinstance(frame.schema[column], pl.Decimal):
                 # Through the digits, so every value lands on the nearest double. Nothing can fail here.
                 frame = frame.with_columns(exact_to_float(frame[column]))

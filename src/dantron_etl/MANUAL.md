@@ -325,8 +325,10 @@ Capabilities that each replace a shape you would otherwise build badly:
   `file_name_from: file_name` and a `*` in `path` (`output/regions/*.xlsx`). Each value of the
   column is a whole file name; make it in a `formula` step first. Every file is checked before any
   is written, and a matching file this run does not write stops the run unless
-  `clear_matching_files: true`. Not one write step per region, which goes stale the week a region
-  is added.
+  `clear_matching_files: true`. Files in the same folder that fit the pattern but are not this
+  step's (another step's backups, say) are listed in `except_matching: ['report_*_backup.xlsx']`:
+  they are never counted as left over and never removed, and a value that would give such a name
+  is refused. Not one write step per region, which goes stale the week a region is added.
 - **A tab of hundreds of thousands of rows** — `write_excel` with `streaming: true`. Rows are
   written a slice at a time, so memory stays flat, and the cells are the same as without it. Add
   `overflow: {sheet: "Ledger *"}` on the sheet entry to carry rows past the 1,048,575 a tab holds
