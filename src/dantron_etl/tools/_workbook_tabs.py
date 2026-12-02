@@ -17,6 +17,7 @@ import polars as pl
 
 from ..authoring import ConfigError, DataError
 from ._workbook_cells import GENERAL, write_tab, write_text
+from ._workbook_columns import hide_columns
 from ._workbook_layout import lay_out_tab
 from ._workbook_place import Placed, cell_at, write_band
 from ._workbook_rules import column_formats, format_rules, resolve_rules
@@ -103,6 +104,7 @@ def write_planned_tab(
             write_text(worksheet, table.top, table.left + written.columns.index(name), label)
         apply_row_formats(worksheet, written, frame, spec, table.top, table.left)
         lay_out_tab(worksheet, written, spec, table.top, table.left, table=names.get(spec["port"]), labels=table.labels)
+        hide_columns(worksheet, written, spec, table.left)
         style_tab(worksheet, written, frame, spec, table.top, table.left)
         for name in spec.get("blank_headings") or ():
             if name not in written.columns:

@@ -134,6 +134,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].drop_empty_columns` | array | optional |  | Columns to leave out of a workbook or tab where they hold nothing on any of its rows: null, or blank text. One rule per entry, each for a type or one column. |
 | `sheets[].drop_empty_columns[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
 | `sheets[].drop_empty_columns[].column` | string | optional |  | This one column. |
+| `sheets[].hidden_columns` | array | optional |  | Columns written but hidden, such as a key a formula reads. Each keeps its width and its cells; a reader can show it again in the spreadsheet. |
+| `sheets[].hidden_columns[]` | string | optional |  | One column, by its name. |
 | `sheets[].heading_labels` | array | optional |  | Text for a heading cell in place of the column's name, such as 'Gross (EUR)' over 'gross'. The column keeps its name for every other setting. |
 | `sheets[].heading_labels[].column` | string | required |  | The column, by its name. |
 | `sheets[].heading_labels[].label` | string | required |  | The text its heading cell shows. |
@@ -434,6 +436,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `sheets[].blocks[].heading_labels_from` | string | optional |  | A port of heading labels: its text columns 'column' and 'label' give a column's name and the text its heading cell shows. With file_name_from, a port carrying that column is split per workbook. |
 | `sheets[].blocks[].orientation` | string | optional | `rows`, `columns` | 'rows' (left out) writes each row of the port on a row under the headings. 'columns' writes it turned: the column names down the first column, each row of the port in the next column. |
 | `sheets[].blocks[].blank_headings_styled` | boolean | optional |  | Set true to give each blank heading cell the heading row's look (bold, border, fill, alignment), so a boxed heading row has no gap. Left out, a blank heading is a bare cell. |
+| `sheets[].blocks[].hidden_columns` | array | optional |  | Columns written but hidden, such as a key a formula reads. Each keeps its width and its cells; a reader can show it again in the spreadsheet. |
+| `sheets[].blocks[].hidden_columns[]` | string | optional |  | One column, by its name. |
 | `sheets[].blocks[].header_band` | object | optional |  | A row above the headings with a band merged over its columns, such as a year over its months. The port's 'column' names a heading and its 'band' the text over it. |
 | `sheets[].blocks[].header_band.port` | string | required |  | The port naming each column's band. |
 | `sheets[].blocks[].header_band.style` | object | optional |  | The band row's own style. Left out, the band looks like the headings, centred. |
@@ -457,6 +461,8 @@ Use write_excel to deliver results as a spreadsheet. Each entry in 'sheets' name
 | `streaming` | boolean | default `false` |  | Set true to write each tab a slice of rows at a time, so a tab of hundreds of thousands of rows does not fill the memory. The cells are the same. Some settings are refused with it. |
 | `template_values_only` | boolean | default `false` |  | With 'template': set true to write each formula on a template tab that stays as the result the template last saved, a plain value. |
 | `template_formula_errors` | string | default `refuse` | `refuse`, `keep`, `blank` | With 'template_values_only': what to do with a formula whose saved result is an error, such as #N/A. 'refuse' (left out) stops the run, naming the cell; 'keep' writes the error as the cell's value; 'blank' leaves the cell empty. |
+| `accept_template_losses` | array | optional |  | With 'template_tab: fill': the kinds of content a filled template tab may lose when the workbook is written again, by the name a refusal gives, such as threaded_comments. Each kind listed is dropped instead of refused. Left out, a tab to fill holding any of them is refused. |
+| `accept_template_losses[]` | string | optional | `threaded_comments`, `newer_features`, `background_picture`, `header_footer_pictures`, `embedded_objects`, `form_controls`, `ignored_errors`, `protected_ranges`, `saved_sort`, `phonetic_settings`, `calculation_setting`, `data_consolidation`, `watched_cells`, `smart_tags`, `web_publishing`, `custom_properties`, `shapes`, `newer_drawings`, `ink`, `diagrams`, `other_drawings`, `pictures_in_cells`, `unreadable_pictures`, `unreadable_charts`, `comments_on_merged_cells`, `linked_parts`, `unread_parts` | One kind, by name, such as threaded_comments. |
 | `template` | string | optional |  | A workbook to start from. It is only read. Left out, the workbook starts empty. |
 | `overwrite` | boolean | default `false` |  | Set true to allow replacing a file already at 'path', or a template tab that a sheet entry names. |
 | `permissions` | string | optional | `owner_only` | 'owner_only' lets only the account that ran the flow open each workbook. Linux and macOS only. Left out, the file gets the folder's usual permissions. |
@@ -552,6 +558,7 @@ More on some settings:
 - `sheets`: For example {port: summary, sheet: Summary}. Each port named here becomes an input of this step.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `template`: For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. It is never written to, so the same template works again next run.
+- `accept_template_losses`: For example [threaded_comments, ignored_errors]. The names: threaded_comments, newer_features, background_picture, header_footer_pictures, embedded_objects, form_controls, ignored_errors, protected_ranges, saved_sort, phonetic_settings, calculation_setting, data_consolidation, watched_cells, smart_tags, web_publishing, custom_properties, shapes, newer_drawings, ink, diagrams, other_drawings, pictures_in_cells, unreadable_pictures, unreadable_charts, comments_on_merged_cells, linked_parts, unread_parts.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 - `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
 - `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
@@ -564,7 +571,7 @@ More on some settings:
 - A pivot table in the template that reads a tab this step writes is refused unless pivots: {refresh_on_open: true}, since it would go on showing the template's figures. With it, the pivot reads the rows written, its old figures are cleared, and a spreadsheet works it out again when it opens the file. Every column the pivot uses must be written. 'clear_filters: true' also shows every item, clearing the template's filters, and writes '(All)' beside each page filter's label. Filters laid out in several columns are refused with it.
 - A program that reads the file before a spreadsheet has opened it sees the pivot's cells empty.
 - Fields a pivot derives itself, such as 'Quarters (Date)' grouped from a date or a calculated field, are not columns: they are rebuilt on refresh. The field a grouping is built from must be written. Field names are matched exactly as the template stores them.
-- 'template_values_only: true' writes each formula on a template tab that stays as the result the template last saved, a plain value that every program reads alike. A formula with no saved result, from a template never saved in a spreadsheet, or with an error such as #N/A, is refused, naming the cell.
+- 'template_values_only: true' writes each formula on a template tab that stays as the result the template last saved, a plain value that every program reads alike. A formula with no saved result, from a template never saved in a spreadsheet, or with an error such as #N/A, is refused, naming the cell. A formula that saved empty text, such as =IF(A1>0,"",1), has a result: it is written as an empty cell.
 - The file already at 'path' is never read. Each run builds the workbook again from the template, or from nothing, so a tab the flow stops writing does not linger.
 - A file already at 'path', or a template tab that a sheet entry names, is refused unless 'overwrite' is true.
 - 'template_tab: fill' fills a template tab in place instead of replacing it: the tab must be in the template, 'clear' empties the values of its ranges and keeps their styles, and the rows are written at 'at'. Every other cell, style, merged range, picture, chart, comment, conditional format, data validation, filter and pivot on the tab stays. It needs no 'overwrite'.
@@ -572,7 +579,8 @@ More on some settings:
 - On a filled tab a written cell keeps the template's style and number format unless a rule sets one. A date written into a cell whose format is General gets the date format. A null empties the cell.
 - A filled tab is refused, naming the cell, where a written cell would land on a template formula outside 'clear', a merged range, a template table or a pivot. A 'table' over a template filter is refused too.
 - The workbook is read and written again, which loses some things a tab can hold: text boxes and shapes, form controls, sparklines and other newer features kept in an extension, pictures in the header or footer, a background picture, switched-off error warnings, and formulas that spill. A tab to fill holding one is refused, naming it. The printer's own settings are not kept; the page setup is.
-- On a filled tab, formulas stay formulas even with 'template_values_only': their saved results came from last run's rows.
+- 'accept_template_losses' lists, by name, the kinds of content a filled tab may lose, such as [threaded_comments]. Each refusal gives the name to list. A kind listed is dropped instead of refused, and the run's note says what was dropped from which tab. A kind not listed is still refused. A formula that spills cannot be accepted: written again it would stop spilling, and its figures could change.
+- On a filled tab, formulas stay formulas even with 'template_values_only': their saved results came from last run's rows, and they may read the rows this step writes there.
 - A 'refs' entry may name a template cell instead of a table: {name: prior, template_cell: "'Ledger'!L2"} makes [prior] read ='Ledger'!$L$2, and the formula is checked against the figure the template last saved there. The cell must be on a tab the step keeps or fills, outside what a fill writes or clears, and hold a plain figure; a formula there is refused unless 'template_values_only' writes it as its figure.
 - 'template_formula_errors' says what 'template_values_only' does with a formula whose saved result is an error: 'refuse' (left out) stops the run, 'keep' writes the error, such as #N/A, as the cell's value, and 'blank' leaves the cell empty. The run's note says how many, on which tabs.
 - A template tab that is replaced keeps its place among the other tabs.
@@ -682,12 +690,13 @@ More on some settings:
 - With file_name_from, a port with no rows writes no workbook, and needs allow_empty on its sheet entry.
 - 'drop_empty_columns' leaves a listed column out of a workbook, or out of one tab with sheet_name_from, where it holds nothing on any of that table's rows: null, or blank text. The columns to its right move left. A rule names a type, such as {type: Float64} for every quarter column, or one column. On a table with no rows every listed column holds nothing.
 - Where a column is left out, the width, format, style, wrap and label rules about it do nothing in that file, and a formula rule filling it is skipped there. A formula or ref that reads it is refused before any file is written, naming the file, the tab and the column. A table left with no column is refused.
+- 'hidden_columns' lists written columns to hide, such as [account_key], on a sheet entry or a block. Each hidden column is still written, keeps its width, and a reader can show it again. A name the table does not write is refused, rows or none. A column 'drop_empty_columns' leaves out of a file is not there to hide. A hidden column is hidden down the whole tab, so another table writing into that column without hiding it there is refused, naming both. Refused on a turned table.
 - 'omit_when_empty: true' on a block leaves it out, with its title rows, in a workbook where its port has no rows. A block placed after it with 'gap_after_previous' or 'columns_after_previous' is placed from the last table written. A formula or ref naming a table that is left out is refused, naming the file.
 - 'heading_labels' puts other text in a heading cell, such as {column: gross, label: 'Gross (EUR)'}. The column keeps its name for every rule, formula and ref; only the cell changes. 'heading_labels_from' names a port of labels instead, with text columns 'column' and 'label'; with file_name_from it is split per workbook when it carries that column, else shared.
 - A label for a column that is not written, or two labels for one column, are refused. Two columns may show the same label, but not with 'table', which needs headings that differ. A column an 'across' formula fills is matched by its heading cell, so it cannot be relabelled.
 - 'columns_after_previous' puts a block's headings in the same row as the table before it, that many blank columns right of its last column, so a grid that is wider in one workbook pushes the block further right there. A block takes exactly one of 'at', 'gap_after_previous' and 'columns_after_previous'. Its title rows and band go above its headings, and must fit above that row.
 - 'orientation: columns' writes a table turned: its column names down the first column, as headings, and each row of the port in the next column along. Formats by column or type still apply to that field's cells; 'header' and 'header_styles' style the heading column, 'body' and 'cell_styles' the values, and 'heading_labels' change the headings.
-- A turned table refuses what assumes rows under a heading row: 'table', 'autofilter', 'formulas', 'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', 'drop_empty_columns', 'headings: false', a header 'height', and a format or cell style with 'when'. A formula elsewhere naming a turned table is refused too.
+- A turned table refuses what assumes rows under a heading row: 'table', 'autofilter', 'formulas', 'header_band', 'blank_headings', 'row_styles', 'wrap', 'widths', 'fit_widths', 'drop_empty_columns', 'hidden_columns', 'headings: false', a header 'height', and a format or cell style with 'when'. A formula elsewhere naming a turned table is refused too.
 - On a notes tab, 'paragraph_heights: auto' stores no height for the paragraph rows, so the spreadsheet fits each wrapped row to its text when it opens the file; left out ('estimate'), each wrapped row stores a height counted by characters, for programs that do not fit rows. A style's 'row_height' and the tab's 'row_height' still apply either way.
 - 'fit_min_width' is the least width 'fit_widths' gives a column. 'notes_width' sets a notes tab's column width, 100 when left out, and the paragraph heights follow it.
 - A named text style may set 'row_height' in 'text_styles': every row written in that style (title rows, fixed cells, paragraphs and labels) is at least that many points high. 'header: {height: 30}' makes the heading row at least 30 points high.
@@ -1111,7 +1120,7 @@ Each partner's fee cell holds =ROUND(B2*C2,2) and the total =SUM(D2:D3), instead
 
 ## Example 9
 
-an invoice table with a check column beside it and a live total under it
+an invoice table with a hidden check column beside it and a live total under it
 
 ```yaml fragment
 tool: write_excel
@@ -1126,6 +1135,8 @@ config:
     formulas:
     - column: ref_length
       value: len([invoice_ref])
+    hidden_columns:
+    - ref_length
     blocks:
     - port: total
       gap_after_previous: 1
@@ -1159,7 +1170,7 @@ Rows out:
 |---|---|
 | {scratch}/invoices.xlsx | written |
 
-The invoices become a table over A1:C3. 'ref_length' is written beside it in column D, outside the table, each cell =LEN(B2), checked against the flow's 18. The flow works out the total with group_by; it sits one blank row under the table with no headings, and its amount cell is =SUM('Invoices'!$C$2:$C$3), checked against the flow's 1,333.56. A month with no invoices writes =0 there.
+The invoices become a table over A1:C3. 'ref_length' is written beside it in column D, outside the table, each cell =LEN(B2), checked against the flow's 18. 'hidden_columns' hides column D, so a reader sees the invoices, and can show the check again. The flow works out the total with group_by; it sits one blank row under the table with no headings, and its amount cell is =SUM('Invoices'!$C$2:$C$3), checked against the flow's 1,333.56. A month with no invoices writes =0 there.
 
 ## Example 10
 

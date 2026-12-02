@@ -326,7 +326,7 @@ _INVOICES_PATH: Final[str] = f"{SCRATCH_TOKEN}/invoices.xlsx"
 
 def total_under_table_example() -> WorkedExample:
     return WorkedExample(
-        scenario="an invoice table with a check column beside it and a live total under it",
+        scenario="an invoice table with a hidden check column beside it and a live total under it",
         configuration={
             "path": _INVOICES_PATH,
             "sheets": [
@@ -335,6 +335,7 @@ def total_under_table_example() -> WorkedExample:
                     "sheet": "Invoices",
                     "table": {"exclude_columns": ["ref_length"]},
                     "formulas": [{"column": "ref_length", "value": "len([invoice_ref])"}],
+                    "hidden_columns": ["ref_length"],
                     "blocks": [
                         {
                             "port": "total",
@@ -347,7 +348,8 @@ def total_under_table_example() -> WorkedExample:
             ],
         },
         explanation="The invoices become a table over A1:C3. 'ref_length' is written beside it in column D, "
-        "outside the table, each cell =LEN(B2), checked against the flow's 18. The flow works out the total "
+        "outside the table, each cell =LEN(B2), checked against the flow's 18. 'hidden_columns' hides column D, "
+        "so a reader sees the invoices, and can show the check again. The flow works out the total "
         "with group_by; it sits one blank row under the table with no headings, and its amount cell is "
         "=SUM('Invoices'!$C$2:$C$3), checked against the flow's 1,333.56. A month with no invoices "
         "writes =0 there.",

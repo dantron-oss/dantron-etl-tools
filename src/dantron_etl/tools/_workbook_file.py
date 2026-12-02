@@ -66,6 +66,10 @@ class SavedError(str):
 
 #: What 'template_formula_errors' does with a formula whose saved result is an error.
 REFUSE, KEEP, BLANK = "refuse", "keep", "blank"
+#: The saved result of a formula that gave empty text, such as =IF(A1>0,"",1). It is written as an empty cell.
+EMPTY_TEXT: Final[str] = ""
+#: The cell types a sheet marks a formula's text result with, in the cell's 't'. With no value, the text is empty.
+_TEXT_TYPES: Final[frozenset[str]] = frozenset({"str", "s", "inlineStr"})
 
 
 def stored_results(template: str, tabs: Sequence[str], errors: str = REFUSE) -> dict[str, dict[str, Any]]:
@@ -73,8 +77,10 @@ def stored_results(template: str, tabs: Sequence[str], errors: str = REFUSE) -> 
 
     A formula with no saved result (the template was never opened and saved in a spreadsheet) is
     refused, naming the tab and cell: writing it as a value would freeze a blank into the file. A
-    result that is an error, such as #N/A, is refused too, unless `errors` is 'keep', which gives it
-    as a SavedError, or 'blank', which gives None.
+    formula that saved empty text, such as =IF(A1>0,"",1), does have a result: the sheet marks its
+    cell as text, with an empty value. It is given as EMPTY_TEXT. A result that is an error, such as
+    #N/A, is refused too, unless `errors` is 'keep', which gives it as a SavedError, or 'blank',
+    which gives None.
     """
     import openpyxl
 
@@ -88,6 +94,10 @@ def stored_results(template: str, tabs: Sequence[str], errors: str = REFUSE) -> 
                     if cell.data_type != "f":
                         continue
                     saved = results[tab][cell.coordinate]
+                    if saved.data_type in _TEXT_TYPES and saved.value in (None, ""):
+                        # Read from the cell's 't' in the sheet: text, saved empty. Not a formula never worked out.
+                        found.setdefault(tab, {})[cell.coordinate] = EMPTY_TEXT
+                        continue
                     if saved.value is not None and saved.data_type == "e" and errors != REFUSE:
                         found.setdefault(tab, {})[cell.coordinate] = SavedError(saved.value) if errors == KEEP else None
                         continue

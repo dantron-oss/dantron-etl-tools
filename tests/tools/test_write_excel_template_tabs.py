@@ -9,9 +9,15 @@ The rules pinned here, each with its mirror:
   plain value; without it the formula stays a formula.
 - A formula with no saved result, or an error, is refused before any file is written, naming it;
   one on a tab the step replaces, or one left out, does not matter.
+- A formula whose saved result is empty text (its cell marked 't="str"', 's' or 'inlineStr', with an
+  empty value, '<v/>', '<v></v>' or none) has a result: it is written as an empty cell, and is not
+  counted as an error. Its mirror, a formula with no 't' and an empty or missing value, is still
+  refused as having no saved result.
 - Either setting with no template is refused.
 """
 
+import io
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +109,74 @@ class TestTemplateValuesOnly:
         out = tmp_path / "replaced.xlsx"
         run_tool(WriteExcel(), Ports({"rows": ROWS}), {"path": str(out), "template": str(made), "overwrite": True, "template_values_only": True, "sheets": [{"port": "rows", "sheet": "Draft"}]})
         assert openpyxl.load_workbook(out)["Draft"]["A2"].value == "A1"
+
+
+def _with_cell(path: Path, cell: bytes) -> Path:
+    """A template whose tab 'Cover' holds, at B2, the cell XML given, written into the sheet by hand.
+
+    The workbook is made by xlsxwriter with a placeholder formula at B2; its XML is then swapped for
+    `cell`, so the test states exactly what a spreadsheet saved."""
+    made = io.BytesIO()
+    with xlsxwriter.Workbook(made) as book:
+        sheet = book.add_worksheet("Cover")
+        sheet.write_string(0, 0, "Cover label")
+        sheet.write_formula(1, 1, "=1+1", None, 2)
+    parts = {}
+    with zipfile.ZipFile(made) as source:
+        for name in source.namelist():
+            parts[name] = source.read(name)
+    placeholder = b'<c r="B2"><f>1+1</f><v>2</v></c>'
+    assert placeholder in parts["xl/worksheets/sheet1.xml"]
+    parts["xl/worksheets/sheet1.xml"] = parts["xl/worksheets/sheet1.xml"].replace(placeholder, cell)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for name, data in parts.items():
+            target.writestr(name, data)
+    path.write_bytes(out.getvalue())
+    return path
+
+
+_FORMULA = b'<f>IF(1&gt;0,"",1)</f>'
+
+
+class TestAFormulaThatSavedEmptyText:
+    @pytest.mark.parametrize(
+        "cell",
+        [
+            b'<c r="B2" t="str">' + _FORMULA + b"<v></v></c>",
+            b'<c r="B2" t="str">' + _FORMULA + b"<v/></c>",
+            b'<c r="B2" t="str">' + _FORMULA + b"</c>",
+            b'<c r="B2" t="inlineStr">' + _FORMULA + b"</c>",
+            b'<c r="B2" t="s">' + _FORMULA + b"</c>",
+        ],
+        ids=["str, v pair", "str, v alone", "str, no v", "inlineStr", "shared string"],
+    )
+    def test_it_is_written_as_an_empty_cell_and_not_counted_as_an_error(self, tmp_path: Path, cell: bytes) -> None:
+        made = _with_cell(tmp_path / "t.xlsx", cell)
+        out = tmp_path / "out.xlsx"
+        result = run_tool(
+            WriteExcel(),
+            Ports({"rows": ROWS}),
+            {"path": str(out), "template": str(made), "template_values_only": True, "template_formula_errors": "blank", "sheets": [{"port": "rows", "sheet": "Figures"}]},
+        )
+        book = openpyxl.load_workbook(out)
+        assert (book["Cover"]["B2"].value, book["Cover"]["A1"].value) == (None, "Cover label")
+        assert result.notes == ()
+
+    @pytest.mark.parametrize(
+        "cell",
+        [b'<c r="B2">' + _FORMULA + b"<v></v></c>", b'<c r="B2">' + _FORMULA + b"<v/></c>", b'<c r="B2">' + _FORMULA + b"</c>"],
+        ids=["v pair", "v alone", "no v"],
+    )
+    def test_a_formula_not_marked_as_text_with_no_value_is_still_refused(self, tmp_path: Path, cell: bytes) -> None:
+        made = _with_cell(tmp_path / "t.xlsx", cell)
+        with pytest.raises(DataError, match="cell B2 on template tab 'Cover'.*no saved result"):
+            write(tmp_path, made, template_values_only=True)
+        assert not (tmp_path / "out.xlsx").exists()
+
+    def test_a_text_result_that_is_not_empty_is_written_as_that_text(self, tmp_path: Path) -> None:
+        made = _with_cell(tmp_path / "t.xlsx", b'<c r="B2" t="str">' + _FORMULA + b"<v>North</v></c>")
+        assert write(tmp_path, made, template_values_only=True)["Cover"]["B2"].value == "North"
 
 
 @pytest.mark.parametrize("setting", [{"keep_template_tabs": ["Cover"]}, {"template_values_only": True}], ids=["keep", "values_only"])

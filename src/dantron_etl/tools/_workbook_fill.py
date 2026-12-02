@@ -291,10 +291,12 @@ def clear_values(worksheet: Any, areas: Sequence[Area]) -> None:
         cell.value = None
 
 
-def check_fill_tab(view: TemplateView, sheet: str, entry: Mapping[str, Any], written: Sequence[Area], cleared: Sequence[Area]) -> None:
-    """Refuse a tab to fill that holds something a rewrite would lose, and a written cell that would
-    land on a formula outside 'clear', a merged range, a template table or a pivot."""
-    _refuse_what_would_be_lost(view, sheet)
+def check_fill_tab(
+    view: TemplateView, sheet: str, entry: Mapping[str, Any], written: Sequence[Area], cleared: Sequence[Area], accepted: Sequence[str] = ()
+) -> None:
+    """Refuse a tab to fill that holds something a rewrite would lose, unless `accepted` lists its kind,
+    and a written cell that would land on a formula outside 'clear', a merged range, a template table or a pivot."""
+    _refuse_what_would_be_lost(view, sheet, accepted)
     worksheet = view.book[sheet]
     _refuse_writing_over_formulas(worksheet, sheet, written, cleared)
     from openpyxl.utils import range_boundaries
@@ -372,6 +374,7 @@ def refuse_pivot_elsewhere(sources: Sequence[Any], sheet: str, top: int, left: i
 # ---------------------------------------------------------------------------
 
 _MAIN: Final[str] = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_RELATION_ID: Final[str] = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 #: The parts of a tab that are read and written again. Anything else on a tab to fill is refused.
 _KEPT_PARTS: Final[frozenset[str]] = frozenset(
     {
@@ -381,46 +384,94 @@ _KEPT_PARTS: Final[frozenset[str]] = frozenset(
         "drawing", "legacyDrawing",
     }
 )
-#: What each part that would be lost holds, in a reader's words.
-_LOST_PARTS: Final[Mapping[str, str]] = {
-    "extLst": "newer features kept in an extension, such as sparklines, data bars or icon sets of a newer kind, "
-    "or a dropdown list that reads another tab",
-    "picture": "a background picture",
-    "legacyDrawingHF": "a picture in the header or footer",
-    "drawingHF": "a picture in the header or footer",
-    "oleObjects": "an embedded object",
-    "controls": "a form control, such as a button or a check box",
-    "ignoredErrors": "cells whose error warnings (the green triangles) are switched off",
-    "protectedRanges": "ranges protected with a password of their own",
-    "sortState": "a saved sort",
-    "phoneticPr": "phonetic guide settings",
-    "sheetCalcPr": "a setting to work the tab out again on opening",
-    "dataConsolidate": "a data consolidation",
-    "cellWatches": "watched cells",
-    "smartTags": "smart tags",
-    "webPublishItems": "web publishing settings",
-    "customProperties": "custom properties",
+#: The setting that lists, by name, each kind of loss the author accepts on a filled tab.
+ACCEPT_TEMPLATE_LOSSES: Final[str] = "accept_template_losses"
+#: The one kind of loss that cannot be accepted: written again, the formula would stop spilling, and its figures could change.
+SPILLING_FORMULAS: Final[str] = "spilling_formulas"
+#: What each part that would be lost holds: the name 'accept_template_losses' lists it by, and what it is in a reader's words.
+_LOST_PARTS: Final[Mapping[str, tuple[str, str]]] = {
+    "extLst": (
+        "newer_features",
+        "newer features kept in an extension, such as sparklines, data bars or icon sets of a newer kind, "
+        "or a dropdown list that reads another tab",
+    ),
+    "picture": ("background_picture", "a background picture"),
+    "legacyDrawingHF": ("header_footer_pictures", "a picture in the header or footer"),
+    "drawingHF": ("header_footer_pictures", "a picture in the header or footer"),
+    "oleObjects": ("embedded_objects", "an embedded object"),
+    "controls": ("form_controls", "a form control, such as a button or a check box"),
+    "ignoredErrors": ("ignored_errors", "cells whose error warnings (the green triangles) are switched off"),
+    "protectedRanges": ("protected_ranges", "ranges protected with a password of their own"),
+    "sortState": ("saved_sort", "a saved sort"),
+    "phoneticPr": ("phonetic_settings", "phonetic guide settings"),
+    "sheetCalcPr": ("calculation_setting", "a setting to work the tab out again on opening"),
+    "dataConsolidate": ("data_consolidation", "a data consolidation"),
+    "cellWatches": ("watched_cells", "watched cells"),
+    "smartTags": ("smart_tags", "smart tags"),
+    "webPublishItems": ("web_publishing", "web publishing settings"),
+    "customProperties": ("custom_properties", "custom properties"),
 }
 #: The kinds of linked part a tab may have and keep. The printer's own settings are not kept, but the page setup is.
 _KEPT_LINKS: Final[frozenset[str]] = frozenset({"drawing", "vmlDrawing", "comments", "table", "pivotTable", "hyperlink", "printerSettings"})
-_DRAWN: Final[Mapping[str, str]] = {
-    "sp": "a shape or text box",
-    "grpSp": "a group of shapes",
-    "cxnSp": "a connector line",
-    "AlternateContent": "a slicer, form control or other newer drawing",
-    "contentPart": "ink drawn by hand",
-    "graphicFrame": "a diagram or other object that is not a chart",
+_DRAWN: Final[Mapping[str, tuple[str, str]]] = {
+    "sp": ("shapes", "a shape or text box"),
+    "grpSp": ("shapes", "a group of shapes"),
+    "cxnSp": ("shapes", "a connector line"),
+    "AlternateContent": ("newer_drawings", "a slicer, form control or other newer drawing"),
+    "contentPart": ("ink", "ink drawn by hand"),
+    "graphicFrame": ("diagrams", "a diagram or other object that is not a chart"),
 }
+#: Every name 'accept_template_losses' takes, in the order the help lists them. Spilling formulas are not among them.
+LOSS_NAMES: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys(
+        [
+            "threaded_comments",
+            *(name for name, _ in _LOST_PARTS.values()),
+            *(name for name, _ in _DRAWN.values()),
+            "other_drawings",
+            "pictures_in_cells",
+            "unreadable_pictures",
+            "unreadable_charts",
+            "comments_on_merged_cells",
+            "linked_parts",
+            "unread_parts",
+        ]
+    )
+)
 
 
-def _refuse_what_would_be_lost(view: TemplateView, sheet: str) -> None:
-    """Refuse a tab to fill holding anything that is not read and written again: named, never dropped."""
+def accept_losses_field() -> ConfigField:
+    """The top-level 'accept_template_losses' setting."""
+    return ConfigField(
+        type="array",
+        description="With 'template_tab: fill': the kinds of content a filled template tab may lose when the workbook "
+        "is written again, by the name a refusal gives, such as threaded_comments. Each kind listed is dropped instead "
+        "of refused. Left out, a tab to fill holding any of them is refused.",
+        non_empty=True,
+        items=ConfigField(type="string", description="One kind, by name, such as threaded_comments.", enum=LOSS_NAMES),
+    )
+
+
+def validate_accepted_losses(config: Mapping[str, Any]) -> None:
+    """Refuse 'accept_template_losses' when no tab is filled in place: it would do nothing."""
+    accepted = config.get(ACCEPT_TEMPLATE_LOSSES)
+    if accepted and not any(is_fill(entry) for entry in config["sheets"]):
+        raise ConfigError(
+            f"write_excel was given {ACCEPT_TEMPLATE_LOSSES!r} ({', '.join(accepted)}) with no tab filled by "
+            f"'template_tab: fill'; it names what a filled tab may lose, so fill a tab or take it out."
+        )
+
+
+def template_losses(view: TemplateView, sheet: str) -> list[tuple[str, str]]:
+    """Everything on a template tab that reading and writing the workbook again would lose: each kind's
+    name, as 'accept_template_losses' lists it, and what it is. Each one once, in the order found."""
     from xml.etree import ElementTree
 
     from ._workbook_file import sheet_parts
 
-    lost: list[str] = []
-    spills: set[str] = set()
+    lost: list[tuple[str, str]] = []
+    in_cells: set[tuple[str, str]] = set()
+    owned: set[str] = set()
     pictures = charts = comments = 0
     with zipfile.ZipFile(view.path) as source:
         names = set(source.namelist())
@@ -429,20 +480,28 @@ def _refuse_what_would_be_lost(view: TemplateView, sheet: str) -> None:
         for _, node in ElementTree.iterparse(source.open(part)):
             tag = node.tag.rsplit("}", 1)[-1]
             if tag == "c" and node.get("cm") is not None:
-                spills.add("a formula that spills into the cells beside it (a dynamic array)")
+                in_cells.add((SPILLING_FORMULAS, "a formula that spills into the cells beside it (a dynamic array)"))
             elif tag == "c" and node.get("vm") is not None:
-                spills.add("a picture in a cell or a linked data type")
+                in_cells.add(("pictures_in_cells", "a picture in a cell or a linked data type"))
             elif tag == "row":
                 node.clear()
             elif tag == "worksheet":
                 for child in node:
                     name = child.tag.rsplit("}", 1)[-1]
                     if name not in _KEPT_PARTS:
-                        lost.append(_LOST_PARTS.get(name, f"the part {name!r}, which is not read"))
-        lost.extend(sorted(spills))
-        for kind, target in rels:
+                        lost.append(_LOST_PARTS.get(name, ("unread_parts", f"the part {name!r}, which is not read")))
+                        # A part this one links to, such as a background's picture, goes with it.
+                        owned.update(value for item in child.iter() for key, value in item.attrib.items() if key == _RELATION_ID)
+        lost.extend(sorted(in_cells))
+        for rel, kind, target in rels:
+            if rel in owned:
+                continue
             if kind not in _KEPT_LINKS:
-                lost.append("threaded comments, with replies" if kind == "threadedComment" else f"a linked part of kind {kind!r}")
+                lost.append(
+                    ("threaded_comments", "threaded comments, with replies")
+                    if kind == "threadedComment"
+                    else ("linked_parts", f"a linked part of kind {kind!r}")
+                )
             elif kind == "drawing":
                 found, drawn = _drawn(source.read(target))
                 pictures, charts = pictures + found[0], charts + found[1]
@@ -450,27 +509,51 @@ def _refuse_what_would_be_lost(view: TemplateView, sheet: str) -> None:
             elif kind == "vmlDrawing":
                 text = source.read(target).decode("utf8", "replace")
                 if re.search(r'ObjectType="(?!Note")', text):
-                    lost.append("a form control, such as a button or a check box")
+                    lost.append(("form_controls", "a form control, such as a button or a check box"))
             elif kind == "comments":
                 comments += len(ElementTree.fromstring(source.read(target)).findall(f"{_MAIN}commentList/{_MAIN}comment"))
     worksheet = view.book[sheet]
     if len(worksheet._images) < pictures:
-        lost.append(f"{pictures - len(worksheet._images)} picture(s) that cannot be read again, such as one in WMF, or with Pillow not installed")
+        lost.append(
+            (
+                "unreadable_pictures",
+                f"{pictures - len(worksheet._images)} picture(s) that cannot be read again, such as one in WMF, or with Pillow not installed",
+            )
+        )
     if len(worksheet._charts) < charts:
-        lost.append(f"{charts - len(worksheet._charts)} chart(s) that cannot be read again")
+        lost.append(("unreadable_charts", f"{charts - len(worksheet._charts)} chart(s) that cannot be read again"))
     noted = sum(1 for cell in worksheet._cells.values() if cell.comment is not None)
     if noted < comments:
-        lost.append(f"{comments - noted} comment(s) on merged cells")
-    if lost:
+        lost.append(("comments_on_merged_cells", f"{comments - noted} comment(s) on merged cells"))
+    return list(dict.fromkeys(lost))
+
+
+def dropped_losses(view: TemplateView, sheet: str, accepted: Sequence[str]) -> list[str]:
+    """What a filled tab holds that 'accept_template_losses' lets the rewrite drop, in a reader's words."""
+    return [what for name, what in template_losses(view, sheet) if name in accepted]
+
+
+def _refuse_what_would_be_lost(view: TemplateView, sheet: str, accepted: Sequence[str] = ()) -> None:
+    """Refuse a tab to fill holding anything that is not read and written again, named, unless
+    'accept_template_losses' lists its kind. Each refusal says which name to list."""
+    refused = [
+        f"{what}, which cannot be accepted: written again it would stop spilling, and its figures could change"
+        if name == SPILLING_FORMULAS
+        else f"{what} (list {name} in {ACCEPT_TEMPLATE_LOSSES!r} to drop it)"
+        for name, what in template_losses(view, sheet)
+        if name not in accepted
+    ]
+    if refused:
         raise ConfigError(
             f"write_excel cannot fill template tab {sheet!r} of '{Path(view.path).name}' in place: it holds "
-            f"{'; '.join(dict.fromkeys(lost))}. The workbook is read and written again, and that would be lost. Take it "
-            f"out of the template tab, or leave 'template_tab' out to replace the tab."
+            f"{'; '.join(refused)}. The workbook is read and written again, and that would be lost. Take it "
+            f"out of the template tab, leave 'template_tab' out to replace the tab, or list the kind in "
+            f"{ACCEPT_TEMPLATE_LOSSES!r} to have it dropped."
         )
 
 
-def _linked(source: zipfile.ZipFile, names: set[str], part: str) -> list[tuple[str, str]]:
-    """Each part a tab links to: its kind, such as 'drawing', and its path in the file."""
+def _linked(source: zipfile.ZipFile, names: set[str], part: str) -> list[tuple[str, str, str]]:
+    """Each part a tab links to: its id, its kind, such as 'drawing', and its path in the file."""
     from xml.etree import ElementTree
 
     folder, name = posixpath.split(part)
@@ -483,16 +566,16 @@ def _linked(source: zipfile.ZipFile, names: set[str], part: str) -> list[tuple[s
             continue
         target = node.get("Target", "")
         path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
-        found.append((node.get("Type", "").rsplit("/", 1)[-1], path))
+        found.append((node.get("Id", ""), node.get("Type", "").rsplit("/", 1)[-1], path))
     return found
 
 
-def _drawn(xml: bytes) -> tuple[tuple[int, int], list[str]]:
-    """How many pictures and charts a drawing holds, and what else it holds, which would be lost."""
+def _drawn(xml: bytes) -> tuple[tuple[int, int], list[tuple[str, str]]]:
+    """How many pictures and charts a drawing holds, and what else it holds, which would be lost: its kind and what it is."""
     from xml.etree import ElementTree
 
     pictures = charts = 0
-    lost = []
+    lost: list[tuple[str, str]] = []
     for anchor in ElementTree.fromstring(xml):
         for child in anchor:
             tag = child.tag.rsplit("}", 1)[-1]
@@ -503,7 +586,7 @@ def _drawn(xml: bytes) -> tuple[tuple[int, int], list[str]]:
             elif tag == "graphicFrame" and any(node.tag.endswith("}chart") for node in child.iter()):
                 charts += 1
             else:
-                lost.append(_DRAWN.get(tag, f"a drawing of kind {tag!r}"))
+                lost.append(_DRAWN.get(tag, ("other_drawings", f"a drawing of kind {tag!r}")))
     return (pictures, charts), lost
 
 
@@ -542,6 +625,12 @@ def template_cell_figures(
                 f"{where}, which holds the formula {getattr(cell.value, 'text', cell.value)}; its saved figure may not be what a "
                 f"spreadsheet works out once this step has written the workbook. Name a cell holding a plain figure, or set "
                 f"'template_values_only' on a tab the step keeps, so the cell is written as that figure."
+                + (
+                    f" Tab {tab!r} is filled by this step, and a formula on a filled tab stays a formula even with "
+                    f"'template_values_only', since it may read the rows written there."
+                    if values_only and tab in filled
+                    else ""
+                )
             )
         saved = view.values[tab].cell(row=row, column=column)
         if saved.value is None:
