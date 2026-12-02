@@ -8,6 +8,7 @@ on the `unmatched` port.
 
 import glob
 import os
+import posixpath
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -28,6 +29,15 @@ from ..authoring import (
     scratch_path,
 )
 from ._files import matching_files
+from ._storage import (
+    STORAGE_NOTES,
+    check_addresses,
+    is_remote,
+    matching_objects,
+    objects_matching,
+    storage_field_help,
+    storage_settings,
+)
 
 _SCHEMA: Final[dict[str, pl.DataType]] = {
     "path": pl.String(),
@@ -83,6 +93,7 @@ class ListFiles:
                 description="Set true to give no rows when nothing matches. Left out, that stops the run.",
                 default=False,
             ),
+            **storage_settings(writes=False),
         }
 
     def help(self) -> ToolHelp:
@@ -122,12 +133,17 @@ class ListFiles:
                 "stops the run.",
                 "With 'paths_matching', `unmatched` is empty when the pattern matches, and holds the "
                 "pattern in a column 'pattern' when it matches nothing under allow_empty: true.",
+                "A pattern in S3, such as 's3://bucket/out/*/2026-11.pdf', lists the objects under it the same "
+                "way: '*' stays within one folder of the key and '**' crosses folders. 'modified' is when the "
+                "object was last stored. A pattern in 'patterns_from' may be an 's3://' address too.",
+                *STORAGE_NOTES,
             ),
             field_help={
                 "paths_matching": "For example 'out/${rules.period}/*.pdf' for this period's documents.",
                 "patterns_from": "For example 'patterns', with that port wired to a table of patterns and "
                 "the partner each one belongs to.",
                 "allow_empty": "Set true where no file is a normal outcome, such as an inbox with nothing new.",
+                **storage_field_help(writes=False),
             },
         )
 
@@ -137,6 +153,8 @@ class ListFiles:
         if len(given) != 1:
             said = "both were" if given else "neither was"
             raise ConfigError(f"list_files needs exactly one of config fields 'paths_matching' and 'patterns_from', but {said} given")
+        # A pattern on the port may be an address, so a sign-in setting is not refused as unused there.
+        check_addresses("list_files", config, ("paths_matching",), any_address=config.get("patterns_from") is not None)
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         if config.get("patterns_from") is not None:
@@ -169,9 +187,12 @@ def _listing(inputs: Ports, config: Mapping[str, Any]) -> tuple[pl.DataFrame, pl
     """The files the patterns match, and the patterns that matched none, or a refusal when none matched."""
     if config.get("patterns_from") is None:
         pattern = config["paths_matching"]
-        found = _files(pattern, "paths_matching")
+        found = _files(pattern, "paths_matching", config)
         if not found and not config["allow_empty"]:
-            matching_files("list_files", "paths_matching", pattern, recursive=True)  # refuses, naming the pattern
+            # Refuses, naming the pattern.
+            if is_remote(pattern):
+                matching_objects("list_files", "paths_matching", pattern, config, recursive=True)
+            matching_files("list_files", "paths_matching", pattern, recursive=True)
         unmatched = pl.DataFrame({PATTERN_COLUMN: [] if found else [pattern]}, schema={PATTERN_COLUMN: pl.String})
         return _file_rows(pattern, found, "paths_matching"), unmatched
 
@@ -188,7 +209,7 @@ def _listing(inputs: Ports, config: Mapping[str, Any]) -> tuple[pl.DataFrame, pl
     carried = [column for column in patterns.columns if column != PATTERN_COLUMN]
     pieces, matched = [], []
     for index, pattern in enumerate(patterns[PATTERN_COLUMN].to_list()):
-        found = _files(pattern, "patterns_from")
+        found = _files(pattern, "patterns_from", config)
         matched.append(bool(found))
         if found:
             files = _file_rows(pattern, found, "patterns_from")
@@ -208,28 +229,41 @@ def _listing(inputs: Ports, config: Mapping[str, Any]) -> tuple[pl.DataFrame, pl
     return rows, unmatched
 
 
-def _files(pattern: str, field: str) -> list[tuple[str, Path]]:
-    """The files one pattern matches, as matching_files gives them, or none; '**' crosses folders."""
+def _files(pattern: str, field: str, config: Mapping[str, Any]) -> list[tuple[str, str, int, datetime]]:
+    """The files one pattern matches, or none; '**' crosses folders.
+
+    Each is the name it is shown by from the pattern's folder, its own name, its size, and when it
+    last changed, in UTC to the second. A file on this computer is found as matching_files finds it,
+    an object in storage as objects_matching finds it.
+    """
     _fixed_folder(pattern, field)
+    if is_remote(pattern):
+        return [
+            (shown, posixpath.basename(one.key), one.size, one.modified)
+            for shown, one in objects_matching("list_files", field, pattern, config, recursive=True)
+        ]
     if not any(Path(hit).is_file() for hit in glob.glob(pattern, recursive=True)):
         return []
-    return matching_files("list_files", field, pattern, recursive=True)
+    found = []
+    for shown, path in matching_files("list_files", field, pattern, recursive=True):
+        status = path.stat()
+        found.append((shown, path.name, status.st_size, datetime.fromtimestamp(int(status.st_mtime), tz=timezone.utc)))
+    return found
 
 
-def _file_rows(pattern: str, found: list[tuple[str, Path]], field: str) -> pl.DataFrame:
+def _file_rows(pattern: str, found: list[tuple[str, str, int, datetime]], field: str) -> pl.DataFrame:
     """One row per file found, in the order given: its path as written, name, folder, size and time."""
     prefix = _fixed_folder(pattern, field)
     rows = []
-    for shown, path in found:
-        status = path.stat()
-        folder = str(Path(shown).parent.as_posix())
+    for shown, name, size, modified in found:
+        folder = posixpath.dirname(shown)
         rows.append(
             {
                 "path": f"{prefix}/{shown}" if prefix else shown,
-                "name": path.name,
-                "folder": None if folder == "." else folder,
-                "bytes": status.st_size,
-                "modified": datetime.fromtimestamp(int(status.st_mtime), tz=timezone.utc),
+                "name": name,
+                "folder": folder or None,
+                "bytes": size,
+                "modified": modified,
             }
         )
     return pl.DataFrame(rows, schema=_SCHEMA, orient="row") if rows else pl.DataFrame(schema=_SCHEMA)

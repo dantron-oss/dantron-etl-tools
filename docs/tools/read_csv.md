@@ -27,16 +27,18 @@ Use read_csv to start a flow from a .csv or .tsv file. The whole file is read to
 | `column_types[].type` | string | required | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | The type, such as 'String', 'Int64', 'Float64', 'Decimal' or 'Date'. |
 | `column_types[].places` | integer | optional |  | Only with type 'Decimal', and required there: the digits after the point, from 0 to 38, such as 2. |
 | `column_types[].format` | string | optional |  | For a date or time: how it is written, such as '%d/%m/%Y'. Left out, year-month-day. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 
 More on some settings:
 
-- `path`: For example 'data/orders.csv'. It must end in .csv or .tsv.
+- `path`: For example 'data/orders.csv' or 's3://example-bucket/in/orders.csv'. It must end in .csv or .tsv.
 - `paths_matching`: For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.
 - `file_column`: For example 'file'. It is added after the other columns.
 - `delimiter`: For example ';' or a tab. One character.
 - `encoding`: For example 'cp1252' for a file saved by older Windows programs.
 - `column_types`: For example [{column: zip, type: String}, {column: price, type: Decimal, places: 2}, {column: ordered_on, type: Date, format: '%d/%m/%Y'}].
 - `skip_rows`: For example 2, to skip two title lines above the header. Not negative.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 
 ## Notes
 
@@ -56,6 +58,10 @@ More on some settings:
 - Every file must have the same columns, in any order; a file that differs is refused, naming it. A column empty in one file takes the others' type, whole numbers and decimals together become decimals, and any other difference is refused.
 - file_column holds each file's name from the pattern's folder, such as 'bank_june.csv'. The saved run records each file's name, rows and SHA-256 hash, so it says exactly which version of each file the figures came from.
 - A name starting '~$', the lock file a spreadsheet program leaves while a file is open, is refused rather than skipped.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
 
 ## Example 1
 

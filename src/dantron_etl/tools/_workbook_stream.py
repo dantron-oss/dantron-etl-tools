@@ -452,7 +452,7 @@ def _save(workbook: Any, path: str, figures: Mapping[str, _Figures], access: Map
                         _fill_figures(source, target, filled[item.filename], item.filename)
                     else:
                         shutil.copyfileobj(source, target, _CHUNK)
-        with open(stable, "rb") as source, opened_for_writing(path, access) as target:
+        with open(stable, "rb") as source, opened_for_writing(path, access, "write_excel") as target:
             shutil.copyfileobj(source, target, _CHUNK)
 
 

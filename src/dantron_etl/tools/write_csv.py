@@ -27,6 +27,14 @@ from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, opened_for_writing, perm
 from ._files import refuse_to_overwrite, require_output_folder, validate_delimiter
 from ._receipts import WRITTEN, WRITTEN_PORT, receipt
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, named, split
+from ._storage import (
+    STORAGE_WRITE_NOTES,
+    check_addresses,
+    is_remote,
+    refuse_to_overwrite_object,
+    storage_field_help,
+    storage_settings,
+)
 
 _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
 
@@ -83,6 +91,7 @@ class WriteCsv:
                 "out, a matching file this run does not write stops the run.",
                 default=False,
             ),
+            **storage_settings(writes=True),
         }
 
     def help(self) -> ToolHelp:
@@ -125,9 +134,10 @@ class WriteCsv:
                 "would look like part of this run. clear_matching_files: true removes every matching "
                 "file first. A file this run writes again needs overwrite: true.",
                 "With file_name_from, a table with no rows writes no file, and needs allow_empty.",
+                *STORAGE_WRITE_NOTES,
             ),
             field_help={
-                "path": "For example 'output/orders.csv'.",
+                "path": "For example 'output/orders.csv', or 's3://example-bucket/out/orders.csv' in S3.",
                 "allow_empty": "Set it when a file may legitimately be empty, such as no refunds this month.",
                 "overwrite": "Set it to true for a flow that runs again and again: without it, the "
                 "second run is refused because the file is already there.",
@@ -135,6 +145,7 @@ class WriteCsv:
                 "set to 'output/regions/*.csv'.",
                 CLEAR_MATCHING_FILES: "Set it when the folder is reused from run to run and a value can "
                 "drop out, such as a region with nothing this week.",
+                **storage_field_help(writes=True),
             },
         )
 
@@ -142,6 +153,7 @@ class WriteCsv:
         """Refuse the wrong extension, a bad delimiter, a missing folder, an overwrite not allowed, and
         owner-only permissions on Windows."""
         refuse_owner_only_on_windows("write_csv", config)
+        check_addresses("write_csv", config, ("path",), written=("path",))
         path = config["path"]
         if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
             raise ConfigError(f"write_csv only writes {' or '.join(_ACCEPTED_EXTENSIONS)} files; got path '{path}'")
@@ -177,7 +189,10 @@ class WriteCsv:
         column = config.get(FILE_NAME_FROM)
         if column is not None:
             files = split("write_csv", frame, column, config["path"], "rows")
-            check_folder("write_csv", config["path"], [file for _, file, _ in files], config["overwrite"], config[CLEAR_MATCHING_FILES])
+            written = [file for _, file, _ in files]
+            check_folder("write_csv", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES], config)
+        elif is_remote(config["path"]):
+            refuse_to_overwrite_object("write_csv", config["path"], "overwrite", config["overwrite"], config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         frame = inputs["rows"]
@@ -187,9 +202,10 @@ class WriteCsv:
             return Ports({"rows": frame, WRITTEN_PORT: receipt([(config["path"], WRITTEN)])})
         files = split("write_csv", frame, column, config["path"], "rows")
         if config[CLEAR_MATCHING_FILES]:
-            clear(config["path"])
-        for _, file, rows in files:
-            _write_csv(rows, str(file), config)
+            clear(config["path"], config, "write_csv")
+        for value, _, rows in files:
+            # Spelled as the step gave it, so an address in storage keeps its '//'.
+            _write_csv(rows, named(config["path"], value), config)
         return Ports({"rows": frame, WRITTEN_PORT: receipt([(named(config["path"], value), WRITTEN) for value, _, _ in files])})
 
 
@@ -205,7 +221,7 @@ def _write_csv(frame: pl.DataFrame, path: str, config: Mapping[str, Any]) -> Non
         to_write = frame.with_columns(
             pl.when(pl.col(name) == "").then(None).otherwise(pl.col(name)).alias(name) for name in string_columns
         )
-    with opened_for_writing(path, config) as out:
+    with opened_for_writing(path, config, "write_csv") as out:
         to_write.write_csv(out, separator=config["delimiter"])
 
 

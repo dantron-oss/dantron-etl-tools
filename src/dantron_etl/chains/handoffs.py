@@ -1,6 +1,7 @@
 """What files and tables a pipeline reads and writes, so a chain can check its order against them.
 
-A file is matched by its full path, from the project folder; a pattern by the files it could match. A table is matched by the environment
+A file is matched by its full path, from the project folder; a pattern by the files it could match.
+An address in storage, such as 's3://bucket/key', is matched as written, never joined to the folder. A table is matched by the environment
 variable naming its connection, its schema and its name. Both are compared without regard to
 capitals, and a table written without a schema matches the same table in any schema: a hand-off
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from ..spec import Pipeline
+from ..tools._storage import is_remote
 
 __all__ = ["READER_CATEGORY", "WRITER_CATEGORY", "Target", "Touch", "touches"]
 
@@ -147,6 +149,9 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
 
 
 def _file(written: str, root: Path, *, pattern: bool = False) -> Target:
+    if is_remote(written):
+        # An address in storage, such as 's3://bucket/key', is the same wherever the project is.
+        return Target("file", written, written, pattern=pattern)
     full = os.path.normpath(Path(root) / written)
     shown = full if Path(written).is_absolute() else Path(os.path.normpath(written)).as_posix()
     return Target("file", shown, full, pattern=pattern)

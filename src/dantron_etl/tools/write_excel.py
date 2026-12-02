@@ -9,8 +9,8 @@ wrapping, tables) and `_workbook_examples`. What a cell can hold is in `_spreads
 Why: docs/design/tools.md#write_excel
 """
 
-from collections.abc import Mapping, Sequence
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +38,17 @@ from ._spreadsheet import (
 from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refuse_owner_only_on_windows
 from ._files import refuse_to_overwrite, require_output_folder
 from ._per_value import CLEAR_MATCHING_FILES, FILE_NAME_FROM, check_folder, check_path, clear, fits
+from ._storage import (
+    STORAGE_WRITE_NOTES,
+    check_addresses,
+    is_remote,
+    local_copy,
+    refuse_to_overwrite_object,
+    remove_if_there,
+    stored_size,
+    storage_field_help,
+    storage_settings,
+)
 from ._workbook_checks import (
     names_the_same_file,
     table_name,
@@ -523,6 +534,7 @@ class WriteExcel:
                 "out, a matching file this run does not write stops the run.",
                 default=False,
             ),
+            **storage_settings(writes=True),
         }
 
     def help(self) -> ToolHelp:
@@ -900,6 +912,9 @@ class WriteExcel:
                 "With 'fill_unbanded: true' the band-row cells over columns with no band take that style too, so "
                 "the band row reads as one bar.",
                 *STREAMING_NOTES,
+                *STORAGE_WRITE_NOTES,
+                "'template' may be an 's3://' address too. It is fetched for each run and only read, never "
+                "written, so 'path' may not name the same address.",
             ),
             field_help={
                 "path": "For example 'output/monthly_report.xlsx'. The folder must already exist.",
@@ -907,8 +922,9 @@ class WriteExcel:
                 "an input of this step.",
                 "overwrite": "Set it to true for a flow that runs again and again: without it, the "
                 "second run is refused because the file is already there.",
-                "template": "For example 'templates/report.xlsx'. It is never written to, so the "
-                "same template works again next run.",
+                "template": "For example 'templates/report.xlsx' or 's3://example-bucket/templates/report.xlsx'. "
+                "It is never written to, so the same template works again next run.",
+                **storage_field_help(writes=True),
             },
         )
 
@@ -921,6 +937,7 @@ class WriteExcel:
         A port named twice is also refused by the loader; it is checked here too for a tool run on its own.
         """
         refuse_owner_only_on_windows("write_excel", config)
+        check_addresses("write_excel", config, ("path", "template"), written=("path",))
         path = config["path"]
         require_xlsx_path("write_excel", path)
         validate_streaming(config)
@@ -1064,7 +1081,7 @@ class WriteExcel:
                     f"write_excel refuses a template that fits its own path: '{template}' matches '{path}', so "
                     f"it would be taken for one of this run's workbooks, and removed or overwritten"
                 )
-            if template is not None and not Path(template).exists():
+            if template is not None and not is_remote(template) and not Path(template).exists():
                 raise ConfigError(f"write_excel cannot find the template '{template}'; check the path")
             return
         if config.get(CLEAR_MATCHING_FILES):
@@ -1072,7 +1089,7 @@ class WriteExcel:
         if template is None:
             refuse_to_overwrite("write_excel", path, "overwrite", config["overwrite"])
             return
-        if names_the_same_file(template, path):
+        if template == path if is_remote(template) or is_remote(path) else names_the_same_file(template, path):
             raise ConfigError(
                 f"write_excel refuses to write to its own template; 'template' is '{template}' "
                 f"and 'path' is '{path}', and the two name the same file on disk. The template is "
@@ -1080,7 +1097,7 @@ class WriteExcel:
                 f"from. Change 'path' to name the pack to be delivered, somewhere other than the "
                 f"template."
             )
-        if not Path(template).exists():
+        if not is_remote(template) and not Path(template).exists():
             raise ConfigError(
                 f"write_excel cannot find the template '{template}'; a template that is not "
                 f"there is not a template. Check the path, or leave 'template' out to start from "
@@ -1093,32 +1110,15 @@ class WriteExcel:
 
         Every frame is checked first, so a refusal about the last tab leaves no file and an untouched
         template. A rule naming a missing column is refused here, the first point the columns are known.
+        A template in storage is fetched first, and checked here as one on disk is checked when the
+        settings are read; a file already at an address in storage is asked about here.
         """
-        books = _checked_plan(config, inputs)
-        not_allowed = [entry for entry in config["sheets"] if not (entry.get("allow_empty") or entry.get("omit_when_empty"))]
-        if config.get(FILE_NAME_FROM) is not None and not books and not_allowed:
-            raise DataError(
-                f"write_excel refuses port {not_allowed[0]['port']!r}: no port bound for '{config['path']}' has a row, so "
-                f"there is no value of {config[FILE_NAME_FROM]!r} to name a workbook after, and no workbook at all looks "
-                f"like a quiet month even when something upstream failed; set allow_empty: true on the sheet entries "
-                f"if that is normal",
-                offending=None,
-                total=0,
-            )
-        for spec in _table_specs(config):
-            frame = _as_written(config, spec, inputs[spec["port"]])
-            _refuse_what_no_cell_holds(spec, frame)
-
-        checked: set[frozenset[str]] = set()
-        sources = pivot_sources(config["template"]) if config["template"] is not None else []
-        with _template_view(config) as view:
-            for book in books:
-                if not _skipped(config, book):
-                    _validate_book(config, book, inputs, view, sources, checked)
-
-        if config.get(FILE_NAME_FROM) is not None:
-            written = [Path(book.path) for book in books if not _skipped(config, book)]
-            check_folder("write_excel", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES])
+        with _local_template(config) as local:
+            if is_remote(config["template"]):
+                _check_template(local)
+            _validate_inputs(inputs, local)
+        if config.get(FILE_NAME_FROM) is None and is_remote(config["path"]):
+            refuse_to_overwrite_object("write_excel", config["path"], "overwrite", config["overwrite"], config)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         """Open each workbook once, write every tab, and save it once.
@@ -1127,29 +1127,91 @@ class WriteExcel:
         workbook can answer it, and it comes before the save, so a refused run leaves nothing behind.
         With file_name_from it is asked of the template before any file is removed or written.
         """
-        books = plan(config, {port: inputs[port] for port in _ports(config)})
-        if config.get(FILE_NAME_FROM) is not None:
-            with opened_once(config["path"], config["template"]) as book:
-                every_tab = [tab for planned in books for tab in planned.tabs]
-                refuse_names_in_use(book, _named_tabs(every_tab), _filled(every_tab))
-                for sheet in dict.fromkeys(tab.sheet for tab in every_tab if not is_fill(tab.entry)):
-                    empty_tab(book, sheet, replace=config["overwrite"])
-            if config[CLEAR_MATCHING_FILES]:
-                clear(config["path"])
-        files: list[tuple[str, str]] = []
-        notes: dict[str, None] = {}
-        for planned in books:
-            if _skipped(config, planned):
-                # Not written this run, so last run's file must not stand in for it.
-                if config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
-                    Path(planned.path).unlink()
-                files.append((planned.path, SKIPPED))
-                continue
-            errors = _write_workbook(config, planned, inputs)
-            if errors:
-                notes[_errors_note(config["template_formula_errors"], errors)] = None
-            files.append((planned.path, WRITTEN))
-        return Ports({WRITTEN_PORT: receipt(files)}, notes=list(notes))
+        with _local_template(config) as local:
+            return _execute(inputs, local)
+
+
+@contextmanager
+def _local_template(config: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    """The settings with a template in storage fetched to a temporary file of the same name; else as given."""
+    template = config["template"]
+    if not is_remote(template):
+        yield config
+        return
+    if stored_size("write_excel", "template", template, config) is None:
+        raise ConfigError(
+            f"write_excel cannot find the template '{template}'; a template that is not there is not a template. "
+            f"Check the address, or leave 'template' out to start from nothing."
+        )
+    with local_copy("write_excel", "template", template, config) as copy:
+        yield {**config, "template": copy}
+
+
+def _check_template(config: Mapping[str, Any]) -> None:
+    """The checks validate_config makes of a template on disk, made of one fetched from storage."""
+    _refuse_template_settings(config)
+    asks = _filled_entries(config) or template_cell_refs(_table_specs(config))
+    names = template_tabs(config["template"]) if asks else None
+    validate_fill_entries(config, names)
+    validate_template_cells(config, _table_specs(config), names)
+
+
+def _validate_inputs(inputs: Ports, config: Mapping[str, Any]) -> None:
+    """WriteExcel.validate_inputs, with any template already on this computer."""
+    books = _checked_plan(config, inputs)
+    not_allowed = [entry for entry in config["sheets"] if not (entry.get("allow_empty") or entry.get("omit_when_empty"))]
+    if config.get(FILE_NAME_FROM) is not None and not books and not_allowed:
+        raise DataError(
+            f"write_excel refuses port {not_allowed[0]['port']!r}: no port bound for '{config['path']}' has a row, so "
+            f"there is no value of {config[FILE_NAME_FROM]!r} to name a workbook after, and no workbook at all looks "
+            f"like a quiet month even when something upstream failed; set allow_empty: true on the sheet entries "
+            f"if that is normal",
+            offending=None,
+            total=0,
+        )
+    for spec in _table_specs(config):
+        frame = _as_written(config, spec, inputs[spec["port"]])
+        _refuse_what_no_cell_holds(spec, frame)
+
+    checked: set[frozenset[str]] = set()
+    sources = pivot_sources(config["template"]) if config["template"] is not None else []
+    with _template_view(config) as view:
+        for book in books:
+            if not _skipped(config, book):
+                _validate_book(config, book, inputs, view, sources, checked)
+
+    if config.get(FILE_NAME_FROM) is not None:
+        written = [Path(book.path) for book in books if not _skipped(config, book)]
+        check_folder("write_excel", config["path"], written, config["overwrite"], config[CLEAR_MATCHING_FILES], config)
+
+
+def _execute(inputs: Ports, config: Mapping[str, Any]) -> Ports:
+    """WriteExcel.execute, with any template already on this computer."""
+    books = plan(config, {port: inputs[port] for port in _ports(config)})
+    if config.get(FILE_NAME_FROM) is not None:
+        with opened_once(config["path"], config["template"]) as book:
+            every_tab = [tab for planned in books for tab in planned.tabs]
+            refuse_names_in_use(book, _named_tabs(every_tab), _filled(every_tab))
+            for sheet in dict.fromkeys(tab.sheet for tab in every_tab if not is_fill(tab.entry)):
+                empty_tab(book, sheet, replace=config["overwrite"])
+        if config[CLEAR_MATCHING_FILES]:
+            clear(config["path"], config, "write_excel")
+    files: list[tuple[str, str]] = []
+    notes: dict[str, None] = {}
+    for planned in books:
+        if _skipped(config, planned):
+            # Not written this run, so last run's file must not stand in for it.
+            if config.get(FILE_NAME_FROM) is None and is_remote(planned.path):
+                remove_if_there("write_excel", planned.path, config)
+            elif config.get(FILE_NAME_FROM) is None and Path(planned.path).is_file():
+                Path(planned.path).unlink()
+            files.append((planned.path, SKIPPED))
+            continue
+        errors = _write_workbook(config, planned, inputs)
+        if errors:
+            notes[_errors_note(config["template_formula_errors"], errors)] = None
+        files.append((planned.path, WRITTEN))
+    return Ports({WRITTEN_PORT: receipt(files)}, notes=list(notes))
 
 
 def _validate_book(

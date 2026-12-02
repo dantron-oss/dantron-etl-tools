@@ -671,6 +671,7 @@ class TestReadExcelInTheCatalog:
             "skip_rows",
             "header_row_containing",
             "as_text",
+            "aws_profile",
         }
         assert template["path"].required is False, "'path' or 'paths_matching', and naming neither is refused"
         assert template["path"].non_empty is True

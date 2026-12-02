@@ -1283,6 +1283,38 @@ raises while writing (a full disk) can still stop the run part way; nothing chec
 **No rows writes no file.** With `allow_empty`, an empty frame writes nothing, and the folder check
 still applies, so last week's files are not left behind looking current.
 
+## Files in cloud storage
+
+**An address, not a tool.** A file in Amazon S3 is named where a path goes: `s3://bucket/key`. A
+separate `read_s3` tool would repeat every reader's settings and drift from them. The scheme picks a
+backend in `tools/_storage.py`; S3 is the only one built (`tools/_s3.py`, boto3 as the `s3` extra).
+Azure and Google Cloud would be more backends behind the same functions, with their own sign-in
+settings. Any other scheme is refused, naming the ones that are supported.
+
+**The same file, through the same code.** A read fetches the object and hands its bytes to the code
+that reads a local file (a temporary copy where that code needs a path). A write builds the file
+exactly as a local write does, through the same opened-for-writing helper, then uploads it, so the
+object holds the bytes a local file would.
+
+**Sign-in is the AWS command line's.** People sign in with SSO (`aws sso login --profile x`), so the
+step names a profile (`aws_profile`), never a key. A profile name is not a secret, and a pipeline
+file stays safe to commit. Region comes from the profile, then `AWS_REGION`. An AWS error becomes a
+refusal naming the error code, the address and what to do; AWS's own message is not repeated, since
+it can name accounts and roles.
+
+**The checks before a local write come before an upload, but not at load.** `validate_config` is
+called when a pipeline loads and must not reach the network, so the overwrite check, the folder check
+of `file_name_from` and a template's tabs are asked of S3 in `validate_inputs`, still before anything
+is written. Asking whether an object exists needs the account to list the bucket (without it S3
+answers "forbidden" for a missing key), which is named in the refusal.
+
+**Access is the bucket's.** No ACL is ever sent, and `permissions: owner_only` is refused with an S3
+path. Encryption is left to the bucket unless `s3_encryption` asks for `aws:kms` or `AES256`: many
+buckets insist on KMS by policy, and a forced AES256 would be refused there.
+
+**What stays local.** `package_files` builds a folder and a zip on disk, and `write_pdf`'s logo is
+drawn from disk; both refuse an S3 address by name for now.
+
 ## write_table
 
 **`replace` is one transaction.** It empties the table and loads the frame as one unit, so a write that

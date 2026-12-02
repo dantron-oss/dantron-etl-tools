@@ -101,6 +101,9 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].align[].align` | string | required | `left`, `center`, `right` | left, center or right. |
 | `blocks[].position` | string | optional | `left`, `center`, `right` | With 'table': where a table narrower than the page sits across it: left, center or right. Left out, left. |
 | `blocks[].widths_fit` | string | optional | `refuse`, `shrink` | With 'table': what to do when the stated widths do not fit the page. 'refuse' stops the run; 'shrink' narrows every stated width by one factor until the table fits. Left out, 'refuse'. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
+| `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
+| `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
 
 More on some settings:
 
@@ -108,6 +111,9 @@ More on some settings:
 - `logo`: For example 'config/assets/logo.png'.
 - `logo_width`: For example 1.5, with 'logo_height' left out to keep the picture's shape.
 - `allow_empty`: Set it when a month may have no documents, such as no partner owed a statement.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
+- `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
+- `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
 
 ## Notes
 
@@ -133,6 +139,14 @@ More on some settings:
 - Every document is drawn and checked before any file is written, and the same rows always give the same file, byte for byte.
 - With 'file_name_from' the rules of write_csv and write_excel apply: each value must be a safe file name, and a matching file this run does not write stops the run unless clear_matching_files is true.
 - With 'file_name_from' and no rows at all there is no document to write, and the run stops, unless 'allow_empty' is true. Then no PDF is written, 'clear_matching_files' still clears, and 'written' has one row: the configured path, with status 'skipped'.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Writing to an 's3://' address builds the same file a local write makes, byte for byte, then uploads it. Every check comes first: an object already there needs 'overwrite', 'clear_matching_files' removes the matching objects, and nothing is uploaded until every check has passed.
+- No ACL is set on an upload: the bucket's own policy decides who may open the file. 'permissions: owner_only' is refused with an 's3://' address for that reason.
+- 's3_encryption' sets how S3 encrypts each file: 'aws:kms', with 's3_kms_key_id' to name a key, or 'AES256'. Left out, the bucket's own default applies. A bucket that insists on KMS refuses AES256.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
+- The logo is read from this computer only; a 'logo' in storage, such as an 's3://' address, is refused. Keep the logo in the project.
 
 ## Example 1
 

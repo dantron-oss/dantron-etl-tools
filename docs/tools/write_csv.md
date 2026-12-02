@@ -22,14 +22,20 @@ Use write_csv to deliver a table as a CSV file: a header row, then every row of 
 | `allow_empty` | boolean | default `false` |  | Set true to write a table with no rows as a file with only the header. |
 | `file_name_from` | string | optional |  | Write one file per value of this column: each value takes the place of the '*' in 'path'. Left out, one file. |
 | `clear_matching_files` | boolean | default `false` |  | With 'file_name_from': remove every file matching 'path' before writing. Left out, a matching file this run does not write stops the run. |
+| `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
+| `s3_encryption` | string | optional | `aws:kms`, `AES256` | With an 's3://' address: how S3 encrypts each file it stores, 'aws:kms' or 'AES256'. Left out, the bucket's own default applies. |
+| `s3_kms_key_id` | string | optional |  | With 's3_encryption: aws:kms': the KMS key to encrypt with. Left out, the bucket's or the account's default KMS key. |
 
 More on some settings:
 
-- `path`: For example 'output/orders.csv'.
+- `path`: For example 'output/orders.csv', or 's3://example-bucket/out/orders.csv' in S3.
 - `allow_empty`: Set it when a file may legitimately be empty, such as no refunds this month.
 - `overwrite`: Set it to true for a flow that runs again and again: without it, the second run is refused because the file is already there.
 - `file_name_from`: For example 'file_name', a column made in a formula step, with 'path' set to 'output/regions/*.csv'.
 - `clear_matching_files`: Set it when the folder is reused from run to run and a value can drop out, such as a region with nothing this week.
+- `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
+- `s3_encryption`: For example 'aws:kms', where the bucket's policy asks for KMS encryption.
+- `s3_kms_key_id`: For example 'alias/reporting-key', or the key's ARN.
 
 ## Notes
 
@@ -48,6 +54,13 @@ More on some settings:
 - Two values that differ only in capitals are refused: on Windows and macOS they are one file, and the second would overwrite the first.
 - A file in the folder matching 'path' that this run does not write stops the run, since it would look like part of this run. clear_matching_files: true removes every matching file first. A file this run writes again needs overwrite: true.
 - With file_name_from, a table with no rows writes no file, and needs allow_empty.
+- A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
+- S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
+- An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
+- Writing to an 's3://' address builds the same file a local write makes, byte for byte, then uploads it. Every check comes first: an object already there needs 'overwrite', 'clear_matching_files' removes the matching objects, and nothing is uploaded until every check has passed.
+- No ACL is set on an upload: the bucket's own policy decides who may open the file. 'permissions: owner_only' is refused with an 's3://' address for that reason.
+- 's3_encryption' sets how S3 encrypts each file: 'aws:kms', with 's3_kms_key_id' to name a key, or 'AES256'. Left out, the bucket's own default applies. A bucket that insists on KMS refuses AES256.
+- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
 
 ## Example 1
 

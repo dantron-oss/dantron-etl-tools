@@ -26,6 +26,17 @@ from ..authoring import (
     check_output_column,
     scratch_path,
 )
+from ._storage import (
+    STORAGE_NOTES,
+    check_addresses,
+    storage_field_help,
+    is_remote,
+    local_copy,
+    matching_objects,
+    object_address,
+    require_object,
+    storage_settings,
+)
 from ._files import (
     check_source_fields,
     file_read,
@@ -135,6 +146,7 @@ class ReadExcel:
                 description="Set true to read every cell as text, then convert columns with cast_columns.",
                 default=False,
             ),
+            **storage_settings(writes=False),
         }
 
     def help(self) -> ToolHelp:
@@ -211,9 +223,10 @@ class ReadExcel:
                 "each cell from the right reading, so a large sheet takes a few times longer.",
                 "The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes "
                 "back 99999999999.990005493.",
+                *STORAGE_NOTES,
             ),
             field_help={
-                "path": "For example 'data/sales.xlsx' or 'data/sales.xls'.",
+                "path": "For example 'data/sales.xlsx', 'data/sales.xls' or 's3://example-bucket/in/sales.xlsx'.",
                 "paths_matching": "For example 'inbox/sales_*.xlsx'.",
                 "file_column": "For example 'file'. It is added after the other columns.",
                 "sheet": "For example 'Sales'. It must match exactly.",
@@ -225,11 +238,13 @@ class ReadExcel:
                 "sheet's name.",
                 AS_TEXT: "Use it when a column mixes figures and text, then say what each column is with "
                 "cast_columns.",
+                **storage_field_help(writes=False),
             },
         )
 
     def validate_config(self, config: Mapping[str, Any]) -> None:
         """Refuse a path that is not .xlsx or .xls, a negative skip, and a sheet setting that is missing, doubled or misplaced."""
+        check_addresses("read_excel", config, ("path", "paths_matching"))
         if check_source_fields("read_excel", config, _FORMATS) is None:
             path = config["path"]
             if not path.lower().endswith(_FORMATS):
@@ -274,28 +289,55 @@ class ReadExcel:
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a workbook that is not there, or a pattern matching none, before the run starts."""
-        if config.get("paths_matching") is not None:
-            matching_files("read_excel", "paths_matching", config["paths_matching"])
+        pattern = config.get("paths_matching")
+        if is_remote(pattern):
+            matching_objects("read_excel", "paths_matching", pattern, config)
+            return
+        if pattern is not None:
+            matching_files("read_excel", "paths_matching", pattern)
+            return
+        if is_remote(config["path"]):
+            require_object("read_excel", "path", config["path"], config)
             return
         require_file_to_read("read_excel", config["path"])
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         pattern = config.get("paths_matching")
+        if pattern is None and is_remote(config["path"]):
+            with local_copy("read_excel", "path", config["path"], config) as copy:
+                return Ports({"rows": _read_workbook(copy, config, shown=config["path"])})
         if pattern is None:
             return Ports({"rows": _read_workbook(config["path"], config)})
         frames: list[tuple[str, pl.DataFrame]] = []
         files: list[FileRead] = []
-        for name, path in matching_files("read_excel", "paths_matching", pattern):
-            data = path.read_bytes()
-            frame = _read_workbook(str(path), config)
+        for name, data, frame in _workbooks(pattern, config):
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             frames.append((name, frame))
             files.append(file_read(name, data, frame.height))
         return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files)
 
 
-def _read_workbook(path: str, config: Mapping[str, Any]) -> pl.DataFrame:
-    """One workbook read as the settings say: its one sheet, or its matching sheets stacked."""
+def _workbooks(pattern: str, config: Mapping[str, Any]) -> Iterator[tuple[str, bytes, pl.DataFrame]]:
+    """Each workbook the pattern matches, in name order: the name it is shown by, its bytes, and its rows."""
+    if not is_remote(pattern):
+        for name, path in matching_files("read_excel", "paths_matching", pattern):
+            yield name, path.read_bytes(), _read_workbook(str(path), config)
+        return
+    for name, found in matching_objects("read_excel", "paths_matching", pattern, config):
+        where = object_address(pattern, found.key)
+        with local_copy("read_excel", "paths_matching", where, config) as copy:
+            with open(copy, "rb") as handle:
+                data = handle.read()
+            yield name, data, _read_workbook(copy, config, shown=where)
+
+
+def _read_workbook(path: str, config: Mapping[str, Any], shown: str | None = None) -> pl.DataFrame:
+    """One workbook read as the settings say: its one sheet, or its matching sheets stacked.
+
+    ``path`` is the file read; ``shown`` is how a refusal names it, when that differs, as for a copy
+    fetched from storage.
+    """
+    shown = shown or path
     sheet = config.get("sheet")
     has_header = config["has_header"]
     skip_rows = config["skip_rows"]
@@ -306,19 +348,19 @@ def _read_workbook(path: str, config: Mapping[str, Any]) -> pl.DataFrame:
     except Exception as error:
         mismatch = _what_the_file_holds(path)
         reason = mismatch if mismatch is not None else str(error)
-        raise ConfigError(f"read_excel could not open '{path}' as an Excel workbook: {reason}") from error
+        raise ConfigError(f"read_excel could not open '{shown}' as an Excel workbook: {reason}") from error
 
     sheet_names = reader.sheet_names
     if sheet is None:
-        return _read_matching(reader, path, config)
+        return _read_matching(reader, path, config, shown)
     if sheet not in sheet_names:
         raise ConfigError(
-            f"read_excel found no sheet named {sheet!r} in '{path}'; the sheets present are: "
+            f"read_excel found no sheet named {sheet!r} in '{shown}'; the sheets present are: "
             f"{', '.join(sheet_names)}"
         )
     if config[HEADER_ROW_CONTAINING] is not None:
-        skip_rows = _header_row(reader, path, sheet, config[HEADER_ROW_CONTAINING])
-    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT])
+        skip_rows = _header_row(reader, shown, sheet, config[HEADER_ROW_CONTAINING])
+    return _read_sheet(reader, path, sheet, has_header, skip_rows, config[AS_TEXT], shown=shown)
 
 
 def _import_fastexcel() -> Any:
@@ -371,7 +413,7 @@ def _xlsxwriter() -> Any:
     return xlsxwriter
 
 
-def _read_matching(reader: Any, path: str, config: Mapping[str, Any]) -> pl.DataFrame:
+def _read_matching(reader: Any, path: str, config: Mapping[str, Any], shown: str) -> pl.DataFrame:
     """Every sheet whose name matches ``sheets_matching``, read one by one and stacked in workbook order."""
     pattern = config["sheets_matching"]
     column = config["sheet_column"]
@@ -380,7 +422,7 @@ def _read_matching(reader: Any, path: str, config: Mapping[str, Any]) -> pl.Data
     matched = [name for name, hit in zip(sheet_names, hits, strict=True) if hit]
     if not matched:
         raise ConfigError(
-            f"config field 'sheets_matching' pattern `{pattern}` matches no sheet in '{path}'; the "
+            f"config field 'sheets_matching' pattern `{pattern}` matches no sheet in '{shown}'; the "
             f"sheets present are: {', '.join(sheet_names)}"
         )
 
@@ -388,8 +430,8 @@ def _read_matching(reader: Any, path: str, config: Mapping[str, Any]) -> pl.Data
     for name in matched:
         skip_rows = config["skip_rows"]
         if config[HEADER_ROW_CONTAINING] is not None:
-            skip_rows = _header_row(reader, path, name, config[HEADER_ROW_CONTAINING])
-        frame = _read_sheet(reader, path, name, config["has_header"], skip_rows, config[AS_TEXT])
+            skip_rows = _header_row(reader, shown, name, config[HEADER_ROW_CONTAINING])
+        frame = _read_sheet(reader, path, name, config["has_header"], skip_rows, config[AS_TEXT], shown=shown)
         check_output_column(frame, column, "sheet_column", replace=None)
         frames.append((name, frame))
 
@@ -486,18 +528,20 @@ def _read_sheet(
     has_header: bool,
     skip_rows: int,
     as_text: bool = False,
+    shown: str | None = None,
 ) -> pl.DataFrame:
-    """One sheet, read exactly as naming it in ``sheet`` reads it."""
+    """One sheet, read exactly as naming it in ``sheet`` reads it. ``shown`` names the file in a refusal."""
+    shown = shown or path
     try:
         raw_header = reader.load_sheet_by_name(sheet, header_row=None, skip_rows=skip_rows, n_rows=1).to_polars()
         header_text = reader.load_sheet_by_name(
             sheet, header_row=None, skip_rows=skip_rows, n_rows=1, dtypes="string"
         ).to_polars()
     except Exception as error:
-        raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{path}': {error}") from error
+        raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{shown}': {error}") from error
 
     if raw_header.height == 0:
-        raise ConfigError(f"read_excel found nothing on sheet {sheet!r} in '{path}'")
+        raise ConfigError(f"read_excel found nothing on sheet {sheet!r} in '{shown}'")
 
     if has_header:
         _validate_header_row(raw_header.row(0), sheet)
@@ -524,7 +568,7 @@ def _read_sheet(
         frame = read(read_options)
         text = read({**read_options, "dtypes": "string"})
     except Exception as error:
-        raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{path}': {error}") from error
+        raise ConfigError(f"read_excel could not read sheet {sheet!r} in '{shown}': {error}") from error
 
     _refuse_text_the_typed_read_lost(frame, text, sheet, has_header)
     if frame.width == 0:
