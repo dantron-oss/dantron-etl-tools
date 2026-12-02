@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.19.4] - 2026-12-02
+
+A PDF title per document, date headings in workbooks, and side-by-side block titles.
+
 ### Added
 
 - **A PDF table's title can come from a column.** `title_from: <column>` on a write_pdf table block
@@ -1072,7 +1076,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.4...HEAD
+[0.19.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.19.0...v0.19.1
