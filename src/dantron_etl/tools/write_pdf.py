@@ -43,8 +43,9 @@ _HEADING_SETTINGS: Final[tuple[str, ...]] = ("heading_labels", "heading_labels_f
 #: The settings only a table block reads.
 _TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "headings", "font_size", "formats", "row_styles", "cell_styles", "widths", "widths_fit", "drop_empty_columns",
-    *_HEADING_SETTINGS,
+    "align", "position", *_HEADING_SETTINGS,
 )
+_ALIGNS: Final[tuple[str, ...]] = ("left", "center", "right")
 _LOGO_HEIGHT: Final[float] = 0.75
 _LARGEST_LOGO: Final[float] = 10
 _SMALLEST_FONT: Final[float] = 6
@@ -158,6 +159,14 @@ class WritePdf:
                                 "column": ConfigField(type="string", description="The column holding its value.", required=True, non_empty=True),
                             },
                         ),
+                    ),
+                    "label_style": ConfigField(
+                        type="object",
+                        description="How the field labels look. Left out, bold and lined up left.",
+                        fields={
+                            "bold": ConfigField(type="boolean", description="Set false for plain labels."),
+                            "align": ConfigField(type="string", description="left or right: right sets each label against its value.", enum=("left", "right")),
+                        },
                     ),
                 },
             ),
@@ -279,6 +288,22 @@ class WritePdf:
                                 fields={**aim, "inches": ConfigField(type="number", description="The width, in inches.", required=True)},
                             ),
                         ),
+                        "align": ConfigField(
+                            type="array",
+                            description="With 'table': how a column's cells line up, its heading too: left, center or right. "
+                            "Left out, text lines up left and numbers right.",
+                            items=ConfigField(
+                                type="object",
+                                description="One rule.",
+                                fields={**aim, "align": ConfigField(type="string", description="left, center or right.", required=True, enum=_ALIGNS)},
+                            ),
+                        ),
+                        "position": ConfigField(
+                            type="string",
+                            description="With 'table': where a table narrower than the page sits across it: left, center "
+                            "or right. Left out, left.",
+                            enum=_ALIGNS,
+                        ),
                         "widths_fit": ConfigField(
                             type="string",
                             description="With 'table': what to do when the stated widths do not fit the page. 'refuse' "
@@ -319,6 +344,12 @@ class WritePdf:
                 "too wide for the page are refused rather than cut, unless 'widths_fit: shrink', which narrows "
                 "every stated width by one factor until the table fits. A column narrowed below its text is not "
                 "wrapped, so look at the PDF.",
+                "'align' lines a column's cells and its heading up left, center or right, by 'column' or 'type': "
+                "{column: figure, align: right} puts figures written as text, such as '30.0%' or '-', flush right "
+                "like numbers. Left out, text lines up left and numbers right. A column rule beats a type rule.",
+                "'position' places a table narrower than the page across it: left (left out), center or right.",
+                "The letterhead's 'label_style: {bold: false, align: right}' draws plain labels set against their "
+                "values, as in 'Date: 2026-11-30'. Left out, labels are bold and line up left.",
                 "'drop_empty_columns' leaves a column out of one document's table when it is empty on every one "
                 "of that document's rows: null, or blank text. Columns to its right move left, and its width, "
                 "format and cell-style rules are skipped there. A rule names one 'column' or a 'type', such as "
@@ -421,7 +452,7 @@ class WritePdf:
                 if size is not None and not _SMALLEST_FONT <= size <= 40:
                     raise ConfigError(f"write_pdf was given {name!r} {size} on {where}; give {_SMALLEST_FONT:g} to 40.")
             _check_heading_settings(block, where)
-            for field in ("formats", "cell_styles", "widths", "drop_empty_columns"):
+            for field in ("formats", "cell_styles", "widths", "drop_empty_columns", "align"):
                 seen: set[tuple[Any, Any, Any]] = set()
                 for rule in block.get(field) or ():
                     aimed = [name for name in ("column", "type") if rule.get(name) is not None]
@@ -646,7 +677,12 @@ def _letterhead(rows: Mapping[str, pl.DataFrame], config: Mapping[str, Any], nam
             )
         values = [_as_text(frame[column], None, f"letterhead column {column!r}")[0][0] for column in columns]
         fields = Table([[field["label"], value] for field, value in zip(heading["fields"], values, strict=True)], hAlign="RIGHT")
-        fields.setStyle(TableStyle([("FONT", (0, 0), (0, -1), "Helvetica-Bold", 9), ("FONT", (1, 0), (1, -1), "Helvetica", 9)]))
+        look = heading.get("label_style") or {}
+        label_font = "Helvetica" if look.get("bold") is False else "Helvetica-Bold"
+        commands = [("FONT", (0, 0), (0, -1), label_font, 9), ("FONT", (1, 0), (1, -1), "Helvetica", 9)]
+        if look.get("align") == "right":
+            commands.append(("ALIGN", (0, 0), (0, -1), "RIGHT"))
+        fields.setStyle(TableStyle(commands))
         right = fields
     if left == "" and right == "":
         return []
@@ -710,7 +746,7 @@ def _cells(
     drawn = frame.drop(when)
     named = {
         field: [rule["column"] for rule in block.get(field) or () if rule.get("column") is not None]
-        for field in ("formats", "cell_styles", "widths", "drop_empty_columns", "heading_labels")
+        for field in ("formats", "cell_styles", "widths", "drop_empty_columns", "heading_labels", "align")
     }
     named["blank_headings"] = list(block.get("blank_headings") or ())
     for field, names in named.items():
@@ -790,7 +826,8 @@ def _table(block: Mapping[str, Any], frame: pl.DataFrame, labels: pl.DataFrame |
     start = size = block.get("font_size") or _DEFAULT_FONT
 
     def build(widths: list[float | None], size: float) -> tuple[Any, float]:
-        table = Table(data or [[""]], repeatRows=1 if show_headings else 0, hAlign="LEFT", colWidths=widths if any(widths) else None)
+        position = (block.get("position") or "left").upper()
+        table = Table(data or [[""]], repeatRows=1 if show_headings else 0, hAlign=position, colWidths=widths if any(widths) else None)
         commands: list[Any] = [("FONT", (0, 0), (-1, -1), "Helvetica", size), ("VALIGN", (0, 0), (-1, -1), "TOP")]
         if show_headings:
             # A stated heading size shrinks with the table, keeping its size beside the rows.
@@ -799,6 +836,11 @@ def _table(block: Mapping[str, Any], frame: pl.DataFrame, labels: pl.DataFrame |
             if look.get("line_below") is not False:
                 commands.append(("LINEBELOW", (0, 0), (-1, 0), 0.75, colors.black))
         commands += [("ALIGN", (index, 0), (index, -1), "RIGHT") for index, flag in enumerate(right) if flag]
+        # A stated alignment, the heading's too; a column rule beats a type rule.
+        aligned = _reached(shown, [rule for rule in block.get("align") or () if rule.get("type")]) | _reached(
+            shown, [rule for rule in block.get("align") or () if rule.get("column")]
+        )
+        commands += [("ALIGN", (kept.index(name), 0), (kept.index(name), -1), rule["align"].upper()) for name, rule in aligned.items()]
         for rule in block.get("row_styles") or ():
             for index in frame[rule["when"]].fill_null(False).arg_true().to_list():
                 commands += _style_commands(rule, (0, index + offset), (-1, index + offset), size)

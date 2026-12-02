@@ -34,6 +34,9 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `letterhead.fields` | array | required |  | Each field: its label and its column. |
 | `letterhead.fields[].label` | string | required |  | Such as 'Invoice'. |
 | `letterhead.fields[].column` | string | required |  | The column holding its value. |
+| `letterhead.label_style` | object | optional |  | How the field labels look. Left out, bold and lined up left. |
+| `letterhead.label_style.bold` | boolean | optional |  | Set false for plain labels. |
+| `letterhead.label_style.align` | string | optional | `left`, `right` | left or right: right sets each label against its value. |
 | `blocks` | array | required |  | What the document holds, in order: tables of rows ('table') and paragraphs ('text'). |
 | `blocks[].kind` | string | required | `table`, `text` | 'table' or 'text'. |
 | `blocks[].port` | string | required |  | The port whose rows it draws. |
@@ -92,6 +95,11 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].widths[].column` | string | optional |  | One column. |
 | `blocks[].widths[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
 | `blocks[].widths[].inches` | number | required |  | The width, in inches. |
+| `blocks[].align` | array | optional |  | With 'table': how a column's cells line up, its heading too: left, center or right. Left out, text lines up left and numbers right. |
+| `blocks[].align[].column` | string | optional |  | One column. |
+| `blocks[].align[].type` | string | optional | `String`, `Int64`, `Float64`, `Decimal`, `Boolean`, `Date`, `Datetime`, `Time` | Every column of this type, such as Float64. |
+| `blocks[].align[].align` | string | required | `left`, `center`, `right` | left, center or right. |
+| `blocks[].position` | string | optional | `left`, `center`, `right` | With 'table': where a table narrower than the page sits across it: left, center or right. Left out, left. |
 | `blocks[].widths_fit` | string | optional | `refuse`, `shrink` | With 'table': what to do when the stated widths do not fit the page. 'refuse' stops the run; 'shrink' narrows every stated width by one factor until the table fits. Left out, 'refuse'. |
 
 More on some settings:
@@ -110,6 +118,9 @@ More on some settings:
 - 'percent: true' shows 0.3 as 30.0%. 'zero_text' and 'empty_text' show a zero or an empty value as other text, such as '-'.
 - 'line_above' and 'line_below' draw one rule over a row ('row_styles') or a single cell ('cell_styles'); 'line_weight' sets its thickness in points. A cell style beats a row style.
 - 'widths' fixes a column's width in inches; columns without one fit their text. Fixed widths too wide for the page are refused rather than cut, unless 'widths_fit: shrink', which narrows every stated width by one factor until the table fits. A column narrowed below its text is not wrapped, so look at the PDF.
+- 'align' lines a column's cells and its heading up left, center or right, by 'column' or 'type': {column: figure, align: right} puts figures written as text, such as '30.0%' or '-', flush right like numbers. Left out, text lines up left and numbers right. A column rule beats a type rule.
+- 'position' places a table narrower than the page across it: left (left out), center or right.
+- The letterhead's 'label_style: {bold: false, align: right}' draws plain labels set against their values, as in 'Date: 2026-11-30'. Left out, labels are bold and line up left.
 - 'drop_empty_columns' leaves a column out of one document's table when it is empty on every one of that document's rows: null, or blank text. Columns to its right move left, and its width, format and cell-style rules are skipped there. A rule names one 'column' or a 'type', such as Float64; a column the block does not draw is refused. Every column is still checked, so a decimal column with no format rule is refused even where it is empty.
 - 'heading_labels' and 'heading_labels_from' draw other text in place of a column's name; the data keeps its names. 'heading_labels_from' names a port with text columns 'column' and 'label'. With 'file_name_from', a labels port that has that column is split per document like the others; one without it gives every document all its rows. A column with no label keeps its name; two labels for one column, or a label for a column the block does not draw, are refused. Two columns may share a label.
 - 'blank_headings' leaves a column's heading cell empty. 'heading_style' sets the heading row's 'bold', 'size' and 'line_below'; each left out keeps the usual look: bold, with a line under it. 'title_style' sets a title's 'size' and 'bold'; left out, 12 points and bold.
