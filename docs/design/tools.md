@@ -473,6 +473,66 @@ The repaired copy is written beside its target, checked (the same entries in the
 one but the edited ones with the same checksum and size, and every cache now on rows of its own),
 and only then renamed into place.
 
+### Parts of rows that are copies of one another
+
+0.20.4 matched a cache to a part of rows by its shape: as many rows as the cache says, one value
+per field. In the files where openpyxl wrote the first cache's rows into every part, each part is a
+byte-for-byte copy of the first. A later cache with the same number of rows and fields as the first
+fitted its copy, was relinked to it, and its pivot showed the first cache's figures. Nothing in a
+copy says which cache it belongs to, so its shape cannot be trusted.
+
+So when two or more parts of rows hold the same bytes, only the lowest-numbered of them may be
+matched, and only to the cache numbered like it, if it fits. Any other cache that only a copy fits
+has no rows that can be told to be its own. Without `--rebuild-on-open` the file is refused, naming
+the copies, and listed as "cannot be repaired without --rebuild-on-open" when every such cache reads
+a tab of the workbook. With the flag, those caches are rebuilt from their tabs.
+
+Two caches can truly hold the same rows: the same range, the same fields. They are refused or
+rebuilt the same way. That is safe: rebuilding from the tab gives the same rows. The parts that
+might be copies are picked out by the zip's checksum and size, and only those are read and compared
+in full. A file whose parts of rows all differ is repaired exactly as 0.20.4 repaired it.
+
+### Rebuilding a cache whose rows are gone
+
+Some files are past relinking. openpyxl's save wrote the first cache's rows into every part of rows,
+so the other caches' rows are not in the file at all. One consumer found 37 such files among 3,319:
+four caches with four identical parts, or two caches where no part fits the second. Refusing them
+is right, since there is nothing to link to. `--rebuild-on-open` mends them a different way: such a
+cache is told to keep no rows and to be worked out again from its tab when the file is opened. It
+is opt-in because, until a spreadsheet opens the file and refreshes it, the pivot's cells keep their
+last values. A program that reads the file without a spreadsheet sees those, and they may be wrong.
+
+The change is the one a spreadsheet makes when "save source data with file" is turned off. On the
+definition's opening tag, saveData="0" and refreshOnLoad="1" are set and r:id, its link to rows, is
+taken out. The rows link is removed from the definition's links part, and that part is left out
+when nothing else is in it. A part of rows is left out, with its content type, only when no link in
+the file reaches it any more: shape A's copies go, while shape B's first part stays, because the
+first cache still reads it. A part of rows with links of its own is kept as it is. cacheFields,
+their sharedItems and fieldGroup, and the pivot tables keep their bytes: the pivot's layout and its
+grouping are still described, and a refresh fills them again.
+
+recordCount is kept. The standard (ECMA-376 Part 1, 18.10.1.67) makes it optional and says only
+that it is the number of records in the cache; it ties it neither to saveData nor to the rows part.
+Excel's own description of the same field, in its binary format (MS-XLSB 2.4.168, cRecords), says
+that when the records are not saved the value is undefined and must be ignored. Microsoft's notes
+on the standard (MS-OI29500 2.1.782) require r:id only when saveData is 1. openpyxl writes a cache
+that keeps no rows the same way: saveData="0", refreshOnLoad="1", recordCount kept, no r:id, no
+links part, no content type for rows. A test makes such a cache in openpyxl and compares. Keeping
+recordCount means one fewer edit, and a refresh writes it again.
+
+Only a cache whose source is in the same workbook can be rebuilt: cacheSource type="worksheet"
+with a worksheetSource naming a tab of the workbook, or a name defined in it. A connection, a
+consolidation, a range in another workbook (a worksheetSource with an r:id), a tab or name that is
+not there, or a name that refers to another workbook refuses the whole file, naming the cache and
+its source. A refresh of such a cache would fail or read something this file cannot vouch for.
+
+The flag never loosens the other refusals. A file where a cache's rows could be in two places, or
+where two caches would share one part, is still refused untouched: one of those caches does have
+rows in the file, and rebuilding it would throw away rows that a refresh might not give back the
+same. The check before the rename adds, for each rebuilt cache: saveData="0", refreshOnLoad="1", no
+r:id, no link to rows, and a source tab or name that is still in the copy; and no link in the copy
+reaches a part it left out.
+
 ### One long tab streamed beside tabs built in memory
 
 A real pack is rarely one plain tab. It is a cover of notes, a tab of blocks, and one tab of a quarter

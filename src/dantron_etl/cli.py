@@ -226,11 +226,23 @@ def _parser() -> argparse.ArgumentParser:
         "one affected is repaired, into the --out folder or in place with --in-place. Only the links\n"
         "change; every other part of the file is copied as it was. A workbook whose rows cannot be\n"
         "matched to their cache for certain is named and left alone.\n\n"
+        "When a cache's own rows are no longer in the file at all, --rebuild-on-open sets that cache\n"
+        "to be rebuilt from its tab when the file is next opened in a spreadsheet: it keeps no rows,\n"
+        "and the part that held them is removed if nothing else reads it. Until a spreadsheet opens\n"
+        "and refreshes it, the pivot's cells keep their last values, and a program that reads the file\n"
+        "without a spreadsheet sees those. A cache reading another workbook or a connection cannot be\n"
+        "rebuilt this way, and a file where a cache's rows could be in two places is still refused.\n"
+        "With --check it lists what it would do and changes nothing.\n\n"
+        "Parts of rows that are byte-for-byte copies of one another cannot show which cache each\n"
+        "belongs to. Only the lowest-numbered copy is matched, and only to the cache of its number;\n"
+        "any other cache whose rows are such a copy is reported as 'cannot be repaired without\n"
+        "--rebuild-on-open'.\n\n"
         "A folder is searched for .xlsx and .xlsm files, in its subfolders too. A copy written to --out\n"
         "keeps its name, and its subfolder below the folder named.\n\n"
         "Exits with 0 when no workbook is affected (with --check) or every one was repaired, 1 when one\n"
         "is affected (with --check) or could not be repaired, and 2 when a file cannot be read.",
-        f"{COMMAND} repair-pivots --check reports\n  {COMMAND} repair-pivots reports --out repaired",
+        f"{COMMAND} repair-pivots --check reports\n  {COMMAND} repair-pivots reports --out repaired\n"
+        f"  {COMMAND} repair-pivots --check --rebuild-on-open reports",
     )
     repair.add_argument("paths", nargs="+", metavar="PATH", help="workbooks, or folders to search for them")
     what = repair.add_mutually_exclusive_group(required=True)
@@ -238,6 +250,11 @@ def _parser() -> argparse.ArgumentParser:
     what.add_argument("--out", metavar="DIR", help="write a repaired copy of each workbook affected into this folder")
     what.add_argument("--in-place", action="store_true", help="replace each workbook affected with its repaired copy")
     repair.add_argument("--overwrite", action="store_true", help="with --out, replace a copy already in the folder")
+    repair.add_argument(
+        "--rebuild-on-open",
+        action="store_true",
+        help="set a cache whose own rows are no longer in the file to rebuild from its tab when the file is opened",
+    )
     repair.set_defaults(action=_repair_pivots)
 
     new = command(
@@ -814,11 +831,11 @@ def _repair_pivots(arguments: argparse.Namespace) -> int:
         print(f"No .xlsx or .xlsm file found in {', '.join(arguments.paths)}")
         return 0
 
-    unreadable = cannot = 0
+    unreadable = cannot = needs_flag = 0
     affected: list[tuple[Diagnosis, Path]] = []
     for path, name in found:
         try:
-            diagnosis = diagnose(path)
+            diagnosis = diagnose(path, rebuild_on_open=arguments.rebuild_on_open)
         except PivotRepairError as error:
             print(f"{error}; not read")
             unreadable += 1
@@ -828,19 +845,28 @@ def _repair_pivots(arguments: argparse.Namespace) -> int:
         if diagnosis.refusal is None:
             print(f"{path}: pivot caches link to rows not their own")
             affected.append((diagnosis, name))
+        elif diagnosis.needs_rebuild_on_open:
+            print(f"{path}: pivot caches link to rows not their own, and it cannot be repaired without --rebuild-on-open: {diagnosis.refusal}")
+            needs_flag += 1
         else:
             print(f"{path}: pivot caches link to rows not their own, and it cannot be repaired: {diagnosis.refusal}")
             cannot += 1
         for cache in diagnosis.caches:
             print(f"  {cache.describe()}")
 
-    fine = len(found) - unreadable - cannot - len(affected)
+    fine = len(found) - unreadable - cannot - needs_flag - len(affected)
     counts = [f"{fine} fine", f"{cannot} cannot be repaired", f"{unreadable} not readable"]
+    if needs_flag:
+        counts.append(f"{needs_flag} cannot be repaired without --rebuild-on-open")
+    rebuilding = sum(1 for diagnosis, _ in affected if diagnosis.rebuilds)
     if arguments.check:
-        print(f"Looked at {len(found)} workbook(s): {len(affected)} to repair, " + ", ".join(counts))
-        return 2 if unreadable else 1 if affected or cannot else 0
+        by_rebuilding = f" ({rebuilding} of them by rebuilding caches on open)" if arguments.rebuild_on_open else ""
+        print(f"Looked at {len(found)} workbook(s): {len(affected)} to repair{by_rebuilding}, " + ", ".join(counts))
+        if rebuilding:
+            print(_REBUILT_NOTE)
+        return 2 if unreadable else 1 if affected or cannot or needs_flag else 0
 
-    repaired = 0
+    repaired = rebuilt = 0
     for diagnosis, target in _repair_targets(affected, arguments):
         if isinstance(target, str):
             print(f"{diagnosis.path}: not repaired, {target}")
@@ -854,10 +880,27 @@ def _repair_pivots(arguments: argparse.Namespace) -> int:
             cannot += 1
             continue
         repaired += 1
+        rebuilt += diagnosis.rebuilds
         print(f"{diagnosis.path}: repaired {'in place' if arguments.in_place else f'into {target}'}")
+        if arguments.rebuild_on_open:
+            for cache in diagnosis.caches:
+                done = cache.done()
+                if done is not None:
+                    print(f"  {done}")
     counts[1] = f"{cannot} not repaired"
-    print(f"Looked at {len(found)} workbook(s): {repaired} repaired, " + ", ".join(counts))
-    return 2 if unreadable else 1 if cannot else 0
+    if needs_flag:
+        counts[3] = f"{needs_flag} not repaired without --rebuild-on-open"
+    by_rebuilding = f" ({rebuilt} of them by rebuilding caches on open)" if arguments.rebuild_on_open else ""
+    print(f"Looked at {len(found)} workbook(s): {repaired} repaired{by_rebuilding}, " + ", ".join(counts))
+    if rebuilt:
+        print(_REBUILT_NOTE)
+    return 2 if unreadable else 1 if cannot or needs_flag else 0
+
+
+_REBUILT_NOTE = (
+    "A cache set to rebuild is worked out again when a spreadsheet opens the file and refreshes it. Until then\n"
+    "its pivot's cells keep their last values, and a program that reads the file without a spreadsheet sees those."
+)
 
 
 def _repair_targets(affected: Sequence[tuple[Diagnosis, Path]], arguments: argparse.Namespace) -> list[tuple[Diagnosis, Path | str]]:
