@@ -74,6 +74,10 @@
   function aboutValues(plan) {
     const parts = Object.entries(plan.values).map(([name, value]) =>
       name + ' = ' + value + (plan.asked.includes(name) ? ' (given for this run)' : ''));
+    for (const one of plan.taken || [])
+      parts.push(one.name + ' ' + one.from + ', checked with ' + one.example);
+    for (const one of plan.derived || [])
+      parts.push(one.name + ' = ' + one.value + ' (worked out from ' + one.expression + ')');
     return parts.length ? 'Values: ' + parts.join(', ') + '.' : 'This chain has no parameters.';
   }
 

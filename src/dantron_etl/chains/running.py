@@ -17,7 +17,7 @@ import secrets
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -35,8 +35,9 @@ from ..viewer.project import (
     today_in,
 )
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
-from .chain_file import ChainError, read_chain_file, value_for
-from .plan import ChainPlan, load_chain, open_project
+from .chain_file import ChainError, read_chain_file
+from .plan import ChainPlan, load_chain, open_project, plan_chain
+from .values import chain_values, take_value
 from .run_lock import lock_path, take_lock
 
 __all__ = [
@@ -52,7 +53,8 @@ __all__ = [
 #: folder can never be a pipeline's.
 CHAIN_RUNS_SUFFIX = ".chain"
 
-#: What became of one pipeline in a chain's run.
+#: What became of one pipeline in a chain's run. A chain's run that stops because a value from a pipeline could
+#: not be taken, or the plan with it was refused, ends as REFUSED.
 FINISHED, FAILED, REFUSED, NOT_STARTED, NOT_IN_RUN = "finished", "failed", "refused", "not started", "not in this run"
 _STOPPED_THE_CHAIN = (FAILED, REFUSED, NOT_STARTED)
 
@@ -88,6 +90,12 @@ class ChainRun:
     saved: Path
     #: The date today() gave in every pipeline, and the zone it was read in, when a pipeline calls it.
     as_of: Mapping[str, Any] | None = None
+    #: Every derived value, as the pipelines that ran last were given it.
+    derived: Mapping[str, Any] = field(default_factory=dict)
+    #: Each value from a pipeline: the value, where it came from, and whether it was taken, given or neither.
+    taken: Mapping[str, Any] = field(default_factory=dict)
+    #: Why the chain stopped, when a value could not be taken or the plan with it was refused.
+    message: str | None = None
 
     def member(self, name: str) -> MemberResult:
         return next(result for result in self.members if result.pipeline == name)
@@ -156,10 +164,17 @@ def _run_members(
     make: Callable[[int], Executor],
     echo_steps: bool,
 ) -> ChainRun:
-    """Run the covered pipelines, each once those it runs after have finished, and save the chain's run."""
+    """Run the covered pipelines, each once those it runs after have finished, and save the chain's run.
+
+    When a pipeline that a value is taken from finishes, the value is read here, between pipelines, and
+    the chain is planned and checked again with it before another pipeline starts. A refusal then
+    stops the chain: nothing more starts, and what is running is let finish.
+    """
     started = _now()
     results: dict[str, MemberResult] = {}
     running: dict[Future[dict[str, Any]], str] = {}
+    taken: dict[str, Any] = {}
+    stop: str | None = None
     pool = make(plan.max_parallel)
     try:
         while True:
@@ -173,7 +188,7 @@ def _run_members(
                     )
                     say(f"Not started: {member}, because {failed_before[0]} did not finish.")
             for member in covered:
-                if len(running) >= plan.max_parallel:
+                if stop is not None or len(running) >= plan.max_parallel:
                     break
                 if member in results or member in running.values():
                     continue
@@ -202,15 +217,43 @@ def _run_members(
                 member = running.pop(future)
                 results[member] = _result(member, future)
                 say(_ended(results[member]))
+                if stop is None and results[member].outcome == FINISHED:
+                    try:
+                        plan = _take(project, plan, member, taken, say)
+                    except ChainError as refusal:
+                        stop = str(refusal)
+                        say(f"Stopped: {stop}")
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
         for future, member in running.items():
             results[member] = MemberResult(member, FAILED, message="stopped: the chain's run was interrupted")
-        _save(plan, covered, results, started, "stopped", day, zone)
+        _save(plan, covered, results, started, "stopped", day, zone, taken)
         raise
     pool.shutdown(wait=True)
+    if stop is not None:
+        for member in covered:
+            if member not in results:
+                results[member] = MemberResult(member, NOT_STARTED, message="not started: the chain stopped first, as its run says")
+        return _save(plan, covered, results, started, REFUSED, day, zone, taken, stop)
     outcome = FINISHED if all(results[member].outcome == FINISHED for member in covered) else FAILED
-    return _save(plan, covered, results, started, outcome, day, zone)
+    return _save(plan, covered, results, started, outcome, day, zone, taken)
+
+
+def _take(
+    project: Project, plan: ChainPlan, member: str, taken: dict[str, Any], say: Callable[[str], None]
+) -> ChainPlan:
+    """Take each value read from ``member``'s file, and plan the chain again with them. Refused by ChainError.
+
+    The pipelines still to run are loaded again with the value taken, and the whole check runs again
+    over the plan as it now stands: a value can change a path, and so a hand-off.
+    """
+    rules = [rule for rule in plan.chain.from_pipelines.values() if rule.pipeline == member]
+    if not rules:
+        return plan
+    for rule in rules:
+        taken[rule.name] = take_value(project.root, rule)
+        say(f"Took {rule.name} = {taken[rule.name]} from {rule.file}, column {rule.column}.")
+    return plan_chain(project, plan.chain, plan.asked, taken)
 
 
 def chain_date(
@@ -364,26 +407,34 @@ def run_member(
     chain_file = read_chain_file(project.chains[chain])
     if pipeline not in {member.name for member in chain_file.members}:
         raise ChainError(f"{pipeline!r} is not a pipeline of chain '{chain}'.")
-    asked = dict(parameters or {})
-    for key in asked:
-        if key not in chain_file.parameters:
-            raise ChainError(f"A value was given for {key!r}, which is not a parameter of chain '{chain}'.")
     shown = f"chain '{chain}'"
-    values = {
-        key: value_for(key, default, asked[key], shown) if key in asked else default
-        for key, default in chain_file.parameters.items()
-    }
+    values = chain_values(chain_file, parameters, shown)
     entry = project.pipelines.get(pipeline)
     if entry is None:
         raise ChainError(f"Chain '{chain}' runs {pipeline!r}, which is not a pipeline in the project at {project.root}.")
-    given = {key: value for key, value in values.items() if key in entry.rules_needed}
+    uses = chain_file.reads_all(entry.rules_needed)
+    for rule in chain_file.from_pipelines.values():
+        if rule.pipeline == pipeline and rule.name in values.asked:
+            raise ChainError(
+                f"A value was given for {rule.name}, but {pipeline} is the pipeline it is {rule.described()}. "
+                f"Leave {rule.name} out when running {pipeline}. Nothing was run."
+            )
+        if rule.pipeline == pipeline and rule.name in uses:
+            raise ChainError(f"{pipeline} uses {rule.name}, which is {rule.described()}. Nothing was run.")
+        if rule.name in uses and rule.name not in values.asked:
+            raise ChainError(
+                f"{pipeline} uses {rule.name}, which is {rule.described()}. Run on its own, {pipeline} is not "
+                f"given a value from a file an earlier run left: give {rule.name} with the parameters, for "
+                f"example the value read from {rule.file} once {rule.pipeline} has finished. Nothing was run."
+            )
+    given = {key: value for key, value in values.every().items() if key in entry.rules_needed}
     spec = read_entry(project, entry, combine_rules(entry, own_rules(project, entry), given))
     digest = writes_digest(writes(spec, project.root))
     sink = logging_sink(logger) if logger is not None else None
     day, zone = (as_of, None) if as_of is not None else today_in(project)
     dated = spec.today_steps()
-    if dated and day is not None and values.get(AS_OF_RULE) is not None:
-        _same_date(day, values[AS_OF_RULE], f"{pipeline} calls today() at step {dated[0]}")
+    if dated and day is not None and values.parameters.get(AS_OF_RULE) is not None:
+        _same_date(day, values.parameters[AS_OF_RULE], f"{pipeline} calls today() at step {dated[0]}")
     return execute(
         project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day, as_of_zone=zone
     )
@@ -402,6 +453,8 @@ def _save(
     outcome: str,
     day: date | None = None,
     zone: str | None = None,
+    taken: Mapping[str, Any] | None = None,
+    message: str | None = None,
 ) -> ChainRun:
     stopped = MemberResult("", NOT_STARTED, message="not started: the chain's run stopped first")
     members = tuple(
@@ -423,6 +476,9 @@ def _save(
         members=members,
         saved=target,
         as_of={"date": day.isoformat(), "time_zone": zone, "given": zone is None} if day is not None else None,
+        derived=_plain(plan.derived),
+        taken=_plain({name: _taken_record(plan, name, taken or {}) for name in plan.chain.from_pipelines}),
+        message=message,
     )
     data = {key: value for key, value in asdict(run).items() if key != "saved"}
     incoming = folder / f".{target.name}.incoming"
@@ -430,6 +486,23 @@ def _save(
     _owner_only(incoming, 0o600)
     os.replace(incoming, target)
     return run
+
+
+def _plain(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Values as JSON holds them: a date as 2026-11-30."""
+    return json.loads(json.dumps(dict(values), default=str))
+
+
+def _taken_record(plan: ChainPlan, name: str, taken: Mapping[str, Any]) -> dict[str, Any]:
+    """What became of one value from a pipeline in a chain's run."""
+    rule = plan.chain.from_pipelines[name]
+    if name in taken:
+        how, value = "taken", taken[name]
+    elif name in plan.asked:
+        how, value = "given", plan.taken[name]
+    else:
+        how, value = "not taken", None
+    return {"value": value, "how": how, "pipeline": rule.pipeline, "file": rule.file, "column": rule.column}
 
 
 def chain_runs(project: Project, name: str) -> tuple[ChainRun, ...]:

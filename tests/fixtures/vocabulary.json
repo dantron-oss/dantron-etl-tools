@@ -1,6 +1,8 @@
 {
   "chain_file_keys": {
     "document": [
+      "derived",
+      "from_pipelines",
       "max_parallel",
       "parameters",
       "pipelines",
@@ -10,6 +12,12 @@
       "after",
       "name",
       "why"
+    ],
+    "from_pipelines": [
+      "column",
+      "example",
+      "file",
+      "pipeline"
     ]
   },
   "expression_functions": {

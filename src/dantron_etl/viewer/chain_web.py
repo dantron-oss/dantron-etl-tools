@@ -131,10 +131,12 @@ def chain_plan(project: Project, name: str, parameters: Mapping[str, str]) -> di
     """
     try:
         plan = load_chain(project, name, parameters)
+        plan.check_taken(plan.order)  # a run from the page runs the whole chain
     except ProjectError as refusal:
         return {
             "chain": name, "title": project.chains[name].title, "values": {}, "asked": sorted(parameters),
-            "order": [], "max_parallel": None, "members": [], "today": None, "digest": None, "problem": str(refusal),
+            "derived": [], "taken": [], "order": [], "max_parallel": None, "members": [], "today": None,
+            "digest": None, "problem": str(refusal),
         }
     shown = _shown(plan)
     try:
@@ -173,6 +175,14 @@ def _shown(plan: ChainPlan) -> dict[str, Any]:
         "title": plan.title,
         "values": {key: text_of(value) for key, value in plan.values.items()},
         "asked": list(plan.asked),
+        "derived": [
+            {"name": key, "value": text_of(value), "expression": plan.chain.derived[key].expression}
+            for key, value in plan.derived.items()
+        ],
+        "taken": [
+            {"name": key, "example": text_of(value), "from": plan.chain.from_pipelines[key].described()}
+            for key, value in plan.taken.items()
+        ],
         "order": list(plan.order),
         "max_parallel": plan.max_parallel,
         "members": members,
