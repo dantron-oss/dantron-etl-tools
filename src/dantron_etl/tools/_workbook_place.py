@@ -26,12 +26,12 @@ TABLE_SETTINGS: Final[tuple[str, ...]] = (
     "allow_empty", "formats", "widths", "fit_widths", "fit_max_width", "wrap", "table", "header",
     "header_styles", "body", "row_styles", "cell_styles", "header_band", "formulas", "formula_tolerance",
     "blank_headings", "headings", "fit_min_width", "drop_empty_columns", "heading_labels", "heading_labels_from",
-    "orientation", "blank_headings_styled", "hidden_columns",
+    "orientation", "blank_headings_styled", "hidden_columns", "date_headings",
 )
 #: What a table with 'headings: false' cannot have, since each one is about its heading row.
 _NEEDS_HEADINGS: Final[tuple[str, ...]] = (
     "table", "autofilter", "header", "header_styles", "header_band", "blank_headings", "heading_labels", "heading_labels_from",
-    "blank_headings_styled",
+    "blank_headings_styled", "date_headings",
 )
 _CELL: Final[re.Pattern[str]] = re.compile(r"^([A-Z]{1,3})([1-9][0-9]*)$")
 _GAP_LIMIT: Final[int] = 1000
@@ -365,9 +365,10 @@ def bottom_of(table: Placed) -> int:
 def refuse_overlaps(path: str, sheet: str, entry: Mapping[str, Any], tables: Sequence[Placed], width_of: Any) -> None:
     """Refuse two things on a tab that would take the same cell: title rows, fixed cells, tables."""
     boxes: list[tuple[str, int, int, int, int]] = []
-    title_rows = len(entry.get("title") or ())
-    if title_rows:
-        boxes.append(("the title rows", 1, title_rows, 1, 16384))
+    for row, line in enumerate(entry.get("title") or (), start=1):
+        # A title row takes only the cell it is written in: its own column, or column A.
+        column = cell_at(f"{line['column']}1", "")[1] if line.get("column") is not None else 1
+        boxes.append((f"the title row in cell {line.get('column') or 'A'}{row}", row, row, column, column))
     for cell in entry.get("cells") or ():
         row, column = cell_at(cell["at"], "")
         boxes.append((f"the fixed cell {cell['at']}", row, row, column, column))

@@ -313,6 +313,13 @@ Capabilities that each replace a shape you would otherwise build badly:
 - **Grid columns in calendar order** (`Jan 2026`, `Feb 2026`, ... rather than text order) —
   `cross_tab` with `names_order_from: month_start`, a column holding each label's date. Each label
   must have one date. Not `names` typed out, which has to be edited every period.
+- **Grid headings as real dates in a workbook** (`Mar 26` that a spreadsheet can sort and filter as
+  dates) — name the `cross_tab` columns as ISO dates (`2026-03-31`) and give the `write_excel` sheet
+  entry or block `date_headings: {format: "mmm yy"}`. The column keeps its name for every rule. Not
+  `heading_labels`, which writes text.
+- **A PDF table whose title changes from one document to the next** — `write_pdf` with
+  `title_from: <column>` on the table block, the column made in a `formula` step. Not one block per
+  title.
 - **A header under a title block whose height changes** — `read_excel` with
   `header_row_containing: [Store Name, Sales Total]`: the header is the first row holding
   every heading listed. Not `skip_rows`, which reads the wrong row the month the title grows.

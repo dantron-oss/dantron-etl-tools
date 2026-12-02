@@ -41,7 +41,8 @@ Use write_pdf to draw finished documents, such as an invoice or a statement, one
 | `blocks[].kind` | string | required | `table`, `text` | 'table' or 'text'. |
 | `blocks[].port` | string | required |  | The port whose rows it draws. |
 | `blocks[].title` | string | optional |  | A heading drawn above the block. |
-| `blocks[].title_style` | object | optional |  | With 'title': how the title looks. Left out, 12 points and bold. |
+| `blocks[].title_from` | string | optional |  | With 'table', instead of 'title': a text column holding each document's title. Every row of a document holds one value there; empty means no title. The column is not drawn. |
+| `blocks[].title_style` | object | optional |  | With 'title' or 'title_from': how the title looks. Left out, 12 points and bold. |
 | `blocks[].title_style.size` | number | optional |  | Its size in points. Left out, 12. |
 | `blocks[].title_style.bold` | boolean | optional |  | Bold. Left out, true. |
 | `blocks[].headings` | boolean | optional |  | With 'table': draw the column names. Left out, true. |
@@ -130,6 +131,7 @@ More on some settings:
 - 'drop_empty_columns' leaves a column out of one document's table when it is empty on every one of that document's rows: null, or blank text. Columns to its right move left, and its width, format and cell-style rules are skipped there. A rule names one 'column' or a 'type', such as Float64; a column the block does not draw is refused. Every column is still checked, so a decimal column with no format rule is refused even where it is empty.
 - 'heading_labels' and 'heading_labels_from' draw other text in place of a column's name; the data keeps its names. 'heading_labels_from' names a port with text columns 'column' and 'label'. With 'file_name_from', a labels port that has that column is split per document like the others; one without it gives every document all its rows. A column with no label keeps its name; two labels for one column, or a label for a column the block does not draw, are refused. Two columns may share a label.
 - 'blank_headings' leaves a column's heading cell empty. 'heading_style' sets the heading row's 'bold', 'size' and 'line_below'; each left out keeps the usual look: bold, with a line under it. 'title_style' sets a title's 'size' and 'bold'; left out, 12 points and bold.
+- 'title_from' on a table block takes the title from a text column of its port, so each document can have its own, such as 'Partner A Calculation'. Every row of one document must hold the same value there, or the run stops, naming the document and the values. An empty value, null or blank, draws no title on that document. The column is not drawn in the table. 'title_style' applies to it; 'title' and 'title_from' together are refused.
 - Dates are written YYYY-MM-DD. A true/false column is refused unless it only picks rows for 'row_styles', where it is not drawn.
 - To lay out a grid of lines by period, make it with cross_tab first and draw the wide table: the PDF draws rows, it does not reshape them.
 - A 'text' block's port has a 'text' column and may have a 'style' column: h1, h2, body, note or warn, as write_excel's notes tab.
@@ -265,6 +267,45 @@ Rows out:
 | {scratch}/statement_Partner B.pdf | written |
 
 Partner A's PDF has columns Item, Jan-Mar 2026, Apr-Jun 2026 and Jul-Sep 2026. Partner B has figures for the third quarter only, so its table has Item and Jul-Sep 2026. The labels port has no 'partner' column, so both documents use all its rows. The data's column names do not change.
+
+## Example 3
+
+a table whose title changes from one document to the next
+
+```yaml fragment
+tool: write_pdf
+config:
+  path: '{scratch}/calculation_*.pdf'
+  file_name_from: document
+  blocks:
+  - kind: table
+    port: lines
+    title_from: heading
+    formats:
+    - column: amount
+      decimals: 2
+```
+
+Rows in:
+
+`lines`
+
+| document | heading | line | amount |
+|---|---|---|---|
+| A-1 | Partner A Calculation | Revenue | 1234.56 |
+| A-1 | Partner A Calculation | Share | 370.37 |
+| B-2 | Calculation | Revenue | 1000.0 |
+
+Rows out:
+
+`written`
+
+| path | status |
+|---|---|
+| {scratch}/calculation_A-1.pdf | written |
+| {scratch}/calculation_B-2.pdf | written |
+
+calculation_A-1.pdf has the title 'Partner A Calculation' over its two lines, and calculation_B-2.pdf has 'Calculation' over its one. The 'heading' column is not drawn in the table.
 
 ---
 

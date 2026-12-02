@@ -94,10 +94,12 @@ class TestColumnsAfterPrevious:
         assert "above row 1" in message
         assert not (tmp_path / "a.xlsx").exists()
 
-    def test_a_block_title_beside_the_tabs_own_title_rows_is_refused_as_an_overlap(self, tmp_path: Path) -> None:
+    def test_a_block_title_beside_the_tabs_own_title_row_is_written(self, tmp_path: Path) -> None:
+        # The tab's title takes only A1, so the block's title in C1 sits beside it.
         block = {"port": "q", "columns_after_previous": 1, "title": [{"text": "Fees"}]}
         config = one_tab(tmp_path, title=[{"text": "Statement"}], blocks=[block])
-        assert "the title rows" in refusal(DataError, {"p": pl.DataFrame({"a": [1]}), "q": pl.DataFrame({"b": [2]})}, config)
+        write({"p": pl.DataFrame({"a": [1]}), "q": pl.DataFrame({"b": [2]})}, config)
+        assert grid(sheet_of(tmp_path / "a.xlsx"), "A1:C3") == [["Statement", None, "Fees"], ["a", None, "b"], [1, None, 2]]
 
     @pytest.mark.parametrize(
         ("block", "words"),
