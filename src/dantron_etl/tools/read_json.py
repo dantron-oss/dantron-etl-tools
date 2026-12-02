@@ -42,9 +42,12 @@ from ._json_records import (
     HOLDS_RECORDS,
     OBJECT_OF_OBJECTS,
     RepeatedKey,
+    check_column_name_settings,
+    column_names,
     flattened,
     found_at,
     kind_of,
+    named_rows,
     not_one_record,
     parse,
     records_frame,
@@ -107,6 +110,18 @@ class ReadJson:
                 type="string",
                 description="Where the records sit in the file, as keys joined with dots, such as 'data.items'. "
                 "Left out, the whole file is the records.",
+                non_empty=True,
+            ),
+            "column_names_at": ConfigField(
+                type="string",
+                description="Where the file holds the list of column names, in order, when each record at "
+                "'records_at' is a list of values rather than an object, such as 'data.cols'.",
+                non_empty=True,
+            ),
+            "column_name_key": ConfigField(
+                type="string",
+                description="With 'column_names_at': when that list holds objects, the key of each that holds its "
+                "name, such as 'name'. Left out, the list holds the names as text.",
                 non_empty=True,
             ),
             "key_column": ConfigField(
@@ -188,6 +203,14 @@ class ReadJson:
                 "An object of objects, such as {\"a.csv\": {\"rows\": 3}, \"b.csv\": {\"rows\": 5}}, is "
                 "read with 'key_column': each inner object becomes a row, its key in that column, in the "
                 "file's order. Without 'key_column' it is refused, saying to name one.",
+                "Some files give each record as a list of values and the column names once, elsewhere, such "
+                "as a saved query answer {\"data\": {\"cols\": [{\"name\": \"region\"}], \"rows\": "
+                "[[\"North\"]]}}. Set records_at: data.rows and column_names_at: data.cols, and "
+                "column_name_key: name when the names are objects, as get_api reads the same answer. Each "
+                "list becomes a row, its values in the names' order. A row with too few or too many values, "
+                "a record that is not a list, and a name that is missing, not text, blank or given twice are "
+                "refused, naming the row. No rows with names present is an empty table with those columns, "
+                "under allow_empty.",
                 "'key_column' with a list of records is refused, because a list has no keys. A "
                 "'key_column' that is also a field of a record is refused, naming the record.",
                 "Types are worked out from every record: whole numbers, decimals (Float64), true/false or "
@@ -215,6 +238,10 @@ class ReadJson:
                 "file_column": "For example 'file'. It is added after the other columns.",
                 "records_at": "For example 'data', or 'data.items', or 'card.csv' for the one object "
                 "under that key.",
+                "column_names_at": "For example 'data.cols', for {\"data\": {\"cols\": [\"region\", \"amount\"], "
+                "\"rows\": [[\"North\", 1234.56]]}} with records_at: data.rows.",
+                "column_name_key": "For example 'name', for cols holding [{\"name\": \"region\"}, {\"name\": "
+                "\"amount\"}]. Required when the names are objects; refused when they are text.",
                 "key_column": "For example 'file', for {\"a.csv\": {...}, \"b.csv\": {...}}. It is the first "
                 "column.",
                 "column_types": "For example [{column: invoiced_on, type: Date}, {column: amount, type: "
@@ -230,7 +257,13 @@ class ReadJson:
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
                 raise ConfigError(f"{_TOOL} only reads .json files; got path '{path}'")
+        check_column_name_settings(_TOOL, config)
         key_column = config["key_column"]
+        if key_column is not None and config["column_names_at"] is not None:
+            raise ConfigError(
+                f"{_TOOL} takes 'key_column' or 'column_names_at', not both: key_column reads an object of objects, "
+                "column_names_at a list of rows that are lists"
+            )
         if key_column is not None:
             check_output_column(pl.DataFrame(), key_column, "key_column", replace=None)
             if key_column == config.get("file_column"):
@@ -299,13 +332,28 @@ def _sources(pattern: str, config: Mapping[str, Any]) -> list[tuple[str, Callabl
 def _read_file(data: bytes, name: str, config: Mapping[str, Any]) -> pl.DataFrame:
     """One file's bytes read as the settings say. ``name`` is how the file is named in a refusal."""
     document = _document(data, name)
-    records = _records(document, config["records_at"], config["key_column"], name)
+    names = None
+    if config["column_names_at"] is not None:
+        names = column_names(document, config["column_names_at"], config["column_name_key"], f"'{name}'", _refusal)
+        records_at = config["records_at"]
+        present, rows = found_at(document, records_at)
+        if not present:
+            has = ", ".join(document) if isinstance(document, dict) else kind_of(document)
+            raise ConfigError(f"{_TOOL} found no {records_at!r} (records_at) in '{name}'; the file has: {has}")
+        records = named_rows(rows, names, f"records_at {records_at!r} in '{name}'", _refusal)
+    else:
+        records = _records(document, config["records_at"], config["key_column"], name)
     if not records and not config["allow_empty"]:
         raise ConfigError(
             f"{_TOOL} found no records in '{name}'. If none is a correct answer, set allow_empty: true and list "
             "every column in column_types"
         )
-    return records_frame(_TOOL, records, config["column_types"] or [], config["allow_empty"], source="file")
+    return records_frame(_TOOL, records, config["column_types"] or [], config["allow_empty"], source="file", names=names)
+
+
+def _refusal(text: str) -> ConfigError:
+    """A refusal of ``text``, naming this tool."""
+    return ConfigError(f"{_TOOL} {text}")
 
 
 def _document(data: bytes, name: str) -> Any:
