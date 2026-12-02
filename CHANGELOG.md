@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-02
+
+A bare date read as midnight, and one PDF that some weeks is not written. One receipt status is new: see Changed.
+
 ### Added
 
 - **A bare date reads as its midnight.** cast_columns to `Datetime` reads '2026-01-05' as
@@ -937,7 +941,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.3...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.4...HEAD
+[0.18.4]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.18.0...v0.18.1
