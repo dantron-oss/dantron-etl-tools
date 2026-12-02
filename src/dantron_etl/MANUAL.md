@@ -296,8 +296,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   values and the names sit elsewhere in the answer (`{"data": {"cols": [{"name": "region"}], "rows":
   [["North"]]}}`), set `records_at: data.rows`, `column_names_at: data.cols` and `column_name_key:
   name`. `total_at: '@odata.count'` checks the rows against the count the source states in each
-  request's first answer and stops the run when they differ. Not a script that downloads a file for
-  `read_csv`, whose request no step records.
+  request's first answer and stops the run when they differ. `fields: [id, database_id]` reads only
+  those keys of each record, in that order (dotted names reach into nested objects), so an answer
+  that is one object holding lists of objects, such as a saved report's description, is one row; a
+  field missing from a record, or holding an object or a list of objects, is refused. Not a script
+  that downloads a file for `read_csv`, whose request no step records.
 - **A file a run uses, kept as it came** (a rates sheet someone sent, a file from an inbox) —
   `land_files`, fed the rows of `list_files`. Each file is copied byte for byte into `folder`, with
   the manifest get_api's `land_to` writes, so `read_json` with `key_column: file` reads either one.
@@ -319,7 +322,9 @@ Capabilities that each replace a shape you would otherwise build badly:
   single object is one row, such as `records_at: card.csv` on `{"card.csv": {"rows": 3}}`, unless
   it holds a list that is empty or holds objects: that list is most likely the records, and the
   refusal names its path for `records_at`. Rows written as lists, with the names elsewhere, read
-  with `column_names_at` and `column_name_key`, as in get_api. Not `read_csv`, which refuses `.json`.
+  with `column_names_at` and `column_name_key`, as in get_api. `fields: [id, owner.name]` reads only
+  those keys, as in get_api; then one object is one row whatever lists its other keys hold. Not
+  `read_csv`, which refuses `.json`.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
