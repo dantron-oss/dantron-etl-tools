@@ -39,6 +39,7 @@ from ._archives import (
     split_archive,
 )
 from ._files import matching_files
+from ._reads_under import READS_UNDER, READS_UNDER_FIELD_HELP, check_reads_under, check_reads_under_setting, reads_under_field, reads_under_note
 from ._storage import (
     STORAGE_NOTES,
     check_addresses,
@@ -98,6 +99,7 @@ class ListFiles:
                 required=False,
                 non_empty=True,
             ),
+            READS_UNDER: reads_under_field("patterns_from"),
             "allow_empty": ConfigField(
                 type="boolean",
                 description="Set true to give no rows when nothing matches. Left out, that stops the run.",
@@ -141,6 +143,7 @@ class ListFiles:
                 "`unmatched`, all its columns kept, and the run goes on. Only when no pattern matches "
                 "any file does the run stop, unless allow_empty: true. A pattern that is null or blank "
                 "stops the run.",
+                reads_under_note("patterns_from", "patterns"),
                 "With 'paths_matching', `unmatched` is empty when the pattern matches, and holds the "
                 "pattern in a column 'pattern' when it matches nothing under allow_empty: true.",
                 "A pattern in S3, such as 's3://bucket/out/*/2026-11.pdf', lists the objects under it the same "
@@ -155,6 +158,7 @@ class ListFiles:
                 "paths_matching": "For example 'out/${rules.period}/*.pdf' for this period's documents.",
                 "patterns_from": "For example 'patterns', with that port wired to a table of patterns and "
                 "the partner each one belongs to.",
+                READS_UNDER: READS_UNDER_FIELD_HELP,
                 "allow_empty": "Set true where no file is a normal outcome, such as an inbox with nothing new.",
                 **storage_field_help(writes=False),
             },
@@ -166,6 +170,7 @@ class ListFiles:
         if len(given) != 1:
             said = "both were" if given else "neither was"
             raise ConfigError(f"list_files needs exactly one of config fields 'paths_matching' and 'patterns_from', but {said} given")
+        check_reads_under_setting("list_files", config, "patterns_from", config.get("patterns_from") is not None)
         # A pattern on the port may be an address, so a sign-in setting is not refused as unused there.
         check_addresses("list_files", config, ("paths_matching",), any_address=config.get("patterns_from") is not None)
         check_archive_settings("list_files", config, reads=("paths_matching",))
@@ -222,6 +227,8 @@ def _listing(inputs: Ports, config: Mapping[str, Any]) -> tuple[pl.DataFrame, pl
             offending=blank,
             total=patterns.height,
         )
+    # Before any folder is listed: every pattern must lie under a folder 'reads_under' lists.
+    check_reads_under("list_files", config, "patterns_from", patterns[PATTERN_COLUMN].to_list(), port)
     carried = [column for column in patterns.columns if column != PATTERN_COLUMN]
     pieces, matched = [], []
     for index, pattern in enumerate(patterns[PATTERN_COLUMN].to_list()):
@@ -402,10 +409,11 @@ def _patterns_example() -> WorkedExample:
     )
     return WorkedExample(
         scenario="check every expected file of the month, with the patterns in a table",
-        configuration={"patterns_from": "patterns"},
+        configuration={"patterns_from": "patterns", "reads_under": ["{scratch}/out"]},
         explanation="The first pattern's '**' takes in every folder under each Extracts_ folder, so it lists three "
         "files, each carrying its row's 'item'. No late notice was made, so the second pattern goes to "
-        "`unmatched` and the run goes on.",
+        "`unmatched` and the run goes on. Both patterns lie under 'out', the folder reads_under names; a row "
+        "pointing anywhere else would stop the run before anything is listed.",
         inputs=Ports({"patterns": patterns}),
         outputs=Ports({"rows": rows, "unmatched": patterns.slice(1, 1)}),
         check_row_order=True,

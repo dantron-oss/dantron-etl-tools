@@ -1823,6 +1823,23 @@
           "non_empty": true,
           "required": false,
           "type": "string"
+        },
+        "reads_under": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
         }
       },
       "input_ports": "from config",
@@ -3204,6 +3221,18 @@
           "required": false,
           "type": "string"
         },
+        "missing_everywhere": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "fill_blank"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "path": {
           "default": null,
           "enum": null,
@@ -3249,6 +3278,23 @@
           "non_empty": true,
           "required": false,
           "type": "string"
+        },
+        "reads_under": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
         },
         "skip_rows": {
           "default": 0,
@@ -3363,6 +3409,18 @@
           "required": false,
           "type": "string"
         },
+        "missing_everywhere": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "fill_blank"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "path": {
           "default": null,
           "enum": null,
@@ -3408,6 +3466,23 @@
           "non_empty": true,
           "required": false,
           "type": "string"
+        },
+        "reads_under": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
         },
         "sheet": {
           "default": null,
@@ -3600,6 +3675,18 @@
           "required": false,
           "type": "string"
         },
+        "missing_everywhere": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "fill_blank"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "path": {
           "default": null,
           "enum": null,
@@ -3645,6 +3732,23 @@
           "non_empty": true,
           "required": false,
           "type": "string"
+        },
+        "reads_under": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
         },
         "records_at": {
           "default": null,

@@ -8,7 +8,9 @@ capitals, and a table written without a schema matches the same table in any sch
 taken for one that is not there costs a refusal to read, while one missed costs a wrong figure.
 For the same reason, a list_files step given its patterns in rows ('patterns_from'), and a reader
 given its paths in rows ('paths_from'), is taken to read any file at all: its patterns or paths are
-not known until it runs, so it must run after every pipeline in the chain that writes a file. A step that reads from the web, such as get_api, or sends to it, such as
+not known until it runs, so it must run after every pipeline in the chain that writes a file. With
+'reads_under', it reads every file under the folders listed, and only those: the step refuses, as
+it runs, a row naming a file anywhere else. A step that reads from the web, such as get_api, or sends to it, such as
 post_api and put_api, names no file or table of the project, so it touches nothing here, except a
 landing folder: get_api's 'land_to' and land_files' 'folder' write every file in the folder, and
 get_api's 'replay_from' reads every file in it. land_files' 'manifest_to' is one more file it writes.
@@ -153,11 +155,17 @@ def _targets(config: Mapping[str, Any], root: Path) -> list[Target]:
     """The files or tables one step's settings name."""
     port = config.get("patterns_from")
     if isinstance(port, str) and port:
+        under = _under(config.get("reads_under"), f"patterns on port '{port}'", root)
+        if under:
+            return under
         # '*' matches every path, so every file written in the chain is a hand-off to this step.
         return [Target("file", f"any file the patterns on port '{port}' match", "*", pattern=True, anywhere=True)]
     listed = config.get("paths_from")
     port = listed.get("port") if isinstance(listed, Mapping) else None
     if isinstance(port, str) and port:
+        under = _under(config.get("reads_under"), f"paths on port '{port}'", root)
+        if under:
+            return under
         # The same for a reader whose paths come in rows: any file written in the chain may be one of them.
         return [Target("file", f"any file the paths on port '{port}' name", "*", pattern=True, anywhere=True)]
     if isinstance(config.get("paths_matching"), str) and config["paths_matching"]:
@@ -199,6 +207,22 @@ def _folder(written: str, root: Path) -> Target:
         return _file(f"{written.rstrip('/')}/*", root, pattern=True)
     found = _file(written, root)
     return Target("file", f"{Path(found.shown).as_posix()}/*", os.path.join(found.where, "*"), pattern=True)
+
+
+def _under(folders: Any, rows: str, root: Path) -> list[Target]:
+    """Every file under each folder 'reads_under' lists, as a pattern; none when it is left out.
+
+    ``rows`` says where the patterns or paths come from, such as "patterns on port 'plan'". A step
+    with 'reads_under' refuses a row outside its folders as it runs, so these are all it can read.
+    """
+    if not isinstance(folders, list | tuple) or not all(isinstance(one, str) and one for one in folders):
+        return []
+    found = []
+    for folder in folders:
+        every = _folder(folder, root)
+        shown = every.shown[: -len("*")]
+        found.append(Target("file", f"any file under {shown} ({rows})", every.where, pattern=True))
+    return found
 
 
 def _connection_key(setting: Any) -> str | None:

@@ -102,7 +102,22 @@ A pattern read (`paths_matching: stage/bank_*.csv`) is matched with every file i
 A `list_files` step given its patterns in rows (`patterns_from`), or a reader given its paths in rows
 (`paths_from`), cannot be known before it runs, so
 it is taken to read any file: its pipeline must run after every pipeline in the chain that writes a
-file.
+file. Give the step `reads_under`, the folders its files can be in, and it is taken to read every file
+under those folders and nothing else:
+
+```yaml fragment
+- id: inbox_files
+  tool: list_files
+  inputs: {patterns: plan.rows}
+  config:
+    patterns_from: patterns
+    reads_under: [inbox/, s3://example-bucket/archive/]
+```
+
+The step then refuses, as it runs and before it reads anything, a row naming a file outside those
+folders. So two pipelines that each list their own folder and land the files somewhere else no
+longer wait for each other: neither reads what the other writes. `after:` never stands in for this:
+a pipeline that may read what another writes must still run after it.
 A landing folder counts as every file in it. get_api's `land_to` and land_files' `folder` write
 it, and land_files' `manifest_to` writes that one file too; get_api's `replay_from` reads it, and so does a read of a file or pattern inside it, such as
 `read_json` of `landed/2026-01/manifest.json`. A pipeline that replays or reads landed files must
