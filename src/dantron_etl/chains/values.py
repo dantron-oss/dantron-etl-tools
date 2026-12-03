@@ -139,7 +139,7 @@ def _work_out(derived: Derived, known: Mapping[str, Any], shown: str, as_of: dat
     Its today() gives ``as_of`` and its run_started() gives ``moment``, the chain's date and moment.
     Why: docs/design/chains.md#the-chains-clock
     """
-    from ..expr import ExpressionError, compile_expr, run_date, run_moment
+    from ..expr import MAX_COMPILED_PARTS, ExpressionError, ExpressionTooLarge, compile_expr, run_date, run_moment
     from ..viewer.project import SETTINGS_FILE
 
     said = f"The derived value {derived.name} in {shown}, {derived.expression},"
@@ -154,6 +154,12 @@ def _work_out(derived: Derived, known: Mapping[str, Any], shown: str, as_of: dat
     try:
         with run_date(as_of) if as_of is not None else nullcontext(), run_moment(moment):
             result = frame.select(compile_expr(derived.expression, frame.schema).alias(derived.name))
+    except ExpressionTooLarge:
+        raise ChainError(
+            f"{said} works out to more than {MAX_COMPILED_PARTS:,} parts for the engine, too many to work out "
+            f"safely. Split it: work out part of it as another derived value above {derived.name}, and read "
+            f"that value here by its name in brackets."
+        ) from None
     except ExpressionError as error:
         raise ChainError(f"{said} cannot be worked out from {read}: {error}") from None
     except pl.exceptions.PolarsError as error:
