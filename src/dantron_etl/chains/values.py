@@ -10,6 +10,8 @@ of its pipelines on its own both call it, so the two can never give a pipeline d
 - A **derived** value is one expression of the library's expression language, worked out on a one-row
   frame of the values above it. It cannot be given: give the values it reads. Its ``today()`` gives the
   chain's one date, and its ``run_started()`` the moment the chain's run started, as every pipeline's do.
+- A **check** is one expression that must give true, worked out after every derived value on the same
+  kind of one-row frame. When it gives false the chain is refused with the check's own message.
 
 Why: docs/design/chains.md#values-worked-out-from-the-parameters
 """
@@ -28,7 +30,7 @@ from typing import Any
 
 import polars as pl
 
-from .chain_file import _KIND_WORDS, ChainError, ChainFile, Derived, FromPipeline, _kind, value_for
+from .chain_file import _KIND_WORDS, ChainError, ChainFile, Check, Derived, FromPipeline, _kind, value_for
 
 __all__ = ["ChainValues", "chain_values", "take_value"]
 
@@ -59,6 +61,7 @@ def chain_values(
     *,
     as_of: date | None = None,
     run_started: datetime | None = None,
+    checked: bool = True,
 ) -> ChainValues:
     """The chain's values for one run, or a :class:`ChainError` naming what to change.
 
@@ -69,6 +72,9 @@ def chain_values(
     ``as_of`` is the chain's date, which today() gives in a derived value. A derived value that calls
     today() is refused without one. ``run_started`` is the moment run_started() gives; left out, the
     clock is read once here.
+
+    Then every check is worked out, in file order, and the first that is not true is refused with its
+    message. ``checked`` False leaves the checks out: only for values worked out at a stand-in moment.
     """
     asked = dict(asked or {})
     for key in asked:
@@ -101,6 +107,11 @@ def chain_values(
     derived: dict[str, Any] = {}
     for one in chain.derived.values():
         derived[one.name] = _work_out(one, {**parameters, **found, **derived}, shown, as_of, moment)
+    if checked:
+        # A check after a value was taken runs between pipelines: some have run, and the rest do not start.
+        stopped = "No other pipeline starts." if taken else "Nothing was run."
+        for check in chain.checks.values():
+            _check(check, {**parameters, **found, **derived}, shown, as_of, moment, stopped)
     return ChainValues(
         parameters=MappingProxyType(parameters),
         taken=MappingProxyType(found),
@@ -133,35 +144,60 @@ def _column(name: str, value: Any) -> pl.Series:
     raise ChainError(f"{name} holds {value!r}, which a derived value cannot read.")  # refused when the file is read
 
 
-def _work_out(derived: Derived, known: Mapping[str, Any], shown: str, as_of: date | None, moment: datetime) -> Any:
-    """One derived value, worked out on a one-row frame of the values it reads.
+def _evaluate(
+    name: str,
+    expression: str,
+    reads: tuple[str, ...],
+    dated: bool,
+    said: str,
+    known: Mapping[str, Any],
+    as_of: date | None,
+    moment: datetime,
+) -> tuple[Any, pl.DataType]:
+    """One expression worked out on a one-row frame of the values it reads: its value and its type.
 
     Its today() gives ``as_of`` and its run_started() gives ``moment``, the chain's date and moment.
-    Why: docs/design/chains.md#the-chains-clock
+    Shared by derived values and checks. Why: docs/design/chains.md#the-chains-clock
     """
     from ..expr import ExpressionError, compile_expr, run_date, run_moment
     from ..viewer.project import SETTINGS_FILE
 
-    said = f"The derived value {derived.name} in {shown}, {derived.expression},"
-    if derived.dated and as_of is None:
+    if dated and as_of is None:
         raise ChainError(
             f"{said} calls today(), and the project states no time zone to read today's date in. Add a line such "
             f"as 'time_zone: America/New_York' to {SETTINGS_FILE}, or give the date with --as-of 2026-11-30. "
             f"Nothing was run."
         )
-    frame = pl.DataFrame([_column(name, known[name]) for name in derived.reads])
-    read = ", ".join(f"{name} = {known[name]!r}" for name in derived.reads) or "no values"
+    frame = pl.DataFrame([_column(one, known[one]) for one in reads])
+    read = _read(reads, known)
     try:
         with run_date(as_of) if as_of is not None else nullcontext(), run_moment(moment):
-            result = frame.select(compile_expr(derived.expression, frame.schema).alias(derived.name))
+            result = frame.select(compile_expr(expression, frame.schema).alias(name))
     except ExpressionError as error:
         raise ChainError(f"{said} cannot be worked out from {read}: {error}") from None
     except pl.exceptions.PolarsError as error:
         raise ChainError(f"{said} cannot be worked out from {read}: {type(error).__name__}: {error}") from None
     if result.height != 1:
         raise ChainError(f"{said} gives {result.height} values, not one. Write an expression that gives one value.")
-    dtype = result.schema[derived.name]
-    value = result.item()
+    return result.item(), result.schema[name]
+
+
+def _read(reads: tuple[str, ...], known: Mapping[str, Any]) -> str:
+    """The values an expression read, as ``name = value``, for a refusal."""
+    return ", ".join(f"{one} = {known[one]!r}" for one in reads) or "no values"
+
+
+def _work_out(derived: Derived, known: Mapping[str, Any], shown: str, as_of: date | None, moment: datetime) -> Any:
+    """One derived value, worked out on a one-row frame of the values it reads.
+
+    Its today() gives ``as_of`` and its run_started() gives ``moment``, the chain's date and moment.
+    Why: docs/design/chains.md#the-chains-clock
+    """
+    said = f"The derived value {derived.name} in {shown}, {derived.expression},"
+    value, dtype = _evaluate(
+        derived.name, derived.expression, derived.reads, derived.dated, said, known, as_of, moment
+    )
+    read = _read(derived.reads, known)
     if value is None or (isinstance(value, float) and not math.isfinite(value)):
         raise ChainError(
             f"{said} gives no value from {read}. Text a function cannot read, such as a date written another way, "
@@ -173,6 +209,47 @@ def _work_out(derived: Derived, known: Mapping[str, Any], shown: str, as_of: dat
             f"expression to give one of those."
         )
     return value
+
+
+def _check(
+    check: Check, known: Mapping[str, Any], shown: str, as_of: date | None, moment: datetime, stopped: str
+) -> None:
+    """Refuse the chain unless ``check`` gives true, with the author's message and the values it read.
+
+    ``stopped`` says what the refusal means for the run: nothing was run, or no other pipeline starts.
+    """
+    said = f"The check {check.name} in {shown}, {check.expression},"
+    value, dtype = _evaluate(check.name, check.expression, check.reads, check.dated, said, known, as_of, moment)
+    read = _plain(check.reads, known)
+    if value is None:
+        raise ChainError(
+            f"{said} gives no value from {read}, so it cannot say true or false. Check those values, or the "
+            f"expression. {stopped}"
+        )
+    if dtype != pl.Boolean:
+        raise ChainError(
+            f"{said} gives {value!r}, of the type {dtype}, from {read}. A check gives true or false: write a "
+            f"comparison, such as [period_end] > [period_start]. {stopped}"
+        )
+    if value is not True:
+        raise ChainError(
+            f"The check {check.name} in {shown} failed: {check.message}\n"
+            f"{check.expression} is false for {read}. {stopped}"
+        )
+
+
+def _plain(reads: tuple[str, ...], known: Mapping[str, Any]) -> str:
+    """The values a check read, as ``name = value``: text in quotes, a date as 2026-03-31."""
+    def shown(value: Any) -> str:
+        if isinstance(value, str):
+            return repr(value)
+        if isinstance(value, datetime):
+            return value.isoformat(sep=" ")
+        if isinstance(value, date):
+            return value.isoformat()
+        return str(value).lower() if isinstance(value, bool) else str(value)
+
+    return ", ".join(f"{one} = {shown(known[one])}" for one in reads) or "no values"
 
 
 # ---------------------------------------------------------------------------

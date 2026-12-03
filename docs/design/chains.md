@@ -202,6 +202,15 @@ protects the run: a refusal stops the chain before another pipeline starts.
 does this and is already checked. Reading the value inside a worker process: the parent decides what
 starts next, so it reads the value.
 
+<a id="checks-are-not-derived-values"></a>
+
+**Checks are not derived values.** Before `checks`, the only way to refuse wrong values was a
+derived value written to give no value, and the refusal said only that it gave none. A check is a
+key of its own because it gives no value to a pipeline: it is never `${rules.name}`, so it cannot be
+"used", and it carries the author's message. It reads every derived value, wherever it is written,
+because a test is about the values as a whole. A value only a check reads is still refused as unused:
+a check guards values the pipelines use, and an unused one is still most likely a misspelling.
+
 <a id="the-chains-page-is-a-graph-and-nothing-more"></a>
 
 ## The chain's page draws the chain and runs it

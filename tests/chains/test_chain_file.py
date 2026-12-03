@@ -62,7 +62,7 @@ class TestTheFile:
 
     def test_an_unknown_key_is_refused_with_the_allowed_ones(self) -> None:
         message = refused("pipelines: [load]\nsteps: []\n")
-        assert "'steps'" in message and "title, parameters, derived, from_pipelines, max_parallel, pipelines" in message
+        assert "'steps'" in message and "title, parameters, derived, checks, from_pipelines, max_parallel, pipelines" in message
 
     def test_an_unknown_key_in_an_entry_is_refused(self) -> None:
         message = refused("pipelines:\n  - name: load\n    inputs: [x]\n")

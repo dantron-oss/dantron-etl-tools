@@ -302,7 +302,10 @@ class TestShown:
         assert '<tr class="derived" data-value="period_end"><td><code>period_end</code></td><td>2026-03-31' in html
         assert "worked out from <code>month_end([period])</code>" in html
         shown = chain_plan(chain_project.project(), "c", {})
-        assert {"name": "period_end", "value": "2026-03-31", "set_when_run_starts": False, "expression": "month_end([period])"} in shown["derived"]
+        assert {
+            "name": "period_end", "value": "2026-03-31", "set_when_run_starts": False, "expression": "month_end([period])",
+            "used_by": ["report"], "read_by": [],
+        } in shown["derived"]
 
     def test_the_saved_chain_run_and_each_pipelines_run_record_the_derived_values(self, chain_project: Any) -> None:
         import json
