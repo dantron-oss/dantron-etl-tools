@@ -56,6 +56,7 @@ It never overwrites a chain file that is already there.
 | `title` | optional | The chain's title, shown in the viewer. Default: the file's name. |
 | `parameters` | optional | Values shared by the whole chain, one `name: default` line each. Each is handed to every pipeline that writes `${rules.name}`, in place of its own value. Change one for a run with `--set`. |
 | `derived` | optional | Values worked out from the parameters, one `name: expression` line each, such as `period_end: month_end([period])`. A pipeline uses one as `${rules.name}`. It cannot be given for a run. |
+| `checks` | optional | Tests of the values that must be true before anything runs, one entry each with a `check` expression and a `message`. A false one refuses the run with its message. See the table below. |
 | `from_pipelines` | optional | Values taken from the one-row file a pipeline of the chain writes, once it has finished. See the table below. |
 | `max_parallel` | optional | How many pipelines may run at the same moment. Default 2. |
 | `pipelines` | required | The pipelines the chain runs, one entry each, in any order. |
@@ -67,6 +68,13 @@ It never overwrites a chain file that is already there.
 | `name` | required | The pipeline's name, as the project lists it. |
 | `after` | optional | The pipelines that must finish before this one starts: `after: [load, clean]`. |
 | `why` | optional | A sentence saying why it is in the chain. Shown nowhere else; it is for the reader of the file. |
+
+**Each entry under `checks`**
+
+| key |  | what it is |
+|---|---|---|
+| `check` | required | An expression that gives true or false, such as `mod(month([period_end]), 3) = 0`. It may read the parameters, the values from pipelines and every derived value. |
+| `message` | required | The sentence the refusal shows when the check is false. |
 
 **Each value under `from_pipelines`**
 
@@ -102,7 +110,22 @@ A pattern read (`paths_matching: stage/bank_*.csv`) is matched with every file i
 A `list_files` step given its patterns in rows (`patterns_from`), or a reader given its paths in rows
 (`paths_from`), cannot be known before it runs, so
 it is taken to read any file: its pipeline must run after every pipeline in the chain that writes a
-file.
+file. Give the step `reads_under`, the folders its files can be in, and it is taken to read every file
+under those folders and nothing else:
+
+```yaml fragment
+- id: inbox_files
+  tool: list_files
+  inputs: {patterns: plan.rows}
+  config:
+    patterns_from: patterns
+    reads_under: [inbox/, s3://example-bucket/archive/]
+```
+
+The step then refuses, as it runs and before it reads anything, a row naming a file outside those
+folders. So two pipelines that each list their own folder and land the files somewhere else no
+longer wait for each other: neither reads what the other writes. `after:` never stands in for this:
+a pipeline that may read what another writes must still run after it.
 A landing folder counts as every file in it. get_api's `land_to` and land_files' `folder` write
 it, and land_files' `manifest_to` writes that one file too; get_api's `replay_from` reads it, and so does a read of a file or pattern inside it, such as
 `read_json` of `landed/2026-01/manifest.json`. A pipeline that replays or reads landed files must
@@ -186,6 +209,51 @@ pipelines:
   starts. The saved chain run holds the real value, and the confirmation still matches.
 - The plan, the chain's page and the saved chain run show each derived value with its expression.
   The page has no field for one.
+- Where a derived value is used: the plan lists the pipelines that write `${rules.period_end}`
+  themselves, then "read by" the derived values and checks that read it. A helper such as
+  `period_start` above says "read by next_period_start", not every pipeline that reaches it. A
+  parameter still lists every pipeline it reaches, directly or through a derived value.
+
+### Refuse wrong values before anything runs: `checks`
+
+A check is a test of the chain's values that must be true before anything runs. When it is false,
+the run is refused with your own message. It works like Alteryx's Test tool.
+
+```yaml chain
+parameters:
+  period: 2026-03-01
+derived:
+  period_end: month_end([period])
+checks:
+  quarter_end:
+    check: "mod(month([period_end]), 3) = 0"
+    message: "The period must be the last month of a quarter."
+pipelines:
+  - name: quarter_report
+```
+
+`--set period=2026-02-01` is refused, and nothing runs:
+
+```text
+The check quarter_end in chain 'quarter_close' failed: The period must be the last month of a quarter.
+mod(month([period_end]), 3) = 0 is false for period_end = 2026-02-28. Nothing was run.
+```
+
+- Each check has a `check`, one expression that gives true or false, and a `message`. Both are
+  needed. The expression may read the parameters, the values from pipelines and every derived value,
+  wherever the check is written in the file. A list parameter cannot be read.
+- Checks are worked out after every derived value, in file order, each time the chain's values are:
+  when the plan is made, when the run starts, and again once a value is taken from a pipeline.
+- A check that reads a value from a pipeline passes with its `example` first. Once the value is
+  taken it is checked again; a false check then stops the chain, and no other pipeline starts.
+- A check that gives no value, or gives something other than true or false, is refused, naming the
+  values it read.
+- `today()` and `run_started()` in a check give the chain's one date and moment, as in a derived
+  value. A check that reads `run_started()` is checked again when the run starts.
+- A value only a check reads is not used: it is refused like any value no pipeline uses.
+- A check changes nothing about what runs or in what order. The plan, the chain's page and its check
+  list each check and say it passes. Changing a check changes what you confirm, so a real run needs
+  the plan looked at again.
 
 ### A value taken from an earlier pipeline: `from_pipelines`
 

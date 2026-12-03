@@ -135,7 +135,7 @@ def chain_plan(project: Project, name: str, parameters: Mapping[str, str]) -> di
     except ProjectError as refusal:
         return {
             "chain": name, "title": project.chains[name].title, "values": {}, "asked": sorted(parameters),
-            "derived": [], "taken": [], "order": [], "max_parallel": None, "members": [], "today": None,
+            "derived": [], "taken": [], "checks": [], "order": [], "max_parallel": None, "members": [], "today": None,
             "digest": None, "problem": str(refusal),
         }
     shown = _shown(plan)
@@ -189,8 +189,21 @@ def _shown(plan: ChainPlan) -> dict[str, Any]:
                 "value": None if plan.set_when_run_starts(key) else text_of(value),
                 "set_when_run_starts": plan.set_when_run_starts(key),
                 "expression": plan.chain.derived[key].expression,
+                # The pipelines that name it themselves, and the derived values and checks that read it.
+                "used_by": list(plan.named_by(key)),
+                "read_by": list(plan.chain.read_by(key)),
             }
             for key, value in plan.derived.items()
+        ],
+        "checks": [
+            {
+                "name": key,
+                "expression": one.expression,
+                "message": one.message,
+                "said": plan.check_said(key),
+                "set_when_run_starts": plan.chain.reads_run_started(key),
+            }
+            for key, one in plan.chain.checks.items()
         ],
         "taken": [
             {"name": key, "example": text_of(value), "from": plan.chain.from_pipelines[key].described()}

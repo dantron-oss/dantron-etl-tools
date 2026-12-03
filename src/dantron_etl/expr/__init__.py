@@ -9,7 +9,8 @@ keeps fewer rows), `compiler` (tree to expression), `functions`
 the author's text back), `parse` (text to checked tree; the limits and node whitelist), `scan`
 (rewriting the author's syntax first), `families` (what a value holds), `formatting` (format_number's
 writer), `quoting` (spelling a value as text of the language), `once` (working out a value once,
-however often a builder reads it), `errors` (`ExpressionError`).
+however often a builder reads it), `errors` (`ExpressionError`, and `ExpressionTooLarge` for one
+too large for the engine).
 
 Why: docs/design/expressions.md
 """
@@ -27,7 +28,7 @@ from .compiler import exact_constant as _exact_constant
 from .compiler import exact_places as _exact_places
 from .compiler import divisions as _divisions
 from .compiler import row_checks as _row_checks
-from .errors import ExpressionError
+from .errors import ExpressionError, ExpressionTooLarge
 from .functions import ALLOWED_FUNCTIONS
 from .parse import ALLOWED_NODES, MAX_DEPTH, MAX_NODES, MAX_TEXT_LENGTH, front_door
 from .quoting import escape_text, quote_text
@@ -44,6 +45,7 @@ __all__ = [
     "MAX_TEXT_LENGTH",
     "Division",
     "ExpressionError",
+    "ExpressionTooLarge",
     "parse_tree",
     "ROW_REACH",
     "RowCheck",
@@ -78,6 +80,10 @@ def compile_expr(text: str, columns: Mapping[str, pl.DataType] | Collection[str]
     `columns` decides how much is checked before a row is read: a schema (name to dtype) checks that each
     column exists and that each operation suits it; a collection of names checks existence only; None
     checks neither, for a caller with no frame. An empty schema is a schema with no columns.
+
+    Without column types, the size is not checked either: an expression too large for the engine is
+    refused (as :class:`ExpressionTooLarge`) only when it is compiled on a schema. So compile on a
+    schema before running an expression.
 
     With a schema, a Categorical or Enum column is cast to String where it is read, so the result is a
     plain String column and will not pair with the uncast column as a join key.

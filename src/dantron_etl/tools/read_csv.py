@@ -49,6 +49,7 @@ from ._files import (
     stacked_files,
     validate_delimiter,
 )
+from ._reads_under import READS_UNDER, READS_UNDER_FIELD_HELP, check_reads_under_setting, reads_under_field, reads_under_note
 from ._paths_from import (
     PATHS_FROM,
     PATHS_FROM_FIELD_HELP,
@@ -62,6 +63,7 @@ from ._paths_from import (
 from ._picked_columns import (
     COLUMNS,
     MISSING_COLUMNS,
+    MISSING_EVERYWHERE,
     Picked,
     check_columns_settings,
     columns_field,
@@ -69,6 +71,8 @@ from ._picked_columns import (
     filled,
     kept,
     missing_columns_field,
+    missing_everywhere_field,
+    missing_everywhere_note,
 )
 
 _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".csv", ".tsv")
@@ -127,6 +131,7 @@ class ReadCsv:
                 file_path=True,
             ),
             PATHS_FROM: paths_from_field(),
+            READS_UNDER: reads_under_field(PATHS_FROM),
             "file_column": ConfigField(
                 type="string",
                 description="With 'paths_matching' or 'paths_from': the name of a column saying which file each row "
@@ -136,6 +141,7 @@ class ReadCsv:
             ),
             COLUMNS: columns_field("file"),
             MISSING_COLUMNS: missing_columns_field(),
+            MISSING_EVERYWHERE: missing_everywhere_field(),
             "delimiter": ConfigField(
                 type="string",
                 description="The character between fields. Left out, a comma.",
@@ -247,9 +253,11 @@ class ReadCsv:
                 "A name starting '~$', the lock file a spreadsheet program leaves while a file is open, "
                 "is refused rather than skipped.",
                 *columns_notes("file"),
+                missing_everywhere_note("file"),
                 "With 'columns', column_types may name only listed columns. A file lacking a column column_types "
                 "names is filled with blanks of that type under fill_blank.",
                 *paths_from_notes("file"),
+                reads_under_note(PATHS_FROM, "paths"),
                 archive_note(".csv"),
                 *STORAGE_NOTES,
             ),
@@ -257,10 +265,12 @@ class ReadCsv:
                 "path": "For example 'data/orders.csv' or 's3://example-bucket/in/orders.csv'. It must end in .csv or .tsv.",
                 "paths_matching": "For example 'inbox/bank_*.csv'. It must end in .csv or .tsv.",
                 PATHS_FROM: PATHS_FROM_FIELD_HELP,
+                READS_UNDER: READS_UNDER_FIELD_HELP,
                 "file_column": "For example 'file'. It is added after the other columns.",
                 COLUMNS: "For example [invoice, amount], to read those two columns from files that hold more.",
                 MISSING_COLUMNS: "For example fill_blank, when a file made by hand may lack a column the others have.",
                 "delimiter": "For example ';' or a tab. One character.",
+                MISSING_EVERYWHERE: "For example fill_blank, when every file read may predate a column added later.",
                 "encoding": "For example 'cp1252' for a file saved by older Windows programs.",
                 "column_types": "For example [{column: zip, type: String}, {column: price, type: Decimal, "
                 "places: 2}, {column: ordered_on, type: Date, format: '%d/%m/%Y'}].",
@@ -274,6 +284,7 @@ class ReadCsv:
         # A path on the port may be an address, so a sign-in setting is not refused as unused there.
         check_addresses("read_csv", config, ("path", "paths_matching"), any_address=config.get(PATHS_FROM) is not None)
         check_archive_settings("read_csv", config, reads=("path", "paths_matching"))
+        check_reads_under_setting("read_csv", config, PATHS_FROM, config.get(PATHS_FROM) is not None)
         if check_source_fields("read_csv", config, _ACCEPTED_EXTENSIONS) == "path":
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
@@ -324,7 +335,7 @@ class ReadCsv:
         if config.get("path") is not None:
             path = config["path"]
             data = _bytes(path, config)
-            ((_, rows),) = filled("read_csv", [(path, *kept(csv_frame("read_csv", data, path, config), wanted))], wanted)
+            ((_, rows),) = filled("read_csv", [(path, *kept(csv_frame("read_csv", data, path, config), wanted))], wanted, config)
             return Ports({"rows": rows})
         picked: list[Picked] = []
         files: list[FileRead] = []
@@ -334,7 +345,7 @@ class ReadCsv:
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             picked.append((name, frame, lacking))
             files.append(file_read(name, data, frame.height))
-        frames = filled("read_csv", picked, wanted)
+        frames = filled("read_csv", picked, wanted, config)
         return Ports({"rows": stacked_files("read_csv", frames, config["file_column"])}, files_read=files)
 
 

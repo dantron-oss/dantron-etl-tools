@@ -277,9 +277,10 @@ def chain_date(
 ) -> tuple[date | None, str | None]:
     """The one date every today() in the chain gives, and the zone it was read in, before anything runs.
 
-    None when no pipeline run and no derived value calls today(). Refused when one does and there is no
-    date, or when the chain's ``as_of`` parameter holds another date. A derived value calling today()
-    was worked out with the date the plan read, so that date is the one given to every pipeline.
+    None when no pipeline run, no derived value and no check calls today(). Refused when one does and
+    there is no date, or when the chain's ``as_of`` parameter holds another date. A derived value or
+    check calling today() was worked out with the date the plan read, so that date is the one given to
+    every pipeline.
     Why: docs/design/expressions.md#today
     """
     callers = [
@@ -288,6 +289,9 @@ def chain_date(
     callers += [
         f"The derived value {name}, {plan.chain.derived[name].expression}, calls today()"
         for name in plan.chain.dated_values()
+    ]
+    callers += [
+        f"The check {name}, {plan.chain.checks[name].expression}, calls today()" for name in plan.chain.dated_checks()
     ]
     if not callers:
         return None, None
@@ -472,6 +476,9 @@ def run_member(
     dated += [
         f"The derived value {name}, {chain_file.derived[name].expression}, calls today()"
         for name in chain_file.dated_values()
+    ]
+    dated += [
+        f"The check {name}, {chain_file.checks[name].expression}, calls today()" for name in chain_file.dated_checks()
     ]
     if dated and day is not None and values.parameters.get(AS_OF_RULE) is not None:
         _same_date(day, values.parameters[AS_OF_RULE], dated[0])
