@@ -172,6 +172,20 @@ pipeline given one writes is worked out with one fixed moment. Changing the expr
 changes the digest. A value from `today()` is covered by its value: the page checks the date shown
 first, and hands that date to the run.
 
+<a id="the-plan-never-shows-a-moment"></a>
+
+**The plan never shows a moment.** Before 0.24.1 the plan showed a value from `run_started()` as
+the moment it was planned, so a person confirmed `out/run_120000.csv` and the run wrote
+`out/run_120003.csv`. Now the plan, the chain's page and its check show such a value as "set when
+the run starts", and every file or table named with it has that part shown as
+`<set when the run starts>`. To find the part, each pipeline given such a value is loaded again at
+two fixed stand-in moments that differ in every part a date format can show (year, month, day,
+hour, minute, second, weekday, week). A name that is not the same at the real moment and both
+stand-ins is marked word by word where it differs; a name split differently by the moment is marked
+from its first change to its last. **Rejected:** taking the moment when the plan is shown and
+handing it to the run. A plan can be shown long before the run, and `run_started()` must stay the
+run's real start.
+
 **Why values from a pipeline.** One pipeline works out a value, such as the latest date in a
 table, that a later one needs as a setting. Before anything runs the chain is checked with an
 `example` of the value. After the pipeline finishes, the value is read in the chain's own process,

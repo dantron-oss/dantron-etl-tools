@@ -294,11 +294,14 @@ class TestRunStartedInAChain:
         written = pl.read_csv(root / "out" / "20261202_133646" / "first.csv", infer_schema=False)
         assert set(written["stamp"].to_list()) == {"20261202_133646"}
 
-    def test_the_plan_text_says_the_value_is_worked_out_again(
+    def test_the_plan_text_says_the_value_is_set_when_the_run_starts(
         self, chain_project: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         monkeypatch.chdir(clocked(chain_project).root)
+        _clocks(monkeypatch, SHOWN, MOMENT)
 
         assert main(["run", "c"]) == 0
 
-        assert "worked out again when the run starts" in capsys.readouterr().out
+        printed = capsys.readouterr().out
+        assert f"folder: set when the run starts = {FOLDER}" in printed
+        assert "out/<set when the run starts>/second.csv" in printed and "20261202" not in printed
