@@ -135,6 +135,44 @@ class ChainPlan:
         """The pipelines that read the value ``key``, directly or through a derived value, in run order."""
         return tuple(name for name in self.order if key in self.uses(name))
 
+    def named_by(self, key: str) -> tuple[str, ...]:
+        """The pipelines that write ``${rules.<key>}`` themselves, in run order. Not through a derived value."""
+        return tuple(name for name in self.order if key in self.members[name].given)
+
+    def used_by_text(self, key: str) -> str:
+        """Who uses the value ``key``, as the plan and the chain's page say it.
+
+        A parameter or a taken value: every pipeline it reaches, directly or through a derived value.
+        A derived value: the pipelines that name it themselves, then the derived values and checks that
+        read it. So a helper such as ``month_start`` says "read by period_end", not every pipeline.
+        """
+        if key not in self.chain.derived:
+            return f"used by {', '.join(self.users(key))}"
+        parts = []
+        if self.named_by(key):
+            parts.append(f"used by {', '.join(self.named_by(key))}")
+        if self.chain.read_by(key):
+            parts.append(f"read by {', '.join(self.chain.read_by(key))}")
+        return "; ".join(parts)
+
+    def check_said(self, name: str) -> str:
+        """What the plan says of the check ``name``: it passes, and when it is checked again.
+
+        A failed check never reaches a plan: it refuses the chain. A check that reads run_started() is
+        checked again when the run starts, with the run's own moment.
+        Why: docs/design/chains.md#the-plan-never-shows-a-moment
+        """
+        waiting = [
+            one for one in self.chain.reads_all(self.chain.checks[name].reads)
+            if one in self.chain.from_pipelines and one not in self.asked
+        ]
+        said = f"passes with the example of {', '.join(sorted(waiting))}" if waiting else "passes"
+        if waiting:
+            said += "; checked again once it is taken"
+        if self.chain.reads_run_started(name):
+            said += "; checked again when the run starts"
+        return said
+
     def after(self, name: str) -> tuple[str, ...]:
         """The pipelines ``name`` runs after, as the chain file lists them."""
         return self.members[name].after
@@ -264,7 +302,8 @@ def plan_chain(
     """
     shown = f"chain '{chain.name}'"
     moment = run_started if run_started is not None else moment_now()
-    if chain.dated_values() and as_of is None:
+    dated = bool(chain.dated_values() or chain.dated_checks())
+    if dated and as_of is None:
         # Read once here, so every derived value and every pipeline get the same date.
         as_of, as_of_zone = today_in(project)
     values = chain_values(chain, parameters, shown, taken, as_of=as_of, run_started=moment)
@@ -293,8 +332,8 @@ def plan_chain(
         chain=chain,
         derived=values.derived,
         taken=values.taken,
-        as_of=as_of if chain.dated_values() else None,
-        as_of_zone=as_of_zone if chain.dated_values() else None,
+        as_of=as_of if dated else None,
+        as_of_zone=as_of_zone if dated else None,
         run_started=moment,
         marked=MappingProxyType(_marked(members, steady, other)),
     )
@@ -303,7 +342,8 @@ def plan_chain(
 def _check_used(chain: ChainFile, entries: Mapping[str, PipelineEntry], shown: str) -> None:
     """Refuse a value no pipeline uses, so a misspelt name cannot quietly do nothing.
 
-    A value a derived value reads counts as used when a pipeline uses that derived value.
+    A value a derived value reads counts as used when a pipeline uses that derived value. A value only
+    a check reads does not count: a check tests values the pipelines use.
     """
     used = chain.reads_all({key for entry in entries.values() for key in entry.rules_needed})
     for names, what, key in (
@@ -315,9 +355,14 @@ def _check_used(chain: ChainFile, entries: Mapping[str, PipelineEntry], shown: s
         if unused:
             plural = "s" if len(unused) > 1 else ""
             through = "" if key == "derived" else " or a derived value reads it"
+            checked = [one for one in unused if any(by in chain.checks for by in chain.read_by(one))]
+            only = (
+                f" A check reading {checked[0]} does not make it used: a check tests values the pipelines use."
+                if checked else ""
+            )
             raise ChainError(
                 f"No pipeline in {shown} uses the {what}{plural} {', '.join(unused)}. A pipeline uses one by "
-                f"writing ${{rules.{unused[0]}}}{through}. Remove it from '{key}' or check its spelling."
+                f"writing ${{rules.{unused[0]}}}{through}. Remove it from '{key}' or check its spelling.{only}"
             )
 
 
@@ -512,7 +557,10 @@ def _steady_members(
     clocked = [name for name, plan in members.items() if any(chain.reads_run_started(key) for key in plan.given)]
     if not clocked:
         return {}
-    steady = chain_values(chain, parameters, f"chain '{chain.name}'", taken, as_of=as_of, run_started=moment)
+    # The checks were worked out with the real moment; a stand-in moment is never checked.
+    steady = chain_values(
+        chain, parameters, f"chain '{chain.name}'", taken, as_of=as_of, run_started=moment, checked=False
+    )
     every = steady.every()
     return {name: _member(project, chain, entries[name], every) for name in clocked}
 
@@ -597,6 +645,7 @@ def _digest(chain: ChainFile, members: Mapping[str, MemberPlan], steady: Mapping
 
     A value read from run_started() is covered by its expressions, not its value, and what a pipeline
     given one writes by ``steady``: so the digest of a plan shown matches the plan run a moment later.
+    The checks are covered by their text, so a changed check needs a new confirmation.
     """
     rows = []
     for name, plan in members.items():
@@ -605,6 +654,8 @@ def _digest(chain: ChainFile, members: Mapping[str, MemberPlan], steady: Mapping
             for key, value in plan.given.items()
         }
         rows.append([name, list(plan.after), steady.get(name, plan.digest), given])
+    if chain.checks:
+        rows.append(["checks", [[one.name, one.expression, one.message] for one in chain.checks.values()]])
     text = json.dumps(rows, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf8")).hexdigest()
 

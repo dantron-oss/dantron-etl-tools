@@ -133,6 +133,8 @@ CHAIN_MEANINGS: dict[str, dict[str, str]] = {
         "pipeline that writes `${rules.name}`, in place of its own value. Change one for a run with `--set`.",
         "derived": "Values worked out from the parameters, one `name: expression` line each, such as "
         "`period_end: month_end([period])`. A pipeline uses one as `${rules.name}`. It cannot be given for a run.",
+        "checks": "Tests of the values that must be true before anything runs, one entry each with a `check` "
+        "expression and a `message`. A false one refuses the run with its message. See the table below.",
         "from_pipelines": "Values taken from the one-row file a pipeline of the chain writes, once it has finished. "
         "See the table below.",
         "max_parallel": "How many pipelines may run at the same moment. Default 2.",
@@ -142,6 +144,11 @@ CHAIN_MEANINGS: dict[str, dict[str, str]] = {
         "name": "The pipeline's name, as the project lists it.",
         "after": "The pipelines that must finish before this one starts: `after: [load, clean]`.",
         "why": "A sentence saying why it is in the chain. Shown nowhere else; it is for the reader of the file.",
+    },
+    "a check": {
+        "check": "An expression that gives true or false, such as `mod(month([period_end]), 3) = 0`. It may read "
+        "the parameters, the values from pipelines and every derived value.",
+        "message": "The sentence the refusal shows when the check is false.",
     },
     "a value from a pipeline": {
         "pipeline": "The pipeline of the chain that writes the file.",
@@ -398,6 +405,7 @@ def chain_keys() -> str:
     parts = {
         "the file": (chain_file.CHAIN_KEYS, ("pipelines",), "Top level of the file"),
         "a pipeline": (chain_file.MEMBER_KEYS, ("name",), "Each entry under `pipelines`"),
+        "a check": (chain_file.CHECK_KEYS, chain_file.CHECK_KEYS, "Each entry under `checks`"),
         "a value from a pipeline": (chain_file.FROM_KEYS, chain_file.FROM_KEYS, "Each value under `from_pipelines`"),
     }
     out: list[str] = []

@@ -23,11 +23,13 @@ from ..viewer.project_settings import refuse_unknown as _refuse_unknown
 
 __all__ = [
     "CHAIN_KEYS",
+    "CHECK_KEYS",
     "DEFAULT_MAX_PARALLEL",
     "FROM_KEYS",
     "MEMBER_KEYS",
     "ChainError",
     "ChainFile",
+    "Check",
     "Derived",
     "FromPipeline",
     "Member",
@@ -39,11 +41,13 @@ __all__ = [
 ]
 
 #: The keys a chain file may have at its top.
-CHAIN_KEYS = ("title", "parameters", "derived", "from_pipelines", "max_parallel", "pipelines")
+CHAIN_KEYS = ("title", "parameters", "derived", "checks", "from_pipelines", "max_parallel", "pipelines")
 #: The keys each entry under ``pipelines`` may have.
 MEMBER_KEYS = ("name", "after", "why")
 #: The keys each value under ``from_pipelines`` has. Every one is needed.
 FROM_KEYS = ("pipeline", "file", "column", "example")
+#: The keys each entry under ``checks`` has. Both are needed.
+CHECK_KEYS = ("check", "message")
 #: The files a value can be taken from, by their ending.
 FROM_ENDINGS = (".csv", ".parquet", ".json")
 #: How many pipelines run at the same moment when the chain file does not say.
@@ -80,6 +84,21 @@ class Derived:
 
 
 @dataclass(frozen=True)
+class Check:
+    """A test of the chain's values that must be true before anything runs, with the author's message when it is not."""
+
+    name: str
+    expression: str
+    message: str
+    #: The names its brackets read, in the order written: parameters, taken values and derived values.
+    reads: tuple[str, ...]
+    #: Whether it calls today(), which gives the chain's one date.
+    dated: bool = False
+    #: Whether it calls run_started(), which gives the moment the chain's run started.
+    clocked: bool = False
+
+
+@dataclass(frozen=True)
 class FromPipeline:
     """A value taken from the one-row file a pipeline of the chain writes, once that pipeline has finished."""
 
@@ -108,6 +127,8 @@ class ChainFile:
     derived: Mapping[str, Derived] = field(default_factory=lambda: MappingProxyType({}))
     #: Values taken from a pipeline's one-row result, by name.
     from_pipelines: Mapping[str, FromPipeline] = field(default_factory=lambda: MappingProxyType({}))
+    #: Tests of the values, worked out after every derived value, in file order.
+    checks: Mapping[str, Check] = field(default_factory=lambda: MappingProxyType({}))
 
     def member(self, name: str) -> Member:
         return next(member for member in self.members if member.name == name)
@@ -124,12 +145,25 @@ class ChainFile:
         """The derived values that call today(), in file order. Working them out needs the chain's date."""
         return tuple(name for name, derived in self.derived.items() if derived.dated)
 
+    def dated_checks(self) -> tuple[str, ...]:
+        """The checks that call today(), in file order. Working them out needs the chain's date too."""
+        return tuple(name for name, check in self.checks.items() if check.dated)
+
     def reads_run_started(self, name: str) -> bool:
-        """Whether the value ``name`` is worked out from run_started(), itself or through a derived value it reads.
+        """Whether the value or check ``name`` is worked out from run_started(), itself or through a derived value it reads.
 
         Such a value is different in every run, so a chain's digest covers its expression, not its value.
         """
+        if name in self.checks:
+            check = self.checks[name]
+            return check.clocked or any(self.reads_run_started(one) for one in check.reads if one in self.derived)
         return any(self.derived[one].clocked for one in self.reads_all([name]) if one in self.derived)
+
+    def read_by(self, name: str) -> tuple[str, ...]:
+        """The derived values, then the checks, whose own brackets read ``name``, in file order."""
+        return tuple(
+            one.name for one in (*self.derived.values(), *self.checks.values()) if name in one.reads
+        )
 
     def bases(self, name: str) -> tuple[str, ...]:
         """The parameters and taken values a derived value reads, however far back, in file order."""
@@ -170,6 +204,7 @@ def parse_chain(document: Any, name: str, path: Path) -> ChainFile:
     run_order(members, where)  # refuses a loop
     parameters = _parameters(document.get("parameters"), where)
     taken = _from_pipelines(document.get("from_pipelines"), parameters, members, where)
+    derived = _derived(document.get("derived"), parameters, taken, where)
     return ChainFile(
         name=name,
         path=path,
@@ -177,8 +212,9 @@ def parse_chain(document: Any, name: str, path: Path) -> ChainFile:
         parameters=MappingProxyType(parameters),
         max_parallel=_max_parallel(document.get("max_parallel", DEFAULT_MAX_PARALLEL), where),
         members=members,
-        derived=MappingProxyType(_derived(document.get("derived"), parameters, taken, where)),
+        derived=MappingProxyType(derived),
         from_pipelines=MappingProxyType(taken),
+        checks=MappingProxyType(_checks(document.get("checks"), parameters, taken, derived, where)),
     )
 
 
@@ -343,8 +379,6 @@ def _derived(
     value: Any, parameters: Mapping[str, Any], taken: Mapping[str, FromPipeline], where: str
 ) -> dict[str, Derived]:
     """The derived values, each checked on its own: one expression reading only names above it."""
-    from ..expr import ExpressionError, calls_run_started, calls_today, references
-
     if value is None:
         return {}
     if not isinstance(value, Mapping):
@@ -373,19 +407,13 @@ def _derived(
                 f"month_end([period])."
             )
         shown = f"The derived value {key} in {where}, {expression},"
-        try:
-            reads = references(expression)
-            dated = calls_today(expression)
-            clocked = calls_run_started(expression)
-        except ExpressionError as error:
-            raise ChainError(f"{shown} is not an expression the library can read: {error}") from None
+        written, dated, clocked = _read_expression(expression, shown)
         usable = [
             *(one for one, default in parameters.items() if _kind(default) != "list"),
             *taken,
             *found,
         ]
         may = f"It may read: {', '.join(usable) or 'no value yet'}."
-        written = sorted(reads, key=lambda one: (expression.find(f"[{one}]"), one))
         for one in written:
             if one in usable:
                 continue
@@ -399,7 +427,85 @@ def _derived(
                     f"the values above it: move {key} below {one}. {may}"
                 )
             raise ChainError(f"{shown} reads [{one}], which is not a parameter or a value of the chain. {may}")
-        found[key] = Derived(key, expression, tuple(written), dated=dated, clocked=clocked)
+        found[key] = Derived(key, expression, written, dated=dated, clocked=clocked)
+    return found
+
+
+def _read_expression(expression: str, shown: str) -> tuple[tuple[str, ...], bool, bool]:
+    """The names an expression reads, in the order written, and whether it calls today() and run_started()."""
+    from ..expr import ExpressionError, calls_run_started, calls_today, references
+
+    try:
+        reads = references(expression)
+        dated = calls_today(expression)
+        clocked = calls_run_started(expression)
+    except ExpressionError as error:
+        raise ChainError(f"{shown} is not an expression the library can read: {error}") from None
+    return tuple(sorted(reads, key=lambda one: (expression.find(f"[{one}]"), one))), dated, clocked
+
+
+_CHECK_SHAPE = (
+    "checks:\n  quarter_end:\n    check: \"mod(month([period_end]), 3) = 0\"\n"
+    "    message: \"The period must be the last month of a quarter.\""
+)
+
+
+def _checks(
+    value: Any,
+    parameters: Mapping[str, Any],
+    taken: Mapping[str, FromPipeline],
+    derived: Mapping[str, Derived],
+    where: str,
+) -> dict[str, Check]:
+    """The checks, each read on its own: an expression that may read every single value, and a message.
+
+    A check comes after every derived value, wherever it is written in the file.
+    Why: docs/design/chains.md#checks-are-not-derived-values
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ChainError(f"'checks' in {where} is {value!r}. Write one entry per check, for example\n{_CHECK_SHAPE}")
+    usable = [*(one for one, default in parameters.items() if _kind(default) != "list"), *taken, *derived]
+    may = f"It may read: {', '.join(usable) or 'no value: the chain has none'}."
+    found: dict[str, Check] = {}
+    for key, item in value.items():
+        _check_name(key, "The check", where)
+        at = f"the check {key} under 'checks' in {where}"
+        if key in parameters or key in taken or key in derived:
+            other = (
+                "a parameter" if key in parameters
+                else "a value under 'from_pipelines'" if key in taken
+                else "a derived value"
+            )
+            raise ChainError(
+                f"{key} is both {other} and a check in {where}. A name means one thing: rename the check."
+            )
+        if not isinstance(item, Mapping):
+            raise ChainError(f"The check {key} in {where} is {item!r}. Write it as, for example\n{_CHECK_SHAPE}")
+        refuse_unknown(item, CHECK_KEYS, at)
+        for part in CHECK_KEYS:
+            written = item.get(part)
+            if isinstance(written, list):
+                raise ChainError(
+                    f"'{part}' for {at} was read as a list, because it starts with '['. Put it in quotes: "
+                    f"{part}: '[...] ...'."
+                )
+            if not isinstance(written, str) or not written.strip():
+                what = "an expression that gives true or false, such as [period_end] > [period_start]" if part == "check" else (
+                    "the sentence to show when the check fails"
+                )
+                raise ChainError(f"'{part}' for {at} is {written!r}. Write {what}.")
+        expression, message = item["check"], item["message"]
+        shown = f"The check {key} in {where}, {expression},"
+        reads, dated, clocked = _read_expression(expression, shown)
+        for one in reads:
+            if one in usable:
+                continue
+            if one in parameters:
+                raise ChainError(f"{shown} reads [{one}], which is a list. A check reads single values. {may}")
+            raise ChainError(f"{shown} reads [{one}], which is not a parameter or a value of the chain. {may}")
+        found[key] = Check(key, expression, message.strip(), reads, dated=dated, clocked=clocked)
     return found
 
 

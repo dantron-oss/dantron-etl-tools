@@ -1493,6 +1493,10 @@ pipelines:
   and derived values above it. Pipelines use it as `${rules.period_end}`. It cannot be given for a
   run. Its `today()` gives the chain's one date, and its `run_started()` the moment the chain's run
   started, the same as in every pipeline.
+- **A rule the values must meet is a check**, never a derived value made to give nothing:
+  `checks: {quarter_end: {check: "mod(month([period_end]), 3) = 0", message: "..."}}`. A false check
+  refuses the run, before anything runs, with its message. It may read every parameter, taken value
+  and derived value; a value only a check reads is still refused as unused.
 - **A value one pipeline works out for a later one is `from_pipelines`**: `as_at: {pipeline:
   find_as_at, file: out/as_at.csv, column: as_at, example: 2026-03-14}`. The chain is checked with the
   example; in a real run the value is read from that one-row file once `find_as_at` has finished,

@@ -226,9 +226,10 @@ def _values(plan: ChainPlan | None) -> str:
     """The parameters, then the values taken from a pipeline and those worked out, each with who uses it.
 
     Only parameters are in the form. A value taken from a pipeline says where it is taken from; a
-    derived value shows its expression. Neither can be given a value here.
+    derived value shows its expression. Neither can be given a value here. The checks follow, each
+    with its expression and message.
     """
-    if plan is None or not (plan.values or plan.taken or plan.derived):
+    if plan is None or not (plan.values or plan.taken or plan.derived or plan.chain.checks):
         return ""
     rows = []
     for key, value in plan.values.items():
@@ -254,14 +255,31 @@ def _values(plan: ChainPlan | None) -> str:
         rows.append(
             f'<tr class="derived" data-value="{_e(key)}"><td><code>{_e(key)}</code></td><td>{_e(value)}'
             f'<p class="note">worked out from <code>{_e(expression)}</code></p></td>'
-            f"<td>{_e(', '.join(plan.users(key)))}</td></tr>"
+            f"<td>{_e(plan.used_by_text(key).removeprefix('used by '))}</td></tr>"
         )
-    return (
+    table = (
         "<section><h2>Parameters</h2><p class=\"hint\">The default values in the chain file. To check or run "
         "with another value, change it in the form above, or give <code>--set name=value</code> in a terminal. "
         "A value taken from a pipeline, or worked out, follows from the others and is not in the form.</p>"
         "<table><thead><tr><th>Parameter</th><th>Value</th>"
         f"<th>Used by</th></tr></thead><tbody>{''.join(rows)}</tbody></table></section>"
+    ) if rows else ""
+    return table + _checks(plan)
+
+
+def _checks(plan: ChainPlan) -> str:
+    """The chain's checks: each name, its expression, the message it gives when false, and that it passes."""
+    if not plan.chain.checks:
+        return ""
+    rows = "".join(
+        f'<tr class="check" data-check="{_e(key)}"><td><code>{_e(key)}</code></td><td><code>{_e(one.expression)}'
+        f'</code><p class="note">When false: {_e(one.message)}</p></td><td>{_e(plan.check_said(key))}</td></tr>'
+        for key, one in plan.chain.checks.items()
+    )
+    return (
+        "<section><h2>Checks</h2><p class=\"hint\">Each must be true for the chain to run. A check that is false "
+        "refuses the chain, with its message, before anything runs.</p><table><thead><tr><th>Check</th>"
+        f"<th>Must be true</th><th>Now</th></tr></thead><tbody>{rows}</tbody></table></section>"
     )
 
 

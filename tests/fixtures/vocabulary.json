@@ -1,6 +1,11 @@
 {
   "chain_file_keys": {
+    "checks": [
+      "check",
+      "message"
+    ],
     "document": [
+      "checks",
       "derived",
       "from_pipelines",
       "max_parallel",

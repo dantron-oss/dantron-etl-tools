@@ -79,7 +79,9 @@
     for (const one of plan.derived || [])
       parts.push(one.name + ' = ' + (one.set_when_run_starts ? 'set when the run starts' : one.value)
         + ' (worked out from ' + one.expression + ')');
-    return parts.length ? 'Values: ' + parts.join(', ') + '.' : 'This chain has no parameters.';
+    const said = parts.length ? 'Values: ' + parts.join(', ') + '.' : 'This chain has no parameters.';
+    const checks = (plan.checks || []).map((one) => one.name + ' (' + one.expression + ') ' + one.said);
+    return checks.length ? said + ' Checks: ' + checks.join(', ') + '.' : said;
   }
 
   function aboutToday(plan) {
