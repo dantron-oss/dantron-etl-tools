@@ -10,8 +10,8 @@ of its pipelines on its own both call it, so the two can never give a pipeline d
 - A **derived** value is one expression of the library's expression language, worked out on a one-row
   frame of the values above it. It cannot be given: give the values it reads. Its ``today()`` gives the
   chain's one date, and its ``run_started()`` the moment the chain's run started, as every pipeline's do.
-- A **check** is one expression that must give true, worked out after every derived value on the same
-  kind of one-row frame. When it gives false the chain is refused with the check's own message.
+- A **check** is one expression that must give true, worked out on the same kind of one-row frame as
+  soon as every value it reads is known, so it can stop a wrong parameter before a derived value fails. When it gives false the chain is refused with the check's own message.
 
 Why: docs/design/chains.md#values-worked-out-from-the-parameters
 """
@@ -73,8 +73,9 @@ def chain_values(
     today() is refused without one. ``run_started`` is the moment run_started() gives; left out, the
     clock is read once here.
 
-    Then every check is worked out, in file order, and the first that is not true is refused with its
-    message. ``checked`` False leaves the checks out: only for values worked out at a stand-in moment.
+    Each check is worked out as soon as every value it reads is known: one reading only parameters and
+    taken values before any derived value, the rest after the last derived value they read, in file
+    order among those ready together. The first that is not true is refused with its message. ``checked`` False leaves the checks out: only for values worked out at a stand-in moment.
     """
     asked = dict(asked or {})
     for key in asked:
@@ -104,14 +105,23 @@ def chain_values(
     from ..expr import moment_now
 
     moment = run_started if run_started is not None else moment_now()
+    # A check after a value was taken runs between pipelines: some have run, and the rest do not start.
+    stopped = "No other pipeline starts." if taken else "Nothing was run."
+    waiting = list(chain.checks.values()) if checked else []
     derived: dict[str, Any] = {}
+
+    def check_ready() -> None:
+        # A check runs as soon as every value it reads is known, so it can guard a derived value it does not
+        # read: a parameter written wrongly is refused with the author's message, not the derived value's error.
+        known = {**parameters, **found, **derived}
+        for check in [one for one in waiting if all(name in known for name in one.reads)]:
+            waiting.remove(check)
+            _check(check, known, shown, as_of, moment, stopped)
+
+    check_ready()
     for one in chain.derived.values():
         derived[one.name] = _work_out(one, {**parameters, **found, **derived}, shown, as_of, moment)
-    if checked:
-        # A check after a value was taken runs between pipelines: some have run, and the rest do not start.
-        stopped = "No other pipeline starts." if taken else "Nothing was run."
-        for check in chain.checks.values():
-            _check(check, {**parameters, **found, **derived}, shown, as_of, moment, stopped)
+        check_ready()
     return ChainValues(
         parameters=MappingProxyType(parameters),
         taken=MappingProxyType(found),

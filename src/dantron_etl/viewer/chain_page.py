@@ -319,7 +319,7 @@ def _handoffs(plan: ChainPlan | None) -> str:
     parts = []
     if plan.handoffs:
         rows = "".join(
-            f"<tr><td>{_e(h.writer)}</td><td>{_e(plan.shown(h.target.shown))}</td><td>{_e(h.reader)}</td></tr>" for h in plan.handoffs
+            f"<tr><td>{_e(writer)}</td><td>{_e(shown)}</td><td>{_e(reader)}</td></tr>" for writer, shown, reader in plan.handoff_lines()
         )
         parts.append(
             "<section><h2>What passes between them</h2><table><thead><tr><th>Written by</th><th>File or table</th>"
