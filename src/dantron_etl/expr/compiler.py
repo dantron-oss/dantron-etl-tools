@@ -18,7 +18,7 @@ from ..column_types import EXACT_DIGITS, exact_dtype
 from ..renames import FUNCTION_RENAMES
 from . import exact
 from .arguments import POSITIONS, Param, Value, ordinal
-from .errors import Refusal, error
+from .errors import ExpressionTooLarge, Refusal, error
 from .families import (
     WILDCARD_FAMILIES,
     Family,
@@ -215,8 +215,13 @@ class _Compiler:
         """``expression`` as it is, or a refusal when it has more parts than the engine should be handed.
 
         Counted by walking it, and the walk stops at the limit, so even a vast one is counted quickly.
+        Counted only when the column types are known. Without them a value cannot be worked out once,
+        so the tree is larger than the one a step runs, and it is never run: a step compiles on its
+        frame's types, and is counted then.
         Why: docs/design/expressions.md#each-value-worked-out-once
         """
+        if self._schema is None:
+            return expression
         counted, waiting = 0, [expression]
         while waiting:
             counted += 1
@@ -226,6 +231,7 @@ class _Compiler:
                     f"the expression works out to more than {MAX_COMPILED_PARTS:,} parts for the engine, too many to "
                     f"work out safely. Split it across formula steps: work out part of it into a column of its "
                     f"own in one step, and read that column in the next",
+                    ExpressionTooLarge,
                 )
             waiting.extend(waiting.pop().meta.pop())
         return expression

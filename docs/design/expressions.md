@@ -318,6 +318,18 @@ nothing reaches it. The costliest operation, an exact product, is about 120 part
 text, so the longest expression `MAX_NODES` allows comes to about 60,000. A test holds every
 function to that bound.
 
+**The size is counted only when the column types are known.** Working a value out once needs its
+type. Without the types (a pipeline file being loaded, a chain file being read), each value is
+copied where it is read, as before 0.19.3. That copied tree costs almost nothing to build, because
+polars shares the copies, but it is far larger than the tree a step runs. Up to 0.24.1 it was
+counted all the same, so a plain date expression, such as a quarter's end worked out from a date,
+was refused at load though it compiles to about 200 parts on its step's frame. Now an untyped
+build is never counted, and nothing walks it: `once` returns straight away when no type can be
+known. The library runs an expression only after compiling it on a schema (a step on its frame, a
+chain's derived value on its one-row frame), and the guard counts it then, before a row is read.
+A chain's derived value that is too large is told to split part of it into another derived value
+above it, since it has no formula step to split into.
+
 ## Quoting and literals
 
 - **Text is single-quoted; a quote inside is doubled**, as in SQL and Excel: `'O''Brian'`. The doubling is
