@@ -49,6 +49,7 @@ from ._files import (
     stacked_files,
     stacked_type,
 )
+from ._reads_under import READS_UNDER, READS_UNDER_FIELD_HELP, check_reads_under_setting, reads_under_field, reads_under_note
 from ._paths_from import (
     PATHS_FROM,
     PATHS_FROM_FIELD_HELP,
@@ -62,6 +63,7 @@ from ._paths_from import (
 from ._picked_columns import (
     COLUMNS,
     MISSING_COLUMNS,
+    MISSING_EVERYWHERE,
     REFUSE,
     Picked,
     check_columns_settings,
@@ -71,6 +73,8 @@ from ._picked_columns import (
     filled,
     kept,
     missing_columns_field,
+    missing_everywhere_field,
+    missing_everywhere_note,
 )
 
 _EXAMPLE_PATH: Final[str] = f"{SCRATCH_TOKEN}/rows.xlsx"
@@ -129,6 +133,7 @@ class ReadExcel:
                 file_path=True,
             ),
             PATHS_FROM: paths_from_field(),
+            READS_UNDER: reads_under_field(PATHS_FROM),
             "file_column": ConfigField(
                 type="string",
                 description="With 'paths_matching' or 'paths_from': the name of a column saying which workbook each "
@@ -138,6 +143,7 @@ class ReadExcel:
             ),
             COLUMNS: columns_field("workbook"),
             MISSING_COLUMNS: missing_columns_field(),
+            MISSING_EVERYWHERE: missing_everywhere_field(),
             "sheet": ConfigField(
                 type="string",
                 description="The name of the one sheet to read, such as 'Sales'. Give this or "
@@ -274,10 +280,12 @@ class ReadExcel:
                 "The text reading alone would be quicker, but it rounds figures: 99999999999.99 comes "
                 "back 99999999999.990005493.",
                 *columns_notes("workbook"),
+                missing_everywhere_note("workbook", typed=False),
                 "With 'columns', a row is still dropped only when it is blank in every column of the sheet, so "
                 "leaving columns out never drops a row. With sheets_matching, a column counts as in the workbook "
                 "when any matched sheet has it.",
                 *paths_from_notes("workbook"),
+                reads_under_note(PATHS_FROM, "paths"),
                 archive_note(".xlsx"),
                 *STORAGE_NOTES,
             ),
@@ -285,10 +293,12 @@ class ReadExcel:
                 "path": "For example 'data/sales.xlsx', 'data/sales.xls' or 's3://example-bucket/in/sales.xlsx'.",
                 "paths_matching": "For example 'inbox/sales_*.xlsx'.",
                 PATHS_FROM: PATHS_FROM_FIELD_HELP,
+                READS_UNDER: READS_UNDER_FIELD_HELP,
                 "file_column": "For example 'file'. It is added after the other columns.",
                 COLUMNS: "For example [invoice, amount], to read those two columns from workbooks that hold more.",
                 MISSING_COLUMNS: "For example fill_blank, when a workbook made by hand may lack a column the others "
                 "have.",
+                MISSING_EVERYWHERE: "For example fill_blank, when every workbook read may predate a column added later.",
                 "sheet": "For example 'Sales'. It must match exactly.",
                 "skip_rows": "For example 3, to skip a title block. Not negative.",
                 HEADER_ROW_CONTAINING: "For example ['Store Name', 'Sales Total']. Two or three "
@@ -308,6 +318,7 @@ class ReadExcel:
         # A path on the port may be an address, so a sign-in setting is not refused as unused there.
         check_addresses("read_excel", config, ("path", "paths_matching"), any_address=config.get(PATHS_FROM) is not None)
         check_archive_settings("read_excel", config, reads=("path", "paths_matching"))
+        check_reads_under_setting("read_excel", config, PATHS_FROM, config.get(PATHS_FROM) is not None)
         if check_source_fields("read_excel", config, _FORMATS) == "path":
             path = config["path"]
             if not path.lower().endswith(_FORMATS):
@@ -388,7 +399,7 @@ class ReadExcel:
                     one = _read_workbook(copy, config, found, shown=path)
             else:
                 one = _read_workbook(path, config, found)
-            ((_, rows),) = filled("read_excel", [(path, *one)], wanted)
+            ((_, rows),) = filled("read_excel", [(path, *one)], wanted, config)
             return Ports({"rows": rows}, notes=_notes(found))
         picked: list[Picked] = []
         files: list[FileRead] = []
@@ -396,7 +407,7 @@ class ReadExcel:
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             picked.append((name, frame, lacking))
             files.append(file_read(name, data, frame.height))
-        frames = filled("read_excel", picked, wanted)
+        frames = filled("read_excel", picked, wanted, config)
         return Ports({"rows": stacked_files("read_excel", frames, config["file_column"])}, files_read=files, notes=_notes(found))
 
 

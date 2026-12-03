@@ -340,7 +340,9 @@ steps:
 ```
 
 `missing_columns: fill_blank` leaves a workbook's rows blank in a listed column it lacks; left out,
-that workbook stops the run, naming it. A column no workbook has is refused either way.
+that workbook stops the run, naming it. A column no workbook has is refused either way, as a likely
+typo, unless `missing_everywhere: fill_blank` is set too: then it is blank on every row, as text, for
+a column every workbook read may predate.
 
 ## Split a cell holding several values into rows
 

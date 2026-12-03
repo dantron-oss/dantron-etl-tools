@@ -340,7 +340,9 @@ Capabilities that each replace a shape you would otherwise build badly:
 - **Only some columns from every file** (one workbook made by hand has an extra `note` column) —
   `columns: [invoice, amount]` on `read_csv` or `read_excel` keeps those, in that order, from each
   file; any other column is left out unchecked. A listed column a file lacks stops the run, naming
-  the file, unless `missing_columns: fill_blank`; one no file has is refused as a typo. `read_json`
+  the file, unless `missing_columns: fill_blank`; one no file has is refused as a typo, unless also
+  `missing_everywhere: fill_blank` (every file predates a new column), which gives it blank, typed by
+  `column_types` or as text. `read_json`
   does the same with `fields`. Not `select_columns` after the read, which comes too late: the files
   are refused for differing before it runs.
 - **Files picked by a rule on their names** (only the ledgers, from a folder and its zip archives)
@@ -1504,7 +1506,10 @@ pipelines:
   naming who holds the lock and since when. A lock left by a killed run on the same computer is
   cleared by the next run; one from another computer names the file to delete.
 - **A `list_files` step with `patterns_from`**, and a reader with `paths_from`, is taken to read
-  any file, so its pipeline must run after every pipeline in the chain that writes a file.
+  any file, so its pipeline must run after every pipeline in the chain that writes a file. Give it
+  `reads_under: [inbox/]` and it reads only the files under those folders: it refuses, before
+  reading anything, a row naming a file elsewhere, and the chain waits only for pipelines writing
+  there. `after:` never overrides the check.
 - **A landing folder is a hand-off.** get_api's `land_to` and land_files' `folder` write every file
   in the folder, and land_files' `manifest_to` writes that one file too. get_api's `replay_from` reads every file in it, and so does a read of a file or a
   pattern inside it, such as `read_json` of its manifest. The pipeline that replays or reads must

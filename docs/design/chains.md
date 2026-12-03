@@ -314,6 +314,16 @@ outright would leave a supported setting unusable in a chain; treating it as rea
 miss a hand-off and let it list files mid-write. A file it may read still shows among the chain's
 results.
 
+**Saying where those files can be: `reads_under`.** Two pipelines that each list files from their own
+pattern plan and land them in their own folder were refused as a pair, even with `after:`, because
+each was taken to read what the other wrote. Letting `after:` override the check was rejected: the
+check exists because an order written by hand can be wrong. Instead the step names its folders, and
+the claim is made true as it runs: a row outside them stops the step before it lists or reads
+anything. The chain then counts the step as reading `<folder>/*` for each folder, as it counts a
+landing folder. The run-time check compares whole folder names after '.' and '..' are worked out,
+so 'inbox2/' is not under 'inbox/' and 'inbox/../secret/' is not under it either; for a pattern, only
+the part before its first wildcard's folder counts, and '..' after a wildcard is refused outright.
+
 **A landing folder.** get_api's `land_to` and land_files' `folder` write a folder of files whose
 names are not all known before the run, so the folder is taken as every file in it, the pattern
 `<folder>/*`. `replay_from` reads it the same way, and a read of one file or a pattern inside it
