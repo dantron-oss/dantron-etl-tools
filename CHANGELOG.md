@@ -7,6 +7,30 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-03
+
+A check can now guard a derived value, the plan prints each hand-off once, and `check` can check a
+chain with the values a run would be given.
+
+### Added
+
+- **Check a chain with real values: `dantron-etl check <chain file> --set NAME=VALUE --as-of DATE`.**
+  A chain is checked with its defaults unless values are given. A default that only holds a place can
+  name a file that is not there, such as a template in a run's folder, and the check is refused for
+  it, as a run would be. Give the run's values to check what the run will load. A missing template is
+  still refused, never passed as a warning. A pipeline file takes `--rules`, and is refused `--set` and
+  `--as-of`.
+
+### Fixed
+
+- **A check can guard a derived value.** A check is now worked out as soon as every value it reads is
+  known, so one reading only parameters runs before any derived value. A parameter written wrongly,
+  such as `month: Nov 2026`, is refused with the check's own message, not with the error of a derived
+  value that cannot read it. Checks ready together still go in file order.
+- **The plan prints each hand-off once.** A read that meets several files one pipeline writes, such
+  as a folder it fills, was printed once per file. The plan text and the chain page now show each
+  distinct line once.
+
 ## [0.25.0] - 2026-12-03
 
 Chains can refuse wrong values with your own message, a step whose files come in rows can say which
@@ -1488,7 +1512,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.1...HEAD
+[0.25.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.23.0...v0.24.0

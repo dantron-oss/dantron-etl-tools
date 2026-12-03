@@ -188,6 +188,15 @@ class ChainPlan:
     def handoffs_between(self, writer: str, reader: str) -> tuple[Handoff, ...]:
         return tuple(one for one in self.handoffs if one.writer == writer and one.reader == reader)
 
+    def handoff_lines(self) -> tuple[tuple[str, str, str], ...]:
+        """Each hand-off as a person is shown it, (writer, file or table, reader), once, in the order found.
+
+        One read can meet several files a pipeline writes, such as a folder another pipeline fills; each
+        is a hand-off, but they read the same to a person, so the same line is shown once.
+        """
+        lines = ((one.writer, self.shown(one.target.shown), one.reader) for one in self.handoffs)
+        return tuple(dict.fromkeys(lines))
+
     def select(
         self, start_from: str | Collection[str] | None = None, until: str | Collection[str] | None = None
     ) -> tuple[str, ...]:

@@ -166,7 +166,15 @@ def _parser() -> argparse.ArgumentParser:
         "there is none. Nothing is read from your data and nothing is written.",
         f"{COMMAND} check pipelines/example.yaml",
     )
-    check.add_argument("file", help="the pipeline file to check")
+    check.add_argument("file", help="the pipeline file to check, or a chain file")
+    check.add_argument(
+        "--set", action="append", default=[], metavar="NAME=VALUE",
+        help="a chain: check it with this parameter value, as a run given it would load",
+    )
+    check.add_argument(
+        "--as-of", dest="as_of", type=_a_date, metavar="YYYY-MM-DD",
+        help="a chain: the date today() gives while checking it",
+    )
     check.add_argument(
         "--rules",
         metavar="FILE",
@@ -616,7 +624,7 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         lines.append(f"  {name.ljust(width)}  {after}{skipped}")
     if plan.handoffs:
         lines.append("What passes between them:")
-        lines += [f"  {one.writer} -> {one.reader}: {plan.shown(one.target.shown)}" for one in plan.handoffs]
+        lines += [f"  {writer} -> {reader}: {shown}" for writer, shown, reader in plan.handoff_lines()]
     if plan.outside:
         lines.append("Read from outside the chain:")
         lines += [f"  {plan.shown(target.shown)} ({', '.join(readers)})" for target, readers in plan.outside]
@@ -723,7 +731,13 @@ def _check(arguments: argparse.Namespace) -> int:
         return _refuse(f"There is no file {arguments.file}.")
     chain = _chain_at(path)
     if chain is not None:
-        return _check_chain(*chain, shown=arguments.file)
+        return _check_chain(*chain, shown=arguments.file, settings=arguments.set, as_of=arguments.as_of)
+    chain_only = [option for option, given in (("--set", arguments.set), ("--as-of", arguments.as_of)) if given]
+    if chain_only:
+        return _refuse(
+            f"{' and '.join(chain_only)} {'are' if len(chain_only) > 1 else 'is'} for checking a chain, and "
+            f"{arguments.file} is a pipeline file. Give a pipeline's rule values with --rules FILE."
+        )
     problems: list[str] = []
     try:
         document = read_yaml(path)
@@ -784,12 +798,14 @@ def _chain_at(path: Path) -> tuple[Project, str] | None:
     return None if name is None else (project, name)
 
 
-def _check_chain(project: Project, name: str, *, shown: str) -> int:
-    """Check a chain the way a run would, without running anything."""
+def _check_chain(
+    project: Project, name: str, *, shown: str, settings: Sequence[str] = (), as_of: date | None = None
+) -> int:
+    """Check a chain the way a run would, without running anything: with its defaults, or the values given."""
     from .chains import ChainError, load_chain
 
     try:
-        plan = load_chain(project, name)
+        plan = load_chain(project, name, _settings(settings), as_of=as_of)
     except ChainError as error:
         print(f"{shown}: the chain is refused", file=sys.stderr)
         print(error, file=sys.stderr)
