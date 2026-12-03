@@ -127,7 +127,7 @@ class ChainFile:
     derived: Mapping[str, Derived] = field(default_factory=lambda: MappingProxyType({}))
     #: Values taken from a pipeline's one-row result, by name.
     from_pipelines: Mapping[str, FromPipeline] = field(default_factory=lambda: MappingProxyType({}))
-    #: Tests of the values, worked out after every derived value, in file order.
+    #: Tests of the values, each worked out as soon as the values it reads are known, in file order.
     checks: Mapping[str, Check] = field(default_factory=lambda: MappingProxyType({}))
 
     def member(self, name: str) -> Member:

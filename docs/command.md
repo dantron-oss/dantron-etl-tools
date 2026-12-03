@@ -211,7 +211,7 @@ Example:
 ### `dantron-etl check`
 
 ```text
-usage: dantron-etl check [-h] [--rules FILE] file
+usage: dantron-etl check [-h] [--set NAME=VALUE] [--as-of YYYY-MM-DD] [--rules FILE] file
 
 Check a pipeline file without running it.
 
@@ -220,11 +220,14 @@ missing setting, a rule with no value, a step whose rows nothing uses. Prints 'o
 there is none. Nothing is read from your data and nothing is written.
 
 positional arguments:
-  file          the pipeline file to check
+  file                the pipeline file to check, or a chain file
 
 options:
-  -h, --help    show this help message and exit
-  --rules FILE  a YAML file of rule values, for a file that is not one of this project's pipelines
+  -h, --help          show this help message and exit
+  --set NAME=VALUE    a chain: check it with this parameter value, as a run given it would load
+  --as-of YYYY-MM-DD  a chain: the date today() gives while checking it
+  --rules FILE        a YAML file of rule values, for a file that is not one of this project's
+                      pipelines
 
 Example:
   dantron-etl check pipelines/example.yaml

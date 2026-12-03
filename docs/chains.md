@@ -242,8 +242,11 @@ mod(month([period_end]), 3) = 0 is false for period_end = 2026-02-28. Nothing wa
 - Each check has a `check`, one expression that gives true or false, and a `message`. Both are
   needed. The expression may read the parameters, the values from pipelines and every derived value,
   wherever the check is written in the file. A list parameter cannot be read.
-- Checks are worked out after every derived value, in file order, each time the chain's values are:
-  when the plan is made, when the run starts, and again once a value is taken from a pipeline.
+- A check is worked out as soon as every value it reads is known: one that reads only parameters
+  before any derived value, so a parameter written wrongly is refused with your message, not with
+  the error of a derived value that cannot read it. Checks ready together go in file order. They are
+  worked out each time the chain's values are: when the plan is made, when the run starts, and again
+  once a value is taken from a pipeline.
 - A check that reads a value from a pipeline passes with its `example` first. Once the value is
   taken it is checked again; a false check then stops the chain, and no other pipeline starts.
 - A check that gives no value, or gives something other than true or false, is refused, naming the
@@ -300,10 +303,15 @@ dantron-etl run weekly_report --write --set week=2026-W48
 dantron-etl run weekly_report --write --from clean_loans    # that pipeline and everything after it
 dantron-etl run weekly_report --write --until clean_loans   # that pipeline and everything before it
 dantron-etl check chains/weekly_report.yaml         # the same check, for a chain file
+dantron-etl check chains/weekly_report.yaml --set week=2026-W48 --as-of 2026-11-30
 ```
 
 Without `--write` it checks the chain and prints the order, the values, what passes between the
 pipelines, what comes from outside the chain and what it leaves behind. Nothing runs.
+
+`check` loads the chain with its defaults. A default that only holds a place, such as a run's folder
+written `RUN_ID`, can name a file that is not there, such as a template, and the check is refused for
+it. Give the real value with `--set`, as a run would, and `--as-of` for the date `today()` gives.
 
 With `--write` it also lists every file and table each pipeline will write, and asks you to type the
 chain's name. If a pipeline, the chain file or a value changes between being shown and being run,
