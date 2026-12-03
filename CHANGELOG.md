@@ -7,6 +7,47 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-03
+
+Chains can refuse wrong values with your own message, a step whose files come in rows can say which
+folders they are in, a column no file has can be read as blank, and a plain expression is no longer
+refused as too large.
+
+### Added
+
+- **Chains can refuse wrong values with your own message.** A new `checks:` key holds tests the
+  chain's values must pass, each a `check` expression and a `message`. A false check refuses the run
+  before anything runs, naming the check, your message and the values it read. Checks run again when
+  the run starts and once a value is taken from a pipeline. A changed check needs a new confirmation.
+- **Say which folders a step's files come from: `reads_under`.** `list_files` with `patterns_from`,
+  and `read_csv`, `read_excel` and `read_json` with `paths_from`, can list the folders their rows may
+  point into. A row naming a file anywhere else stops the run before anything is read. In a chain the
+  step then counts as reading only the files under those folders, so two pipelines that each list
+  their own folder and land the files elsewhere no longer have to wait for each other. `after:` still
+  never overrides the hand-off check.
+- **A column no file has can be blank: `missing_everywhere: fill_blank`.** With
+  `missing_columns: fill_blank`, `read_csv`, `read_excel` and `read_json` can read a listed column that
+  no file has as blank on every row, typed as `column_types` declares it or as text. This is for files
+  that all predate a new column. Left out, such a column is still refused as a likely typo.
+
+### Changed
+
+- **A derived helper value no longer lists every pipeline.** The plan and the chain page show a
+  derived value as used by the pipelines that name it, then "read by" the derived values and checks
+  that read it. Parameters and taken values still list every pipeline they reach. On the chain page's
+  data, each derived value has `used_by` (the pipelines naming it) and `read_by`.
+- **A pipeline with a too-large formula now loads, and is refused at that step.** The refusal names
+  the field, on the step's columns, before a row is read, as a type mistake in a formula is.
+
+### Fixed
+
+- **A plain expression is no longer refused as too large.** An expression such as
+  `format_date(month_end(make_date(year([d]), month([d]) * (1 - least(mod(month([d]), 3), 1)), 1)), '%Y-%m-%d')`
+  was refused as "more than 100,000 parts for the engine" in a chain's derived value and in a formula
+  step, though it is small on its step's columns. The size is now counted only where the column types
+  are known. A derived value that really is too large says to split part of it into another derived
+  value. The refusal is `ExpressionTooLarge`, still an `ExpressionError`.
+
 ## [0.24.1] - 2026-12-02
 
 A chain's plan no longer shows a start time it cannot know, and get_api can ask again after a timeout.
@@ -1447,7 +1488,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.22.0...v0.23.0
