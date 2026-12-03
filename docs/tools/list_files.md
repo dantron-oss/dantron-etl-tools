@@ -18,6 +18,8 @@ Use list_files to see which files are in a folder before a step relies on them: 
 |---|---|---|---|---|
 | `paths_matching` | string | optional |  | The files to list, as a pattern where '*' stands for any characters, such as 'out/2026-11/*.xlsx' or 'inbox/*/statement.pdf'. '**' crosses folders. Give this or 'patterns_from'. |
 | `patterns_from` | string | optional |  | The name of an input port whose rows each hold a pattern, in a text column 'pattern'. Every other column of a row is copied onto each file it matches. Give this or 'paths_matching'. |
+| `reads_under` | array | optional |  | With 'patterns_from': the folders its files can be in. A row naming a file anywhere else stops the run before anything is read. In a chain, the step then counts as reading only the files under these folders, not every file. |
+| `reads_under[]` | string | optional |  | One folder, such as 'inbox/' or 's3://example-bucket/archive/'. |
 | `allow_empty` | boolean | default `false` |  | Set true to give no rows when nothing matches. Left out, that stops the run. |
 | `aws_profile` | string | optional |  | With an 's3://' address: the AWS profile to sign in with, as set up for the AWS command line. Left out, AWS_PROFILE or AWS's usual sign-in is used. |
 
@@ -25,6 +27,7 @@ More on some settings:
 
 - `paths_matching`: For example 'out/${rules.period}/*.pdf' for this period's documents.
 - `patterns_from`: For example 'patterns', with that port wired to a table of patterns and the partner each one belongs to.
+- `reads_under`: For example [inbox/, s3://example-bucket/archive/].
 - `allow_empty`: Set true where no file is a normal outcome, such as an inbox with nothing new.
 - `aws_profile`: For example 'reporting', the profile you sign in with by 'aws sso login --profile reporting'.
 
@@ -38,6 +41,7 @@ More on some settings:
 - Give exactly one of 'paths_matching' and 'patterns_from'.
 - With 'patterns_from', the port must have a text column 'pattern'. Its other columns follow each file, after the file's own; one named like a file column, such as 'path', is refused. Files come in the order of the pattern rows, and in name order within one. A file two patterns match is listed once for each.
 - With 'patterns_from', a pattern that matches nothing is not an error: its row goes to `unmatched`, all its columns kept, and the run goes on. Only when no pattern matches any file does the run stop, unless allow_empty: true. A pattern that is null or blank stops the run.
+- reads_under: [inbox/] says where the patterns in 'patterns_from' may point. Every one must lie under one of the folders, or the run stops before anything is read, naming the row. A folder here is read from the folder the run started in, like the patterns. '..' that climbs out of a folder, a folder whose name only starts the same ('inbox2/' is not under 'inbox/'), and a pattern with no folder, such as '*.csv', are outside. For a file inside a zip archive, the archive is what must lie under a folder. In a chain, the step counts as reading every file under those folders, so it waits only for the pipelines writing there.
 - With 'paths_matching', `unmatched` is empty when the pattern matches, and holds the pattern in a column 'pattern' when it matches nothing under allow_empty: true.
 - A pattern in S3, such as 's3://bucket/out/*/2026-11.pdf', lists the objects under it the same way: '*' stays within one folder of the key and '**' crosses folders. 'modified' is when the object was last stored. A pattern in 'patterns_from' may be an 's3://' address too.
 - A pattern can look inside zip archives: 'sent/*.zip!*.xlsx' lists each .xlsx file in each archive, without unpacking. 'path' is the archive, '!', and the path inside; 'folder' is the archive (and the folder inside it); 'bytes' is the unpacked size; 'modified' is the date the archive stores, read as UTC.
@@ -82,6 +86,8 @@ check every expected file of the month, with the patterns in a table
 tool: list_files
 config:
   patterns_from: patterns
+  reads_under:
+  - '{scratch}/out'
 ```
 
 Rows in:
@@ -109,7 +115,7 @@ Rows out:
 |---|---|
 | {scratch}/out/2026-11/Late_*.pdf | late notices |
 
-The first pattern's '**' takes in every folder under each Extracts_ folder, so it lists three files, each carrying its row's 'item'. No late notice was made, so the second pattern goes to `unmatched` and the run goes on.
+The first pattern's '**' takes in every folder under each Extracts_ folder, so it lists three files, each carrying its row's 'item'. No late notice was made, so the second pattern goes to `unmatched` and the run goes on. Both patterns lie under 'out', the folder reads_under names; a row pointing anywhere else would stop the run before anything is listed.
 
 ## Example 3
 

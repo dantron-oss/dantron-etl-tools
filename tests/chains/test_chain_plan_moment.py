@@ -169,7 +169,8 @@ class TestThePage:
 
         assert shown["problem"] is None
         _no_moment(json.dumps({key: value for key, value in shown.items() if key != "digest"}))
-        assert shown["derived"] == [{"name": "stamp", "value": None, "set_when_run_starts": True, "expression": STAMP}]
+        assert shown["derived"] == [{"name": "stamp", "value": None, "set_when_run_starts": True, "expression": STAMP,
+                                    "used_by": ["first", "second"], "read_by": []}]
         targets = {w["target"] for member in shown["members"] for w in member["writes"]}
         assert targets == {f"out/run_{MARK}.csv", f"out/second_{MARK}.csv"}
 
@@ -179,7 +180,8 @@ class TestThePage:
         shown = chain_plan(chain_project.project(), "c", {})
 
         assert shown["derived"] == [
-            {"name": "stamp", "value": "try_one", "set_when_run_starts": False, "expression": "concat('try_', 'one')"}
+            {"name": "stamp", "value": "try_one", "set_when_run_starts": False, "expression": "concat('try_', 'one')",
+             "used_by": ["first", "second"], "read_by": []}
         ]
         targets = {w["target"] for member in shown["members"] for w in member["writes"]}
         assert targets == {"out/run_try_one.csv", "out/second_try_one.csv"}

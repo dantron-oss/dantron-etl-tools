@@ -16,6 +16,7 @@ import polars as pl
 from ..authoring import ConfigError, ConfigField, DataError, Ports, require_columns
 from ._archives import check_archive_path, entry_bytes, entry_size, in_archive, split_archive
 from ._files import LOCK_FILE_START
+from ._reads_under import check_reads_under
 from ._storage import address, is_remote, read_bytes, require_object
 
 PATHS_FROM: Final[str] = "paths_from"
@@ -68,7 +69,8 @@ def listed_paths(tool: str, inputs: Ports, config: Mapping[str, Any], endings: S
 
     Refused: a column that is missing or not text; no rows; a null or blank path; a path given twice;
     a pattern; a path that does not end as this tool's files do; a spreadsheet's lock file; a path
-    inside an archive or in storage that cannot name one file. Whether each file is there is asked
+    inside an archive or in storage that cannot name one file; a path under none of the folders
+    'reads_under' lists. Whether each file is there is asked
     later, by ``check_listed_files``.
     """
     setting = config[PATHS_FROM]
@@ -107,6 +109,7 @@ def listed_paths(tool: str, inputs: Ports, config: Mapping[str, Any], endings: S
     paths: list[str] = frame[column].to_list()
     for path in paths:
         _check_one(tool, port, column, path, endings)
+    check_reads_under(tool, config, PATHS_FROM, paths, port)
     return paths
 
 

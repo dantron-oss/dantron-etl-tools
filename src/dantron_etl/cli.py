@@ -579,7 +579,7 @@ def _run_chain(arguments: argparse.Namespace, project: Project) -> int:
 
 
 def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
-    """A chain's plan in plain lines: values, order, hand-offs, and what comes from and goes outside."""
+    """A chain's plan in plain lines: values, checks, order, hand-offs, and what comes from and goes outside."""
     from .chains.plan import SET_WHEN_RUN_STARTS
 
     lines = [f"Chain {plan.name}: {plan.title}"]
@@ -596,14 +596,17 @@ def _plan_text(plan: ChainPlan, covered: Sequence[str]) -> str:
         for key, value in plan.taken.items():
             rule = plan.chain.from_pipelines[key]
             how = f"{value} (given for this run)" if key in plan.asked else f"{rule.described()}; checked with {value}"
-            lines.append(f"  {key}: {how}, used by {', '.join(plan.users(key))}")
+            lines.append(f"  {key}: {how}, {plan.used_by_text(key)}")
     if plan.derived:
         lines.append("Worked out from them:")
         for key, value in plan.derived.items():
             expression = plan.chain.derived[key].expression
             # A value from run_started() is not known until the run starts: never show the moment of the plan.
             shown = SET_WHEN_RUN_STARTS if plan.set_when_run_starts(key) else value
-            lines.append(f"  {key}: {shown} = {expression}, used by {', '.join(plan.users(key))}")
+            lines.append(f"  {key}: {shown} = {expression}, {plan.used_by_text(key)}")
+    if plan.chain.checks:
+        lines.append("Checks:")
+        lines += [f"  {key}: {one.expression}, {plan.check_said(key)}" for key, one in plan.chain.checks.items()]
     at_once = "1 pipeline at a time" if plan.max_parallel == 1 else f"up to {plan.max_parallel} pipelines at a time"
     lines.append(f"Runs {at_once}, in this order:")
     width = max(len(name) for name in plan.order)

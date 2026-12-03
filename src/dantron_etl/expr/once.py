@@ -44,6 +44,11 @@ def once(
     A value whose type is None has its type read from ``schema``. With no schema to read it from,
     the columns are built on the values as they are.
     """
+    if schema is None and all(dtype is None for _, dtype in values):
+        # No type can be known, so the columns are built on the values as they are, as below. Said
+        # first, so nothing walks values that may already be large.
+        # Why: docs/design/expressions.md#each-value-worked-out-once
+        return build(*values)
     # A value that reads no column, such as a typed number, is used where it stands.
     data = {f"_{index}": given for index, given in enumerate(values) if given[0].meta.root_names()}
     large = {name for name, (value, _) in data.items() if not _small(value)}

@@ -14,6 +14,14 @@ class ExpressionError(ValueError):
     """
 
 
+class ExpressionTooLarge(ExpressionError):
+    """An expression too large for the engine to work out safely. Still an :class:`ExpressionError`.
+
+    Its own kind, so a caller that advises splitting it some other way, such as a chain's derived
+    value, can tell it from other refusals without reading the message.
+    """
+
+
 class Refusal(Exception):
     """A refusal found where the expression's text is not in view. The compiler adds the text."""
 
@@ -22,7 +30,7 @@ class Refusal(Exception):
         self.problem = problem
 
 
-def error(text: str, problem: str) -> ExpressionError:
+def error(text: str, problem: str, kind: type[ExpressionError] = ExpressionError) -> ExpressionError:
     """One refusal: what is wrong, and the expression it is wrong in, truncated if long, for a reader of a log."""
     quoted = text if len(text) <= 120 else f"{text[:120]}..."
-    return ExpressionError(f"{problem}, in expression: `{quoted}`")
+    return kind(f"{problem}, in expression: `{quoted}`")

@@ -39,6 +39,7 @@ from ._files import (
     require_file_to_read,
     stacked_files,
 )
+from ._reads_under import READS_UNDER, READS_UNDER_FIELD_HELP, check_reads_under_setting, reads_under_field, reads_under_note
 from ._paths_from import (
     PATHS_FROM,
     PATHS_FROM_FIELD_HELP,
@@ -49,7 +50,16 @@ from ._paths_from import (
     paths_from_notes,
     paths_from_port,
 )
-from ._picked_columns import FILL_BLANK, MISSING_COLUMNS, check_fill_blank_has_a_list, missing_columns_field
+from ._picked_columns import (
+    FILL_BLANK,
+    MISSING_COLUMNS,
+    MISSING_EVERYWHERE,
+    check_fill_blank_has_a_list,
+    check_missing_everywhere,
+    missing_columns_field,
+    missing_everywhere_field,
+    missing_everywhere_note,
+)
 from ._json_records import (
     FIELDS_FIELD_HELP,
     FIELDS_NOTE,
@@ -124,6 +134,7 @@ class ReadJson:
                 file_path=True,
             ),
             PATHS_FROM: paths_from_field(),
+            READS_UNDER: reads_under_field(PATHS_FROM),
             "file_column": ConfigField(
                 type="string",
                 description="With 'paths_matching' or 'paths_from': the name of a column saying which file each row "
@@ -151,6 +162,7 @@ class ReadJson:
             ),
             "fields": fields_setting("file"),
             MISSING_COLUMNS: missing_columns_field("fields"),
+            MISSING_EVERYWHERE: missing_everywhere_field("fields"),
             "key_column": ConfigField(
                 type="string",
                 description="When the records are an object of objects: the column each record's key goes in. "
@@ -241,7 +253,9 @@ class ReadJson:
                 FIELDS_NOTE,
                 "fields is read_json's way to keep only some columns from every file; read_csv and read_excel call "
                 "it 'columns'. With missing_columns: fill_blank, a field a record lacks is null in its row instead "
-                "of refused. A field no record of any file has is still refused, as a typo.",
+                "of refused. A field no record of any file has is still refused, as a typo, unless missing_everywhere: "
+                "fill_blank.",
+                missing_everywhere_note("file", "fields"),
                 "'fields' with 'key_column' is refused: an object of objects gives each inner object's keys. "
                 "Keep the columns you need with select_columns after this step.",
                 "'key_column' with a list of records is refused, because a list has no keys. A "
@@ -263,6 +277,7 @@ class ReadJson:
                 "file_column holds each file's name from the pattern's folder. The saved run records each "
                 "file read: its name, its rows and the SHA-256 of its bytes.",
                 *paths_from_notes("file"),
+                reads_under_note(PATHS_FROM, "paths"),
                 archive_note(".json"),
                 *STORAGE_NOTES,
             ),
@@ -271,8 +286,10 @@ class ReadJson:
                 "in .json.",
                 "paths_matching": "For example 'inbox/orders_*.json'. It must end in .json.",
                 PATHS_FROM: PATHS_FROM_FIELD_HELP,
+                READS_UNDER: READS_UNDER_FIELD_HELP,
                 "file_column": "For example 'file'. It is added after the other columns.",
                 MISSING_COLUMNS: "For example fill_blank, when a file made by hand may lack a key the others have.",
+                MISSING_EVERYWHERE: "For example fill_blank, when every file read may predate a key added later.",
                 "records_at": "For example 'data', or 'data.items', or 'card.csv' for the one object "
                 "under that key.",
                 "column_names_at": "For example 'data.cols', for {\"data\": {\"cols\": [\"region\", \"amount\"], "
@@ -293,6 +310,7 @@ class ReadJson:
         # A path on the port may be an address, so a sign-in setting is not refused as unused there.
         check_addresses(_TOOL, config, ("path", "paths_matching"), any_address=config.get(PATHS_FROM) is not None)
         check_archive_settings(_TOOL, config, reads=("path", "paths_matching"))
+        check_reads_under_setting(_TOOL, config, PATHS_FROM, config.get(PATHS_FROM) is not None)
         if check_source_fields(_TOOL, config, _ACCEPTED_EXTENSIONS) == "path":
             path = config["path"]
             if not path.lower().endswith(_ACCEPTED_EXTENSIONS):
@@ -325,6 +343,7 @@ class ReadJson:
             )
         check_fields(_TOOL, config, "file")
         check_fill_blank_has_a_list(_TOOL, config, "fields")
+        check_missing_everywhere(_TOOL, config)
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
@@ -385,10 +404,14 @@ class ReadJson:
 def _refuse_fields_no_file_has(config: Mapping[str, Any], found: set[str], frames: Sequence[tuple[str, pl.DataFrame]]) -> None:
     """Refuse a field that no record of any file has, under 'missing_columns: fill_blank'. It is most likely a typo.
 
-    Only when some record was read: with none, no field can be told missing.
+    Only when some record was read: with none, no field can be told missing. Not with
+    'missing_everywhere: fill_blank', which reads such a field as blank on every row.
     """
     fields = config["fields"]
     if fields is None or config[MISSING_COLUMNS] != FILL_BLANK or not any(frame.height for _, frame in frames):
+        return
+    if config[MISSING_EVERYWHERE] == FILL_BLANK:
+        # Each such field is already blank on every row, typed as column_types declares it, or as text.
         return
     nowhere = [name for name in fields if name not in found]
     if nowhere:
@@ -397,7 +420,7 @@ def _refuse_fields_no_file_has(config: Mapping[str, Any], found: set[str], frame
         raise ConfigError(
             f"{_TOOL} found no {', '.join(map(repr, nowhere))} (fields) in any record of the {len(frames)} file(s) "
             f"read ({names}{more}). A field no record has is most likely a typo, so it is refused even with "
-            f"'{MISSING_COLUMNS}: {FILL_BLANK}'"
+            f"'{MISSING_COLUMNS}: {FILL_BLANK}'. Set '{MISSING_EVERYWHERE}: {FILL_BLANK}' when no file having it is right"
         )
 
 
