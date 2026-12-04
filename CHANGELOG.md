@@ -55,6 +55,9 @@ out and ask again after a lost connection.
 - **`publish_tables`' stamp is the right moment in a zoned column.** In a `timestamp with time zone`
   column it is now the UTC moment, whatever the login's zone. In a plain column it is the UTC clock
   time, as before.
+- **A list named in `fields` is kept as its JSON text, whatever it holds.** read_json and get_api
+  refused a field holding a list of objects; now it is kept as text, as it is without `fields`, so a
+  list in records that leave keys out reaches json_to_rows. A field holding an object is still refused.
 - **`load_pipeline(run_started=...)` takes a moment with its UTC offset,** such as
   `datetime.now().astimezone().replace(microsecond=0)`. A moment with no offset still works for
   `run_started()`; a flow that calls `run_started_utc()` is refused with one, naming the step.
