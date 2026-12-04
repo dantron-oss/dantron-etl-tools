@@ -188,6 +188,8 @@ class ReadTable:
                 "A numeric value a Decimal cannot hold (more than 38 digits, or NaN) stops the step, "
                 "naming the column.",
                 "SQLite has no exact type: its numbers arrive as Int64 or Float64.",
+                "A Postgres json or jsonb column arrives as text: each value's JSON, its numbers' digits as "
+                "the database keeps them. Use json_to_rows to turn a list in it into rows.",
                 "Rows arrive in no particular order. Put a sort after it if order matters.",
                 "The schema and table names must be plain names. Anything else is refused before a "
                 "connection opens.",
@@ -310,9 +312,11 @@ class ReadTable:
             }
             for name, (digits, places) in numeric.items():
                 _refuse_places_past_the_limit(name, digits, places, qualified)
+            # A JSON column is read as its text, as a numeric is. Why: docs/design/tools.md#read_table
+            as_text = set(numeric) | {name for name in _json_columns(connection, schema, table) if name in columns}
             # Every row decides the type, not a sample. Why: docs/design/tools.md#read_table
             if not narrowed:
-                query = select_statement(qualified, columns, set(numeric), every_column=config["columns"] is None)
+                query = select_statement(qualified, columns, as_text, every_column=config["columns"] is None)
                 frame = pl.read_database(query, connection, infer_schema_length=None)
             else:
                 reader = _reader(connection, "where_in" if where is None else "where")
@@ -328,7 +332,7 @@ class ReadTable:
                     clauses.append(clause)
                     parameters.append(values)
                 query = select_statement(
-                    qualified, columns, set(numeric), condition=" and ".join(clauses), dialect=reader.dialect
+                    qualified, columns, as_text, condition=" and ".join(clauses), dialect=reader.dialect
                 )
                 frame = pl.read_database(
                     query,
@@ -341,6 +345,9 @@ class ReadTable:
                 # A column with no value in the rows read takes its type from the table, so a narrow
                 # window has the types a wide one has. Why: docs/design/sql-target.md#types-of-a-narrow-read
                 frame = _typed_from_the_table(frame, connection, schema, table)
+            frame = frame.with_columns(
+                pl.col(name).cast(pl.String) for name in as_text - set(numeric) if frame.schema[name] == pl.Null
+            )
         frame = exact_at_full_width(frame)
         if where is not None:
             _refuse_rows_the_condition_does_not_keep(frame, where, qualified)
@@ -577,6 +584,15 @@ def _numeric_columns(connection: Any, schema: str | None, table: str) -> dict[st
     return loader.exact_columns(connection, schema, table)
 
 
+def _json_columns(connection: Any, schema: str | None, table: str) -> frozenset[str]:
+    """Each JSON column of the table; none for a driver this library does not load."""
+    try:
+        loader = driver_for(connection)
+    except ConfigError:
+        return frozenset()
+    return loader.json_columns(connection, schema, table)
+
+
 def _typed_from_the_table(frame: pl.DataFrame, connection: Any, schema: str | None, table: str) -> pl.DataFrame:
     """Each column with no value in the read, typed as a value of it would have arrived, from the table's definition.
 
@@ -604,10 +620,11 @@ def select_statement(
     condition: str | None = None,
     dialect: str | None = None,
 ) -> str:
-    """The query that reads the rows: each numeric column as its text, every other column as it is.
+    """The query that reads the rows: each column in ``numeric`` as its text, every other column as it is.
 
-    The text of a numeric keeps every digit, which a driver's own number might not. Every column of a
-    table with no numeric, and no condition, is read with a plain ``SELECT *``. ``condition`` is a
+    ``numeric`` holds the numeric columns and the JSON ones. The text of a numeric keeps every digit,
+    which a driver's own number might not; a JSON value's text keeps its digits and its shape. Every
+    column of a table with none of them, and no condition, is read with a plain ``SELECT *``. ``condition`` is a
     clause for ``dialect`` with its values bound apart. On Postgres a ``%`` in a column name is then
     doubled, since psycopg reads it as the start of a value's place.
     """
