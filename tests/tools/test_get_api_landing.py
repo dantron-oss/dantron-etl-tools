@@ -14,8 +14,8 @@ Every request goes to a server on this computer. The rules pinned here, each wit
 - A folder holding a manifest is refused before any request unless overwrite: true; overwrite
   replaces it and removes a file the old manifest listed that this run does not land. A folder whose
   parent is missing, and a land_to that is a file, are refused.
-- A run refused part way lands nothing; a failure while landing leaves no manifest. A preview cannot
-  be told from a run, so landing is not held back (documented in help).
+- A run refused part way lands nothing; a failure while landing leaves no manifest. A preview lands
+  in its own run folder, never in land_to: tests/viewer/test_preview_lands_in_run_folder.py.
 - No secret reaches a landed file or a message: a bearer token, an x-api-key from header_from, an
   oauth2 client secret and issued token, and a key in the query. An answer echoing a secret is
   refused and nothing is landed.

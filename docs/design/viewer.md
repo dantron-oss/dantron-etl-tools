@@ -76,6 +76,39 @@ feeds saved rows back into a run (`cached=` is only ever passed by a caller), so
 no rule about reuse. **Show file** reads the file a step names, live, and keeps nothing, so it is
 unchanged.
 
+## A preview lands in its own run
+
+Owner's approval, 0.28.1: a preview never changes anything outside the viewer. Holding back the
+writers was not enough. get_api is a reader, so a preview runs it, and with `land_to` it saved its
+answers in the real folder, replacing an earlier landing under `overwrite: true`. A month-end's replay
+could then read the preview's answers.
+
+**The preview names a folder; the tool lands there.** `viewer/runs.py` makes a hidden folder beside
+the runs, `.<name>.landing-<random>`, and sets it for the run with `preview_lands_in`
+(`preview_landing.py`, a context variable like the run's date in `expr/today.py`). The runner says
+which step is running (`running_step`). get_api asks `preview_landing_folder()`: in a preview it is
+`landed/<step id>` in that hidden folder, so two steps never meet; in a real run it is None and the
+step lands in `land_to`. When the run is saved, the `landed` folder moves into the saved run, good or
+failed, and `run.json` and the page name each step's copy. The hidden folder is deleted either way, and
+a stale one is cleared like a stale save.
+
+**Not a setting.** Nothing is added to the step's configuration, so the fingerprint, the writes
+digest and a real run are unchanged. A script that calls `run_pipeline` itself sets no folder and
+lands in `land_to`, as before.
+
+**The real folder is checked, never written.** A preview should still say what the real run will
+meet. For a `land_to` on this computer, get_api makes the same checks a real landing makes, reading
+only: a manifest already there without `overwrite`, another step's manifest or a file of a landed
+name someone else put there, a missing folder above it without `make_folders`, a `land_to` that is a
+file. A problem becomes a second note, "the real run will be refused: ...", and the preview still
+finishes. An `s3://` folder is not checked, since that would be a call to S3; the note says so. The
+real run still refuses all of these before it asks the web API anything. The preview folder is new each time,
+so it is made whatever `make_folders` says and `overwrite` does not matter. `permissions` still
+applies, and the saved run is the owner's alone anyway.
+
+**Rejected:** making get_api an output tool. A reader that is held back gives a preview no rows, and
+every step after it would be held back too.
+
 ## A local-only server with a token
 
 The server binds 127.0.0.1 by default (finding G-01) and answers only this machine:

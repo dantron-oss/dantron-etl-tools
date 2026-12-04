@@ -780,8 +780,9 @@ against its SHA-256 and builds the rows exactly as the live run did. A file edit
 other weeks, or another `method`, `format` or `records_at` is refused. A folder that already holds a
 manifest is refused for a new landing unless `overwrite: true`, so the answers a month-end was built
 on are not replaced by accident. Put the period in the folder's name with `${rules.period}`, so each
-month lands in its own folder. A preview runs get_api too, so it lands too: while trying a flow out,
-set `overwrite: true`.
+month lands in its own folder. A preview runs get_api too, but never lands in `land_to`: it lands
+the answers in the run's own folder, under `landed/<step id>`, and the step's notes say so. Only a
+real run (`--write`) lands in `land_to`.
 
 ## Read from and write to S3
 

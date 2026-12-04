@@ -35,6 +35,7 @@ from ..authoring import (
     ToolHelp,
     WorkedExample,
     check_output_column,
+    preview_landing_folder,
     require_columns,
     scratch_path,
     temporary_environment,
@@ -55,6 +56,7 @@ from ._api_landing import (
     refuse_landed_folder,
     refuse_unlanded_folder,
     replayed,
+    what_a_real_landing_would_refuse,
 )
 from ._csv_text import csv_frame
 from ._declared_types import validate_column_types
@@ -741,10 +743,15 @@ class GetApi:
                 "overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an "
                 "answer that holds a secret value itself is refused, not saved. The folder is made if its "
                 "parent exists.",
-                "A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real "
-                "run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and "
-                "set overwrite: true while trying a flow out, or a later run is refused for the manifest the "
-                "preview left.",
+                "A preview runs get_api, as it runs every reader, but never lands in 'land_to'. The viewer's "
+                "preview, and the command's 'run' without --write, land the answers in the run's own folder "
+                "instead, under 'landed/<step id>', and the step's notes say so. The rows are the same. The "
+                "'land_to' folder, on this computer or in S3, is not made, written or replaced, whatever "
+                "'overwrite' says. A real run lands in 'land_to'. A folder on this computer is still checked, "
+                "without writing: when a real run would be refused there (a manifest already there without "
+                "overwrite, another step's files, a missing folder above it), a second note says so. An 's3://' "
+                "folder is not checked, and the note says that. Name a folder per period, such as "
+                "'landed/${rules.period}'.",
                 "replay_from: <folder> reads the answers landed there instead of calling the web API: no "
                 "request is made and no credential or address variable is read. Each file is checked against "
                 "the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built "
@@ -861,7 +868,8 @@ class GetApi:
                 if auth.get(name) is not None:
                     from_environment(auth[name], f"auth.{name}")
         if config["land_to"] is not None:
-            refuse_landed_folder(_TOOL, config["land_to"], config["overwrite"], config)
+            folder, landing = _landing(config)
+            refuse_landed_folder(_TOOL, folder, landing["overwrite"], landing)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         requests = _requests(inputs, config)
@@ -881,8 +889,11 @@ class GetApi:
             first = _first_address(config)
             reads, failures = _live_reads(client, first, requests, config)
         frame = _frame(client, reads, requests, first, config)
+        preview_notes: list[str] = []
         if config["land_to"] is not None:
-            _land(client, reads, requests, failures, config)
+            folder, landing = _landing(config)
+            names = _land(client, reads, requests, failures, folder, landing)
+            preview_notes = _preview_notes(names, config)
         failed = pl.DataFrame(
             [{"request": one.name, "url": one.source, "status": one.status, "error": one.error} for one in failures],
             schema=_FAILURES_SCHEMA,
@@ -895,6 +906,7 @@ class GetApi:
             if failures
             else []
         )
+        notes.extend(preview_notes)
         return Ports({_ROWS_PORT: frame, _FAILURES_PORT: failed}, files_read=[read.file for read in reads], notes=notes)
 
 
@@ -1564,12 +1576,59 @@ def _csv_rows(
     return stacked
 
 
-def _land(
-    client: Client, reads: Sequence[_Read], requests: Sequence[_Request], failures: Sequence[Failure], config: Mapping[str, Any]
-) -> None:
-    """Land every answer read, once all of them have been turned into rows. A secret is never saved.
+def _landing(config: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]]:
+    """The folder answers land in, and the settings the landing reads.
 
-    The manifest also lists each request that failed under on_error: record, with no file.
+    In a real run that is 'land_to' and the step's own settings. In a preview it is a folder of the
+    step's own inside the run the viewer saves, so a preview never changes 'land_to'. That folder is
+    new each preview, so it is made whatever 'make_folders' says, and nothing in it is replaced.
+    Why: docs/design/viewer.md#a-preview-lands-in-its-own-run
+    """
+    preview = preview_landing_folder()
+    if preview is None:
+        return config["land_to"], config
+    return str(preview), {**config, MAKE_FOLDERS: True, "overwrite": False}
+
+
+def _preview_notes(names: Sequence[str], config: Mapping[str, Any]) -> list[str]:
+    """In a preview, where the answers were landed instead of 'land_to', and what a real run would meet there.
+
+    A folder on this computer is checked as a real landing checks it, without writing: a manifest
+    already there without overwrite, another step's files, a missing folder above it. A folder in
+    S3 is not checked, since that would be a call to S3, and the note says so. Nothing in a real run.
+    """
+    preview = preview_landing_folder()
+    if preview is None:
+        return []
+    land_to = config["land_to"]
+    notes = [
+        f"a preview: the answers were landed in this run's folder, under '{preview.parent.name}/{preview.name}', "
+        f"not in '{land_to}', which a preview never changes"
+    ]
+    if is_remote(land_to):
+        notes.append(
+            f"the real folder '{land_to}' was not checked: a preview makes no call to S3. A real run checks it "
+            "before any request"
+        )
+        return notes
+    refusal = what_a_real_landing_would_refuse(_TOOL, land_to, names, config)
+    if refusal is not None:
+        notes.append(f"the real run will be refused: {refusal}")
+    return notes
+
+
+def _land(
+    client: Client,
+    reads: Sequence[_Read],
+    requests: Sequence[_Request],
+    failures: Sequence[Failure],
+    folder: str,
+    config: Mapping[str, Any],
+) -> list[str]:
+    """Land every answer read in ``folder``, once all of them have been turned into rows. A secret is never saved.
+
+    The manifest also lists each request that failed under on_error: record, with no file. Returns the
+    landed files' names.
     """
     answers = [
         Answer(
@@ -1602,7 +1661,8 @@ def _land(
         [(request.name, request.body) for request in requests],
         {name: config[name] for name in OPTIONAL_SETTINGS},
     )
-    land(_TOOL, config["land_to"], answers, names, settings, config, failures, record_failures=config["on_error"] == _RECORD)
+    land(_TOOL, folder, answers, names, settings, config, failures, record_failures=config["on_error"] == _RECORD)
+    return names
 
 
 # ---------------------------------------------------------------------------

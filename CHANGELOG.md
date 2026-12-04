@@ -7,6 +7,22 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-04
+
+A preview never changes anything outside the viewer.
+
+### Fixed
+
+- **A preview never lands in get_api's `land_to`.** The viewer's preview, and `dantron-etl run` without
+  `--write`, land the answers in the run's own folder, under `landed/<step id>`. The `land_to` folder,
+  on this computer or in S3, is not made, written or replaced, even with `overwrite: true`. The step's
+  notes and the run's page say where the answers went. A real run lands in `land_to` as before, with
+  the same rows.
+- **A preview says when the real run would be refused at `land_to`.** For a folder on this computer, a
+  preview makes the same checks a real run makes, reading only. When one fails, a note on the step says
+  "the real run will be refused" and why, and the preview still finishes. An S3 folder is not checked,
+  and the note says so.
+
 ## [0.28.0] - 2026-12-04
 
 A fetch's first run, with nothing saved yet, now finishes, and manifests from many runs stack into one
@@ -1642,7 +1658,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.1...HEAD
+[0.28.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.26.0...v0.27.0

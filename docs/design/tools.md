@@ -1328,9 +1328,10 @@ read as a total; text such as "41250" is refused, because a total written as tex
 rounded. The total is kept in each manifest entry and checked again on replay, and `total_at`, like
 the column settings, is written in `landing.json` only when set, so older landings replay unchanged.
 
-**A preview lands too.** A step cannot tell a preview from a real run, and a preview runs every
-reader. Landing in the step's own folder is harmless; the refusal of a folder that already holds a
-manifest is what protects a month-end's answers, and `overwrite: true` is the way to try a flow out.
+**A preview lands in its own run, never in `land_to`** (since 0.28.1; owner's ruling). A preview runs
+every reader, so it runs get_api. It used to land in `land_to` too, and with `overwrite: true` it
+replaced the answers a month-end was built on. Now the viewer's preview names a folder inside the run
+it saves, and get_api lands there. See [the viewer's notes](viewer.md#a-preview-lands-in-its-own-run).
 
 ## post_api and put_api
 
@@ -1514,8 +1515,8 @@ refused if the reads differ; each copy is read back and compared with what was r
 held in memory between, as get_api holds its answers: hand-made files are small, and the check needs
 the bytes that were compared.
 
-**An output step, so a preview never lands.** get_api is a reader and lands during a preview; a
-land_files step is held back like every writer.
+**An output step, so a preview never lands.** A land_files step is held back like every writer. (get_api is
+a reader, so a preview runs it, and it lands in the preview's own run folder instead of `land_to`.)
 
 **`manifest_to` puts the record somewhere else, never nowhere.** A consumer needed to put one report
 into a delivery folder that others read, with nothing else added. The manifest is the evidence of

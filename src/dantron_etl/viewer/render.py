@@ -275,7 +275,20 @@ def _waits(spec: Pipeline, step_id: str) -> str:
     return ""
 
 
-def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str) -> str:
+def _landed(landed: Mapping[str, Any], step_id: str) -> str:
+    """For a step a preview made land its answers in the run's own folder: where that folder is."""
+    folder = landed.get(step_id)
+    if not isinstance(folder, str):
+        return ""
+    return (
+        '<h5 class="caps">Landed in this run</h5><p class="more landed">A preview lands the answers in its own '
+        f"folder, never in land_to: <code>{_e(folder)}</code></p>"
+    )
+
+
+def _step_detail(
+    spec: Pipeline, trace: PipelineTrace, step_id: str, number: str, landed: Mapping[str, Any] | None = None
+) -> str:
     """What this step is: why it exists, how it is configured, what feeds it, what it cost."""
     step = spec.step(step_id)
     event = _event_if_ran(trace, step_id)
@@ -304,7 +317,7 @@ def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str
         f'<p class="where">{where}</p></div></header>'
         f"{f'<p class=why>{_e(step.why)}</p>' if step.why else ''}{notes}"
         f'<h5 class="caps">Settings</h5>{_config(step.config, _files(spec, step_id))}{fed_by}'
-        f"{_rows_out(spec, event)}{_files_read(step, event)}"
+        f"{_rows_out(spec, event)}{_files_read(step, event)}{_landed(landed or {}, step_id)}"
         f"</section>"
     )
 
@@ -471,7 +484,8 @@ def build(
     """
     order = spec.order()
     numbers = step_numbers(spec)
-    details = "".join(_step_detail(spec, trace, step_id, numbers[step_id]) for step_id in order)
+    landed = (run or {}).get("landed") or {}
+    details = "".join(_step_detail(spec, trace, step_id, numbers[step_id], landed) for step_id in order)
     # One name for the step the page opens on and the one panel it ships, because they have to be
     # the same step: named without shipping, the page opens on an empty pane until a fetch answers,
     # and shipped without naming, it carries a panel nothing ever shows.

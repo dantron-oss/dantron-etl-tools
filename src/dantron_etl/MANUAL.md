@@ -292,7 +292,8 @@ Capabilities that each replace a shape you would otherwise build badly:
   and figures, a `Decimal` exactly as the answer wrote it. `method: post` reads a saved query,
   `format: csv` reads a CSV answer by read_csv's rules, and `requests_from: {port, name_column}`
   makes one request per row of a plan. `land_to` keeps every answer as it came, with a manifest, and
-  `replay_from` reads them back later without calling the service. When each record is a list of
+  `replay_from` reads them back later without calling the service. A preview never lands in
+  `land_to`: it lands in its own run folder, under `landed/<step id>`. When each record is a list of
   values and the names sit elsewhere in the answer (`{"data": {"cols": [{"name": "region"}], "rows":
   [["North"]]}}`), set `records_at: data.rows`, `column_names_at: data.cols` and `column_name_key:
   name`. `total_at: '@odata.count'` checks the rows against the count the source states in each
