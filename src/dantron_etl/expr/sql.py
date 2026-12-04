@@ -42,7 +42,7 @@ from .errors import error
 from .parse import front_door
 from .scan import COLUMN_FN, Scanned
 from .spelling import MISSING, OPERATOR_SYMBOLS, Spelling
-from .today import RUN_STARTED, TODAY
+from .today import RUN_STARTED, RUN_STARTED_UTC, TODAY
 
 #: The databases a condition can be written for.
 SQL_DIALECTS: Final[tuple[str, ...]] = ("postgres", "sqlite")
@@ -205,7 +205,8 @@ class _Builder:
 
     def _value(self, node: ast.expr) -> Any:
         value = self._spelling.literal(node)
-        if value is MISSING and _calls(node, TODAY) and not _calls(node, COLUMN_FN) and not _calls(node, RUN_STARTED):
+        clocked = _calls(node, RUN_STARTED) or _calls(node, RUN_STARTED_UTC)
+        if value is MISSING and _calls(node, TODAY) and not _calls(node, COLUMN_FN) and not clocked:
             # The run's date is one value for the whole run. A value worked out from it alone, such as
             # add_days(today(), -120), is worked out here, by this library, and sent like a date written out.
             # Why: docs/design/sql-target.md#the-runs-date

@@ -561,7 +561,7 @@ Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `da
 `parse_date`, `format_date`, `from_epoch`, `local_time`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`, `fill`, `today`, `run_started`.
+`format_number`, `uuid5`, `fill`, `today`, `run_started`, `run_started_utc`.
 
 **The run's date.** `today()` gives the date the run was given, the same in every row and every
 step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
@@ -587,6 +587,16 @@ value from it by its expression, so a plan confirmed a minute before it runs sti
 saves it (`run_started` in `run.json`). A step calling it is fingerprinted with it, so a cached
 frame from another run is refused. It is not taken in `read_table`'s `where`. In Python,
 `load_pipeline(..., run_started=datetime(2026, 12, 2, 13, 36, 46))` fixes it.
+
+**The same moment in UTC.** `run_started()` is local time with no zone, so it cannot be compared
+with an instant from the data. `run_started_utc()` gives the same moment as an instant in UTC, the
+type `from_epoch()` gives: `from_epoch([saved_at], 's') >= add_days(run_started_utc(), -3)` keeps
+what was saved in the last three days, whatever zone the computer is in. Everything above holds for
+it too: read once, the same in every step and every pipeline of a chain, never moved by `--as-of`,
+saved as `run_started_utc` in `run.json`. The clock is read with its UTC offset, so the instant is
+exact even in the hour a clock repeats in autumn. A moment given in Python needs its offset:
+`run_started=datetime.now().astimezone().replace(microsecond=0)`. A moment with no offset still works
+for `run_started()`, and a flow calling `run_started_utc()` is refused with it by name.
 
 **Dates.** `months_between(start, end, counting)` and `days_between(start, end, counting)` count
 whole months or days between two dates, signed, with `counting` either `'inclusive'` (both ends

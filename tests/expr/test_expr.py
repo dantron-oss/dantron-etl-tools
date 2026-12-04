@@ -740,6 +740,10 @@ class TestSecurity:
         ``format_date`` is parse_date's counterpart: a date written as text, for a month's name in a
         report or a date in a folder's name. No mix of the names above can write 'November'.
 
+        ``run_started_utc`` is ``run_started``'s moment as an instant in UTC. A freshness check
+        compares the run's moment with instants from the data, such as ``from_epoch``'s, and the
+        local wall time would move the allowance by the computer's offset from UTC.
+
         ``from_epoch`` and ``local_time`` came for API answers: a count of milliseconds since 1970
         becomes a moment in UTC, and a moment becomes the wall-clock time a report shows in a zone.
         """
@@ -747,6 +751,7 @@ class TestSecurity:
         assert ALLOWED_FUNCTIONS == {
             "today",
             "run_started",
+            "run_started_utc",
             "coalesce",
             "round",
             "year",

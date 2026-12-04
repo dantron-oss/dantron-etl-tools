@@ -19,7 +19,7 @@ from typing import Any
 from .config import apply_defaults, validate_against_template
 from .contract import TERMINAL_CATEGORIES, call_tool_code, input_ports_for
 from .errors import ConfigError, ExecutionError, PipelineError, RegistryError, ToolError, name_choices
-from .expr import ExpressionError, check_moment
+from .expr import ExpressionError, check_moment, no_offset_refusal
 from .registry import REGISTRY, ToolRegistry
 from .renames import MIGRATE_COMMAND, find_renames, rename_document, summarise
 from .rules import resolve_rules
@@ -44,9 +44,11 @@ def load_pipeline(
     - ``registry``: the tools to look names up in. Defaults to the shipped ``REGISTRY``.
     - ``as_of``: the date every ``today()`` in the flow gives. A flow that calls ``today()`` must be
       given one before it runs. When the rules hold an ``as_of`` too, the two must be the same date.
-    - ``run_started``: the moment every ``run_started()`` in the flow gives: local wall-clock time,
-      with no zone, to the whole second. Left out, the run reads the clock once when it starts. A
-      chain gives each of its pipelines the moment the chain started.
+    - ``run_started``: the moment every ``run_started()`` in the flow gives: local wall-clock time, to
+      the whole second, best with its UTC offset (``datetime.now().astimezone().replace(microsecond=0)``).
+      ``run_started()`` gives its wall time and ``run_started_utc()`` the same moment in UTC; a moment
+      with no offset is refused for a flow that calls ``run_started_utc()``. Left out, the run reads
+      the clock once when it starts. A chain gives each of its pipelines the moment the chain started.
 
     Raises a :class:`ToolError` (usually :class:`PipelineError` or :class:`ConfigError`) naming the
     first fault found. The checks run in a fixed order: the file's keys, duplicate ids, unknown
@@ -174,6 +176,10 @@ def _load_pipeline(
         run_started=run_started,
     )
     _refuse_two_dates(pipeline, rules)
+    if run_started is not None and run_started.tzinfo is None:
+        utc_steps = pipeline.run_started_utc_steps()
+        if utc_steps:
+            raise PipelineError(f"step {utc_steps[0]!r} calls run_started_utc(). {no_offset_refusal(run_started)}")
     return pipeline
 
 

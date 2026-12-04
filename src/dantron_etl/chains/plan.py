@@ -14,7 +14,7 @@ import json
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -539,12 +539,12 @@ def _before_all(members: Mapping[str, MemberPlan], name: str) -> frozenset[str]:
 
 
 #: The moment a chain's digest is worked out with, for what a pipeline writes from a value read from
-#: run_started(). Never given to a run.
-_STEADY_MOMENT = datetime(2000, 1, 1)
+#: run_started(). Never given to a run. In UTC, so run_started_utc() has an instant to give too.
+_STEADY_MOMENT = datetime(2000, 1, 1, tzinfo=timezone.utc)
 #: A second stand-in moment, different from the first in every part: year, month, day, hour, minute,
 #: second, weekday and week. A plan compares the names worked out at both with the real ones to find
 #: the parts that change with the moment. Never given to a run.
-_OTHER_MOMENT = datetime(2011, 6, 15, 23, 59, 59)
+_OTHER_MOMENT = datetime(2011, 6, 15, 23, 59, 59, tzinfo=timezone.utc)
 
 
 def _steady_members(

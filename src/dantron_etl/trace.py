@@ -154,8 +154,10 @@ class PipelineTrace:
     - ``cached``: the ports this run took from a cache instead of computing. Empty when the run
       computed everything. Check it before publishing a resumed run's figures.
     - ``as_of``: the date ``today()`` gave in this run, or None when no step calls it.
-    - ``run_started``: the moment the run started, which every ``run_started()`` in it gave. Set by
-      every run, whether a step calls it or not.
+    - ``run_started``: the moment the run started, which every ``run_started()`` in it gave: local
+      wall-clock time with no zone. Set by every run, whether a step calls it or not.
+    - ``run_started_utc``: the same moment in UTC, which every ``run_started_utc()`` in it gave. None
+      when the run was given a moment with no UTC offset.
 
     The mappings are read-only.
 
@@ -173,6 +175,7 @@ class PipelineTrace:
     run_id: str | None = None
     as_of: date | None = None
     run_started: datetime | None = None
+    run_started_utc: datetime | None = None
     # Each step's event by its id, built once so looking one up does not scan the run.
     _by_step: Mapping[str, StepEvent] = field(init=False, compare=False, repr=False)
 
@@ -198,6 +201,7 @@ class PipelineTrace:
                 self.run_id,
                 self.as_of,
                 self.run_started,
+                self.run_started_utc,
             ),
         )
 
@@ -261,6 +265,7 @@ def _rebuilt_trace(
     run_id: str | None,
     as_of: date | None = None,
     run_started: datetime | None = None,
+    run_started_utc: datetime | None = None,
 ) -> PipelineTrace:
     """Rebuild a trace from its pickled parts. See :meth:`PipelineTrace.__reduce__`."""
     return PipelineTrace(
@@ -275,4 +280,5 @@ def _rebuilt_trace(
         run_id=run_id,
         as_of=as_of,
         run_started=run_started,
+        run_started_utc=run_started_utc,
     )

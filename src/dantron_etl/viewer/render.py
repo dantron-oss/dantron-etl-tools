@@ -415,6 +415,12 @@ def _stats(spec: Pipeline, trace: PipelineTrace, run: Mapping[str, Any] | None) 
     if moment and spec.run_started_steps():
         # The moment every run_started() in the run gave: the computer's clock when the run started.
         figures.append(("run_started() is", str(moment).replace("T", " ")))
+    instant = (run or {}).get("run_started_utc") or (
+        trace.run_started_utc.isoformat() if trace.run_started_utc is not None else None
+    )
+    if instant and spec.run_started_utc_steps():
+        # The same moment in UTC, which every run_started_utc() in the run gave.
+        figures.append(("run_started_utc() is", str(instant).replace("T", " ").replace("+00:00", " UTC")))
     return "".join(f'<div class="stat"><span>{_e(label)}</span><b>{value}</b></div>' for label, value in figures)
 
 
