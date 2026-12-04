@@ -21,7 +21,7 @@ You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) (or pip).
 manages, add it with the version you want:
 
 ```bash
-uv add dantron-etl-tools==0.27.0
+uv add dantron-etl-tools==0.27.1
 ```
 
 Or into a virtual environment of its own, then activate it:
@@ -35,7 +35,7 @@ uv pip install dantron-etl-tools
 With pip instead of uv: `python -m venv .venv`, activate it the same way, then
 `pip install dantron-etl-tools`.
 
-Name a version (`==0.27.0`) to keep a project on it; leave it out for the latest. What each version
+Name a version (`==0.27.1`) to keep a project on it; leave it out for the latest. What each version
 changed is in [CHANGELOG.md](https://github.com/dantron-oss/dantron-etl-tools/blob/main/CHANGELOG.md). The code not yet released can be installed from GitHub:
 `uv pip install git+https://github.com/dantron-oss/dantron-etl-tools@develop`.
 
