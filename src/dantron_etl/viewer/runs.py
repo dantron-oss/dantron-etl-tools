@@ -1,7 +1,8 @@
 """Running a project's pipeline and saving the run, without ever losing the last good one.
 
-A preview runs every step except the writers and what comes after them, so nothing leaves the
-project. A real run also writes, and only after the reader has confirmed what it will write.
+A preview runs every step except the writers and what comes after them, and never changes anything
+outside the run it saves: a step that lands what it read, such as get_api with land_to, lands it in
+the run's own folder. A real run also writes, and only after the reader has confirmed what it will write.
 
 Each run is written into a hidden folder first and then renamed into place. A run that fails or is
 refused goes into ``<name>.failed`` and leaves ``<name>``, the last good run, as it was.
@@ -29,6 +30,7 @@ from ..errors import DataError, ToolError
 from ..expr import ExpressionError
 from ..focus import EntityOption, FocusError, FocusSpec, available_entities
 from ..preview import MANIFEST, PAGE_NAME, persist_panels, persist_trace
+from ..preview_landing import LANDED, landed_folder_name, preview_lands_in
 from ..runner import run_pipeline
 from ..spec import Pipeline
 from ..trace import PipelineTrace, StepEvent, StepFailedError
@@ -60,6 +62,8 @@ FAILED_SUFFIX = ".failed"
 ENTITIES_FILE = "entities.json"
 WRITER_CATEGORY = "output"
 KINDS = ("preview", "real")
+#: Between a pipeline's name and a random part: the hidden folder a preview's steps land in until it is saved.
+_LANDING = ".landing-"
 
 #: Held while a slot folder is moved aside and replaced, so a reader never puts back a folder a
 #: save in this process has only just moved aside.
@@ -434,10 +438,11 @@ def _swap_in(incoming: Path, target: Path) -> None:
 
 
 def _clear_incoming(folder: Path, name: str) -> None:
-    """Delete folders an interrupted save of this pipeline left behind."""
+    """Delete folders an interrupted save or preview of this pipeline left behind."""
     if folder.is_dir():
-        for stale in folder.glob(f".{name}.incoming-*"):
-            shutil.rmtree(stale, ignore_errors=True)
+        for pattern in (f".{name}.incoming-*", f".{name}{_LANDING}*"):
+            for stale in folder.glob(pattern):
+                shutil.rmtree(stale, ignore_errors=True)
 
 
 def _owner_only(path: Path, mode: int) -> None:
@@ -477,6 +482,11 @@ def _keep_for_owner(incoming: Path) -> None:
             _owner_only(Path(parent) / name, _OWNER_ONLY_FILE)
 
 
+def _slot(project: Project, name: str, good: bool) -> Path:
+    """Where a run of pipeline ``name`` is saved: its good slot, or its failed slot."""
+    return project.runs_folder / (name if good else f"{name}{FAILED_SUFFIX}")
+
+
 def _save(project: Project, name: str, good: bool, fill: Callable[[Path], None]) -> Path:
     """Write a run into a hidden folder, then move it into the good or the failed slot.
 
@@ -485,8 +495,8 @@ def _save(project: Project, name: str, good: bool, fill: Callable[[Path], None])
     """
     folder = project.runs_folder
     _make_folder(folder)
-    failed_slot = folder / f"{name}{FAILED_SUFFIX}"
-    target = folder / name if good else failed_slot
+    failed_slot = _slot(project, name, False)
+    target = _slot(project, name, good)
     incoming = folder / f".{name}.incoming-{secrets.token_hex(6)}"
     incoming.mkdir(mode=_OWNER_ONLY_FOLDER)
     _owner_only(incoming, _OWNER_ONLY_FOLDER)
@@ -509,7 +519,7 @@ def _write_record(directory: Path, record: Mapping[str, Any]) -> None:
 
 def _record(directory: Path, data: Mapping[str, Any]) -> RunRecord:
     # Kept in run.json for a reader, not on the record: the chain's values and the files each step read.
-    fields = {key: value for key, value in data.items() if key not in ("chain", "files_read", "as_of")}
+    fields = {key: value for key, value in data.items() if key not in ("chain", "files_read", "as_of", "landed")}
     fields.update(held_back=tuple(data["held_back"]), directory=directory)
     fields["rows_saved"] = data.get("rows_saved", True) is not False
     fields["focus"] = _saved_focus(data, str(data["pipeline"]))
@@ -641,11 +651,24 @@ def execute(
             )
         until = plan.runs if plan.held_back else None
 
+    # A preview never changes anything outside the viewer: a step that lands what it read, such as
+    # get_api with land_to, lands it here, and the save moves it into the run's own folder.
+    # Why: docs/design/viewer.md#a-preview-lands-in-its-own-run
+    staging = project.runs_folder / f".{entry.name}{_LANDING}{secrets.token_hex(6)}" if kind == "preview" else None
     try:
-        trace = run_pipeline(spec, until=until, sink=sink, base_dir=run_folder(project))
-    except StepFailedError as failure:
-        return _save_trace(project, spec, trace=failure.trace, data=data, focus=entry.focus, failure=failure)
-    return _save_trace(project, spec, trace=trace, data=data, focus=entry.focus, failure=None)
+        if staging is not None:
+            _make_folder(staging)
+        with preview_lands_in(staging / LANDED) if staging is not None else contextlib.nullcontext():
+            try:
+                trace = run_pipeline(spec, until=until, sink=sink, base_dir=run_folder(project))
+            except StepFailedError as failure:
+                return _save_trace(
+                    project, spec, trace=failure.trace, data=data, focus=entry.focus, failure=failure, staging=staging
+                )
+        return _save_trace(project, spec, trace=trace, data=data, focus=entry.focus, failure=None, staging=staging)
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def _save_trace(
@@ -656,11 +679,15 @@ def _save_trace(
     data: dict[str, Any],
     focus: FocusSpec | None,
     failure: StepFailedError | None,
+    staging: Path | None = None,
 ) -> RunRecord:
     """Save a trace with its record, in the good slot if it finished and the failed slot if not.
 
     When the pipeline keeps no rows, only the shape of each port is saved, and a failure's message
     loses the rows it lists. The sentence itself is kept: it is what says why the run stopped.
+
+    ``staging`` is where a preview's steps landed what they read. Its 'landed' folder moves into the
+    saved run, and the record says, for each step, where its folder is.
     """
     rows = data["rows_saved"]
     if failure is not None:
@@ -678,8 +705,18 @@ def _save_trace(
     }
     if read:
         data["files_read"] = read
+    landed = None if staging is None else staging / LANDED
+    if landed is not None and landed.is_dir():
+        slot = _slot(project, str(data["pipeline"]), data["outcome"] == "finished")
+        data["landed"] = {
+            event.step_id: str(slot / LANDED / landed_folder_name(event.step_id))
+            for event in trace.events
+            if (landed / landed_folder_name(event.step_id)).is_dir()
+        }
 
     def fill(into: Path) -> None:
+        if landed is not None and landed.is_dir():
+            os.replace(landed, into / LANDED)
         persist_trace(trace, into, rows=rows)
         persist_panels(build_panels(spec, trace, focus, rows_saved=rows), into)
         total = None
