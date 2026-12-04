@@ -1636,6 +1636,11 @@ night with one 3-place value changes the column's type. An exact column from any
 38 digits in all, so `numeric(12,2)` and a computed 2-place column always match. SQLite has no exact
 type and is read as before.
 
+**A Postgres json or jsonb column is read as its text**, `"col"::text` as a numeric is. psycopg turns
+each value into Python objects, and the rows of one JSON column seldom share one shape, so building a
+column from those objects stopped the read with an engine error. The text keeps every digit and the
+shape, and json_to_rows reads it the way read_json reads a file. SQLite keeps JSON as text already.
+
 **Rows come in no particular order.** A database promises none without ORDER BY; a step that needs
 order sorts first.
 
