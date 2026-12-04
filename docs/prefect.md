@@ -57,7 +57,8 @@ instead.
 A pipeline file never holds a credential; it names the environment variable that does. The
 command lists every one the pipelines read, by name only: each table step's `connection` (or the
 variables its parts name), each web step's `url_from`, `auth` and `header_from`, and the AWS
-variables when a step reads or writes an `s3://` address. In `prefect.yaml`, each variable takes its
+variables when a step, or the runs folder, reaches an `s3://` address
+(`GOOGLE_APPLICATION_CREDENTIALS` for `gs://`, `AZURE_STORAGE_CONNECTION_STRING` for `az://`). In `prefect.yaml`, each variable takes its
 value from a Prefect Secret block named after it in lowercase with dashes:
 
 ```yaml fragment

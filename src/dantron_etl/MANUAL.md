@@ -1301,7 +1301,7 @@ Each of these has caught a real pipeline.
   replica); a SQLite file must be opened as `file:<path>?mode=ro`. It checks only; it never changes
   the session.
 
-### Files in Amazon S3
+### Files in cloud storage: Amazon S3, Google Cloud Storage, Azure
 
 - **A path can be an S3 address.** `read_csv`, `read_excel`, `read_json`, `list_files`, `write_csv`,
   `write_excel` (its `template` too) and `write_pdf` take `s3://bucket/folder/file.csv` wherever they
@@ -1323,7 +1323,15 @@ Each of these has caught a real pipeline.
 - **Landing works in S3 too.** `land_files` takes an `s3://` folder, and sources listed as `s3://`
   addresses, as `list_files` gives them.
 - **What stays local, for now.** `package_files` (its folder and its files) and the `logo` of
-  `write_pdf` are refused as S3 addresses. Other storage (`gs://`, `az://`) is refused for now.
+  `write_pdf` are refused as addresses in storage.
+- **Google Cloud Storage and Azure work the same way.** Write `gs://bucket/folder/file` or
+  `az://container/folder/file` wherever an `s3://` address goes; everything above holds for them too.
+  Neither takes a step setting. Google signs in as its own tools do: `GOOGLE_APPLICATION_CREDENTIALS`
+  (a key file), else `gcloud auth application-default login`, else the Google Cloud machine's own
+  identity; the `gcs` extra. Azure reads the account from `AZURE_STORAGE_CONNECTION_STRING`, else
+  `AZURE_STORAGE_ACCOUNT_URL` or `AZURE_STORAGE_ACCOUNT_NAME` signed in by the machine's managed
+  identity or `az login`; the `azure` extra. A Data Lake Gen2 account's folders are not listed as
+  files. Any other scheme is refused, naming the three that are served.
 - **An AWS error is named.** An expired sign-in says to run `aws sso login --profile <name>`; a
   refused access, a missing bucket and a missing file each say so, with the address.
 
@@ -1532,8 +1540,8 @@ them. Those rows can be personal or financial data.
   says why the run stopped, and can name one value; the example rows it lists are left out.
 
 `runs_folder` can be a folder in the project, a full path (a mounted drive or a share), or an
-address in storage such as `s3://bucket/etl-runs`, with `runs_storage: {aws_profile: <name>}` to
-sign in. Use storage when runs happen on a machine that goes away, such as a cloud worker: each run
+address in storage such as `s3://bucket/etl-runs` (with `runs_storage: {aws_profile: <name>}` to
+sign in), `gs://bucket/etl-runs` or `az://container/etl-runs` (signed in from the environment). Use storage when runs happen on a machine that goes away, such as a cloud worker: each run
 is uploaded to a folder of its own with `complete.json` last, the viewer lists and opens runs from
 there, and `dantron-etl view --run <address>` opens one run, the address each save reports as
 `saved_to`. Expiring old runs is the storage's own lifecycle rule. docs/where-runs-are-kept.md has

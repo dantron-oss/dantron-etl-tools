@@ -1,12 +1,21 @@
-# A Postgres server for this library's own tests, and nothing else.
+# A Postgres server, a Google Cloud Storage emulator and an Azure Blob Storage emulator, for this
+# library's own tests, and nothing else.
 #
-#   docker compose up -d --wait     # start it, and wait until it accepts connections
-#   docker compose down             # stop it. Its data goes with it
+#   docker compose up -d --wait     # start them, and wait until they answer
+#   docker compose down             # stop them. Their data goes with them
 #
-# Then point the tests at it:
+# Then point the tests at them:
 #
 #   export DANTRON_TEST_POSTGRES=postgresql://etl_test:etl_test@localhost:5434/etl_test   # Linux, macOS, WSL
+#   export DANTRON_TEST_GCS=http://localhost:4443
+#   export DANTRON_TEST_AZURITE="DefaultEndpointsProtocol=http;AccountName=etltest;AccountKey=ZXRsdGVzdGtleQ==;BlobEndpoint=http://127.0.0.1:10010/etltest;"
 #   $env:DANTRON_TEST_POSTGRES = "postgresql://etl_test:etl_test@localhost:5434/etl_test" # Windows PowerShell
+#   $env:DANTRON_TEST_GCS = "http://localhost:4443"
+#   $env:DANTRON_TEST_AZURITE = "DefaultEndpointsProtocol=http;AccountName=etltest;AccountKey=ZXRsdGVzdGtleQ==;BlobEndpoint=http://127.0.0.1:10010/etltest;"
+#
+# Each one left unset, its tests skip. The Azure account and key are local and test-only, like the
+# Postgres login: the key is the text 'etltestkey' in base64. Azurite listens on 10010 rather than its
+# usual 10000, so it does not collide with an Azurite another project already runs on this machine.
 #
 # The login is local and test-only, which is why it can sit in a committed file. Port 5434 rather
 # than 5432 so it does not collide with a Postgres another project already runs on this machine.
@@ -34,3 +43,19 @@ services:
       interval: 2s
       timeout: 5s
       retries: 15
+
+  # fake-gcs-server answers as Google Cloud Storage does. Its objects are kept in memory.
+  gcs:
+    image: fsouza/fake-gcs-server
+    command: ["-scheme", "http", "-port", "4443", "-public-host", "localhost:4443", "-backend", "memory"]
+    ports:
+      - "4443:4443"
+
+  # Azurite answers as Azure Blob Storage does, for one account of its own. Its blobs are kept in memory.
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--inMemoryPersistence", "--skipApiVersionCheck", "--loose"]
+    environment:
+      AZURITE_ACCOUNTS: "etltest:ZXRsdGVzdGtleQ=="
+    ports:
+      - "10010:10000"

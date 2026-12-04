@@ -83,9 +83,7 @@ def backend(found: Address) -> Backend:
 
 def _notes(writes: bool) -> tuple[str, ...]:
     found = [line for service in _backends().values() for line in service.notes(writes)]
-    found.append(
-        "Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported."
-    )
+    found.append("Any other address, such as 'ftp://', is refused, naming the addresses that are supported.")
     return tuple(found)
 
 

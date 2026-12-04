@@ -1753,9 +1753,10 @@ still applies, so last week's files are not left behind looking current.
 
 **An address, not a tool.** A file in Amazon S3 is named where a path goes: `s3://bucket/key`. A
 separate `read_s3` tool would repeat every reader's settings and drift from them. The scheme picks a
-backend in `tools/_storage.py`; S3 is the only one built (`tools/_s3.py`, boto3 as the `s3` extra).
-Azure and Google Cloud would be more backends behind the same functions, with their own sign-in
-settings. Any other scheme is refused, naming the ones that are supported.
+backend in the core storage layer: S3 (boto3, the `s3` extra), Google Cloud Storage
+(google-cloud-storage, the `gcs` extra) and Azure Blob Storage (azure-storage-blob, the `azure` extra).
+Any other scheme is refused, naming the ones that are supported. See
+[run-storage.md](run-storage.md#google-cloud-storage-and-azure).
 
 **The same file, through the same code.** A read fetches the object and hands its bytes to the code
 that reads a local file (a temporary copy where that code needs a path). A write builds the file

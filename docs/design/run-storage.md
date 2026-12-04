@@ -30,6 +30,29 @@ want it; nothing uses it yet. A backend imports its own library inside its metho
 Rejected: a second, smaller protocol for runs. Two protocols for one store drift apart, and a new
 store would be written twice.
 
+## Google Cloud Storage and Azure
+
+Two more backends, `storage/gcs.py` (`gs://`) and `storage/azure_blob.py` (`az://`), each with the
+service's own library imported inside it and named by its extra (`gcs`, `azure`) when missing.
+
+Neither takes a step setting. S3 has `aws_profile` because people sign in to several AWS accounts on
+one computer and pick one by name. Google's Application Default Credentials and Azure's
+DefaultAzureCredential have no such name: the sign-in is the machine's or the person's. A setting
+that changed nothing would be worse than none, so `runs_storage` and every S3 setting are refused
+beside a `gs://` or `az://` address. One can be added later without breaking a file.
+
+An `az://` address names the container, not the account, so the account comes from the environment:
+`AZURE_STORAGE_CONNECTION_STRING` first (it works anywhere, Azurite included), then
+`AZURE_STORAGE_ACCOUNT_URL` or `AZURE_STORAGE_ACCOUNT_NAME` with DefaultAzureCredential. The
+credential is asked for a token when the client is made: Azure's client would otherwise try a
+failed sign-in again for more than a minute before giving up. A Data Lake Gen2 account keeps a
+zero-byte blob marked `hdi_isfolder` for each folder; listing leaves those out, as they are not files.
+
+Google answers "not found" alike for a missing object and a missing bucket, so a missing object is
+checked by listing its own key, which tells them apart. Under `STORAGE_EMULATOR_HOST` Google's
+library signs in as no one; the tests run against fake-gcs-server and Azurite, in compose.yaml and in
+CI, and skip without them, as the Postgres tests do.
+
 ## Where runs are kept
 
 `runs_folder` takes a folder in the project, a full path, or an address a backend serves. Anything

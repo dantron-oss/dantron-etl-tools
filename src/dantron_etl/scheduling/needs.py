@@ -16,7 +16,10 @@ from ..spec import Pipeline
 
 __all__ = [
     "AWS_VARIABLES",
+    "AZURE_VARIABLES",
+    "GOOGLE_VARIABLES",
     "NAMING_SETTINGS",
+    "STORAGE_NEEDS",
     "aws_profiles",
     "environment_names",
     "extras_needed",
@@ -47,31 +50,45 @@ S3_PREFIX = "s3://"
 #: The variables AWS's own sign-in reads, which a step reaching an 's3://' address needs where it runs,
 #: unless the machine has a role that gives it access.
 AWS_VARIABLES = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION")
+#: The variable Google's sign-in reads for a key file, which a step reaching a 'gs://' address needs where
+#: it runs, unless the machine has a service account of its own.
+GOOGLE_VARIABLES = ("GOOGLE_APPLICATION_CREDENTIALS",)
+#: The variable naming the Azure storage account and its key, which a step reaching an 'az://' address
+#: needs where it runs, unless the machine signs in with a managed identity (then AZURE_STORAGE_ACCOUNT_NAME).
+AZURE_VARIABLES = ("AZURE_STORAGE_CONNECTION_STRING",)
+#: For each kind of address: the extra its library comes in, and the variables its sign-in reads.
+STORAGE_NEEDS: Mapping[str, tuple[str, tuple[str, ...]]] = {
+    S3_PREFIX: ("s3", AWS_VARIABLES),
+    "gs://": ("gcs", GOOGLE_VARIABLES),
+    "az://": ("azure", AZURE_VARIABLES),
+}
 #: Database addresses that need no extra package: SQLite.
 _SQLITE_SCHEMES = ("sqlite:", "file:")
 
 
-def environment_names(spec: Pipeline) -> tuple[str, ...]:
+def environment_names(spec: Pipeline, runs_store: str | None = None) -> tuple[str, ...]:
     """Every environment variable the pipeline's steps read, by name, sorted. Never a value.
 
-    A step reaching an 's3://' address adds the AWS sign-in variables (:data:`AWS_VARIABLES`).
+    An address in storage, in a step or in ``runs_store`` (where the project keeps its runs), adds
+    the variables that storage's sign-in reads (:data:`STORAGE_NEEDS`).
     """
     found: set[str] = set()
-    remote = False
     for step in spec.steps:
         found.update(_named(step.config))
-        remote = remote or any(_is_s3(text) for text in _texts(step.config))
-    if remote:
-        found.update(AWS_VARIABLES)
+    for prefix in _storage_used(spec, runs_store):
+        found.update(STORAGE_NEEDS[prefix][1])
     return tuple(sorted(found))
 
 
-def extras_needed(spec: Pipeline, environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
-    """The library's extras the pipeline needs installed, sorted: 'postgres' and 's3'.
+def extras_needed(
+    spec: Pipeline, environ: Mapping[str, str] | None = None, runs_store: str | None = None
+) -> tuple[str, ...]:
+    """The library's extras the pipeline needs installed, sorted: 'postgres', and 's3', 'gcs' or 'azure'.
 
     A ``connection`` written as parts is Postgres. A ``connection`` naming a variable is Postgres
     unless that variable, in ``environ`` (the process's own when left out), holds a SQLite address:
-    a variable that is not set here may well be Postgres where the pipeline runs.
+    a variable that is not set here may well be Postgres where the pipeline runs. An address in
+    storage, in a step or in ``runs_store`` (where the project keeps its runs), adds that storage's extra.
     """
     environ = os.environ if environ is None else environ
     extras: set[str] = set()
@@ -83,8 +100,7 @@ def extras_needed(spec: Pipeline, environ: Mapping[str, str] | None = None) -> t
                 held = environ.get(connection, "").strip().lower()
                 if not held.startswith(_SQLITE_SCHEMES):
                     extras.add("postgres")
-        if any(_is_s3(text) for text in _texts(step.config)):
-            extras.add("s3")
+    extras.update(STORAGE_NEEDS[prefix][0] for prefix in _storage_used(spec, runs_store))
     return tuple(sorted(extras))
 
 
@@ -141,5 +157,13 @@ def _texts(value: Any) -> Iterable[str]:
             yield from _texts(item)
 
 
-def _is_s3(text: str) -> bool:
-    return text.strip().lower().startswith(S3_PREFIX)
+def _storage_used(spec: Pipeline, runs_store: str | None) -> set[str]:
+    """The start of each kind of storage address the steps' settings or ``runs_store`` hold, such as 'gs://'."""
+    texts = [text for step in spec.steps for text in _texts(step.config)]
+    if runs_store:
+        texts.append(runs_store)
+    found = set()
+    for text in texts:
+        start = text.strip().lower()
+        found.update(prefix for prefix in STORAGE_NEEDS if start.startswith(prefix))
+    return found
