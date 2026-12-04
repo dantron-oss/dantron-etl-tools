@@ -73,6 +73,7 @@
     "trim": 1,
     "upper": 1,
     "uuid5": 2,
+    "with_zone": 2,
     "year": 1
   },
   "pipeline_file_keys": {

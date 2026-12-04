@@ -23,6 +23,7 @@ FRAME = pl.DataFrame(
         "x": [1.5],
         "d": [date(2026, 1, 31)],
         "z": pl.Series([datetime(2026, 1, 31, 12)], dtype=pl.Datetime("us", "UTC")),
+        "p": pl.Series([datetime(2026, 1, 31, 12)], dtype=pl.Datetime("us")),
         "nothing": pl.Series([None], dtype=pl.Null),
     }
 )
@@ -47,6 +48,7 @@ CALLS: dict[str, list[str]] = {
     "format_date": ["[d]", "'%Y%m%d'"],
     "from_epoch": ["[n]", "'ms'"],
     "local_time": ["[z]", "'America/New_York'"],
+    "with_zone": ["[p]", "'America/New_York'"],
     "abs": ["[x]"],
     "floor": ["[x]"],
     "ceil": ["[x]"],

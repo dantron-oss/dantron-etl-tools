@@ -564,7 +564,7 @@ fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 
 Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `day_of_week`,
 `add_months`, `add_days`, `months_between`, `days_between`, `make_date`, `month_end`, `month_start`,
-`parse_date`, `format_date`, `from_epoch`, `local_time`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
+`parse_date`, `format_date`, `from_epoch`, `local_time`, `with_zone`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
 `format_number`, `uuid5`, `fill`, `today`, `run_started`.
@@ -640,7 +640,16 @@ anything that needs the instant. A timestamp with no zone is refused, unless a t
 the zone its times were written in: `local_time([paid_at], 'America/New_York', 'UTC')`. A time the
 clocks in that zone skip, or show twice, then stops the step; it is never guessed. Both zones are
 names such as `UTC` or `Europe/London`, written in the file and checked when it loads. A date, text,
-and a third argument beside a timestamp that already has a zone are refused.
+and a third argument beside a timestamp that already has a zone are refused. To go the other way, and
+give a timestamp with no zone its zone, use `with_zone`.
+
+`with_zone(moment, zone)` says which zone a timestamp with no zone was written in, and gives the same
+moment as a timestamp in that zone: `with_zone([paid_at], 'UTC')`. Use it before writing to a
+database column declared `timestamp with time zone`, which `write_table` and `publish_tables` refuse
+a timestamp with no zone for. A null stays null and the time unit is kept. A time that zone's clocks
+skip, or show twice, stops the step and names the rows; `'UTC'` never does. The zone is a name
+written in the file and checked when it loads. A timestamp that already has a zone is refused: to
+show it on another zone's clock, use `local_time`. A date, text and a number are refused too.
 
 **Numbers.** `floor` and `ceil` go down or up to a whole number and keep the number's type, so a
 `Decimal` stays a `Decimal`. `sign` gives -1, 0 or 1. `mod(a, b)` is the remainder with the sign of
@@ -1062,6 +1071,12 @@ Each of these has caught a real pipeline.
   digits first (10.25 fits `numeric(12,2)`, 10.255 does not). A `Decimal` column never goes into a
   `double precision`, `real` or `float` column; `cast_columns` it to `Float64` first. A `Float64`
   into a float column is written as it always was.
+- **A Postgres timestamp column takes a timestamp whose zone matches it.** `write_table` and
+  `publish_tables` refuse a timestamp with no zone for a `timestamp with time zone` column, because
+  the database would read it in the login's own zone: write `with_zone([col], 'UTC')` first. A zoned
+  timestamp for a plain `timestamp` column is refused too: write `local_time([col], 'zone')` first.
+  Both are refused before anything is written, with rows or without. `publish_tables`' stamp is a
+  moment in UTC in a zoned column, the UTC clock time in a plain one. SQLite has no zone types.
 - **`write_excel` writes a `Decimal` column when a cell keeps every value.** A cell holds a double,
   which keeps 15 significant digits, so a value with more (12,345,678,901,234.56) refuses the column,
   naming the rows: round it upstream, or cast it to `String`. A rule for `type: Decimal` in

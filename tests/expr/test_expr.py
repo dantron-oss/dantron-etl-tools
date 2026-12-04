@@ -742,6 +742,9 @@ class TestSecurity:
 
         ``from_epoch`` and ``local_time`` came for API answers: a count of milliseconds since 1970
         becomes a moment in UTC, and a moment becomes the wall-clock time a report shows in a zone.
+
+        ``with_zone`` came for database writes: a timestamp with no zone is given the zone its times
+        were written in, so a ``timestamp with time zone`` column stores the moment meant.
         """
         assert isinstance(ALLOWED_FUNCTIONS, frozenset)
         assert ALLOWED_FUNCTIONS == {
@@ -765,6 +768,7 @@ class TestSecurity:
             "format_date",
             "from_epoch",
             "local_time",
+            "with_zone",
             "abs",
             "floor",
             "ceil",
