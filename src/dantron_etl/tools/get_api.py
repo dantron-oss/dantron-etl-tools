@@ -1826,7 +1826,7 @@ def _records(
     records, place = _found_records(client, document, records_at, where)
     one_object = isinstance(records, dict)
     if one_object and fields is not None:
-        return picked_fields([records], fields, place, client.refusal, one_object_at=records_at or "")
+        return picked_fields([records], fields, place, client.refusal)
     if one_object:
         records = _one_record(client, records, records_at, place)
     if not isinstance(records, list):

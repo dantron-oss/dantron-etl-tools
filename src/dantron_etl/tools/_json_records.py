@@ -233,21 +233,17 @@ def picked_fields(
     place: str,
     refuse: Callable[[str], Exception],
     *,
-    one_object_at: str | None = None,
     fill_blank: bool = False,
     found: set[str] | None = None,
-    lists_of_objects: bool = False,
 ) -> list[dict[str, Any]]:
     """Each record cut down to ``fields``, in that order, each found as 'records_at' finds a path.
 
-    Refused, naming the field and the record: a field the record does not have, one holding an
-    object, and one holding a list with an object in it. A list of plain values is kept. ``place``
-    says where the records are in a refusal. ``one_object_at`` is the path of the one object read
-    as one record ('' for the whole answer or file), so a refusal can name the list's full path.
+    Refused, naming the field and the record: a field the record does not have, and one holding an
+    object. A list is kept as its JSON text, whatever it holds, so json_to_rows can read a list of
+    objects in a later step. ``place``
+    says where the records are in a refusal.
     With ``fill_blank`` (read_json's 'missing_columns: fill_blank'), a field a record does not have
-    is null in its row instead. Each field some record has is added to ``found``. With
-    ``lists_of_objects`` (json_to_rows, whose next step can read such a list), a list holding
-    objects is kept as its JSON text too.
+    is null in its row instead. Each field some record has is added to ``found``.
     """
     picked: list[dict[str, Any]] = []
     for number, record in enumerate(records, start=1):
@@ -270,16 +266,6 @@ def picked_fields(
                     f"found an object in field {name!r} of record {number} at {place} (keys: "
                     f"{', '.join(value) or 'none'}); a column holds one value. Name the keys you need in fields"
                     f"{such_as}"
-                )
-            if not lists_of_objects and isinstance(value, list) and any(isinstance(item, dict) for item in value):
-                if one_object_at is None:
-                    advice = "Leave it out of fields, or read those records in a step of their own"
-                else:
-                    path = f"{one_object_at}.{name}" if one_object_at else name
-                    advice = f"Read those records in a step of their own with records_at: {path}"
-                raise refuse(
-                    f"found a list holding objects in field {name!r} of record {number} at {place}; they look like "
-                    f"records of their own, and one cell cannot hold them. {advice}"
                 )
             row[name] = value
         picked.append(row)

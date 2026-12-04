@@ -8,8 +8,8 @@ The rules pinned here, each with its mirror:
 - The columns come in the order of 'fields', not the file's, named as written.
 - A dotted field reaches into a nested object; a key holding dots is read whole when present.
 - A field holding an object is refused, naming the field, the record and its keys; a nested key
-  named under it is read. A field holding a list with an object in it is refused; a list of plain
-  values, and an empty list, are kept as JSON text.
+  named under it is read. A field holding a list is kept as its JSON text, whatever it holds, so a
+  list of records reaches json_to_rows even when records leave keys out (fields with fill_blank).
 - A field missing from a record is refused, naming the field, the record number and the keys the
   record has; a field present and null is a null, not a refusal.
 - column_types types a field by its name; one naming a column not in 'fields' is refused at load.
@@ -105,13 +105,23 @@ class TestListOfRecords:
         assert "found an object in field 'partner' of record 1 at records_at 'data'" in message
         assert "(keys: name, id)" in message and "such as partner.name" in message
 
-    def test_a_field_holding_a_list_of_objects_is_refused(self, tmp_path: Path) -> None:
-        message = refused(tmp_path, {"data": self.RECORDS}, records_at="data", fields=["lines"])
-        assert "found a list holding objects in field 'lines' of record 1 at records_at 'data'" in message
+    def test_a_field_holding_a_list_of_objects_is_kept_as_its_json_text(self, tmp_path: Path) -> None:
+        frame = rows(tmp_path, {"data": self.RECORDS}, records_at="data", fields=["invoice", "lines"])
+        assert frame.rows() == [("INV-1", '[{"n": 1}]'), ("INV-2", "[]")]
+        assert frame.schema["lines"] == pl.String
 
-    def test_a_list_of_objects_in_one_object_names_its_path_for_records_at(self, tmp_path: Path) -> None:
-        message = refused(tmp_path, {"card": REPORT}, records_at="card", fields=["result_metadata"])
-        assert "records_at: card.result_metadata" in message
+    def test_sparse_records_keep_their_lists_for_json_to_rows(self, tmp_path: Path) -> None:
+        # Records that leave keys out need fields and fill_blank; the list still reaches json_to_rows.
+        content = {"orders": [{"id": 1, "lines": [{"sku": "A"}]}, {"id": 2, "note": "x", "lines": []}, {"id": 3}]}
+        frame = rows(tmp_path, content, records_at="orders", fields=["id", "lines"], missing_columns="fill_blank")
+        assert frame.rows() == [(1, '[{"sku": "A"}]'), (2, "[]"), (3, None)]
+        out = run_tool(get_tool("json_to_rows"), Ports({"rows": frame}), {"column": "lines", "keep": ["id"]})
+        assert out["rows"].rows() == [(1, "A")]
+        assert out["no_items"]["id"].to_list() == [2, 3]
+
+    def test_a_list_of_objects_in_one_object_is_kept_as_text(self, tmp_path: Path) -> None:
+        frame = rows(tmp_path, {"card": REPORT}, records_at="card", fields=["result_metadata"])
+        assert frame.schema["result_metadata"] == pl.String
 
     def test_a_list_of_plain_values_and_an_empty_list_are_kept_as_text(self, tmp_path: Path) -> None:
         content = [{"tags": ["a", "b"]}, {"tags": []}, {"tags": None}]

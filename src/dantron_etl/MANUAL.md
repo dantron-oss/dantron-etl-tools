@@ -299,7 +299,8 @@ Capabilities that each replace a shape you would otherwise build badly:
   request's first answer and stops the run when they differ. `fields: [id, database_id]` reads only
   those keys of each record, in that order (dotted names reach into nested objects), so an answer
   that is one object holding lists of objects, such as a saved report's description, is one row; a
-  field missing from a record, or holding an object or a list of objects, is refused. When a page is
+  field missing from a record, or holding an object, is refused; a field holding a list is kept as its
+  JSON text, for json_to_rows to read. When a page is
   "the records after X", `paging: {after_param: after, after_from: seq, after_start: '0'}` sends the
   value the last record of each page holds, and refuses a value that does not move forward.
   `omit_when_blank: true` on a parameter leaves it out when its value is blank, so one file serves a
