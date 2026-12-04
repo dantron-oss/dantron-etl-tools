@@ -19,12 +19,16 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final
+from typing import Any
 
+from ..cli import COMMAND
+from ..config import ConfigField, validate_against_template
+from ..errors import ConfigError
 from ..focus import FocusSpec
 from ..loader import read_pipeline
 from ..paths import project_root
 from ..spec import Pipeline
+from ..storage import STORAGE_SCHEME, backend_for, supported_addresses
 from .actions import Action, parse_actions
 from .project_settings import (
     SETTINGS_FILE,
@@ -41,6 +45,7 @@ __all__ = [
     "DEFAULT_CHAIN_FOLDERS",
     "DEFAULT_PIPELINE_FOLDERS",
     "DEFAULT_RUNS_FOLDER",
+    "LOCAL_WORK_FOLDER",
     "PIPELINE_NAME",
     "RESERVED_NAMES",
     "ROWS_NOT_SAVED",
@@ -62,6 +67,10 @@ __all__ = [
 DEFAULT_PIPELINE_FOLDERS = ("pipelines",)
 DEFAULT_CHAIN_FOLDERS = ("chains",)
 DEFAULT_RUNS_FOLDER = "output_files/runs"
+#: The project's own folder for what stays on this computer when its runs are kept in storage: each
+#: run while it is saved and uploaded, a run whose upload failed, chain locks and the actions' records.
+LOCAL_WORK_FOLDER = "." + COMMAND.split("-")[0]
+RUNS_STORAGE = "runs_storage"
 PIPELINE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 #: Names the viewer uses for its own addresses, so a pipeline cannot have them.
@@ -77,7 +86,7 @@ ROWS_NOT_SAVED = (
     "Its steps, row counts and columns are."
 )
 TIME_ZONE = "time_zone"
-_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", SAVE_ROWS, TIME_ZONE, "pipelines", "actions")
+_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", RUNS_STORAGE, SAVE_ROWS, TIME_ZONE, "pipelines", "actions")
 _ENTRY_KEYS = ("rules", "rules_file", "rules_loader", "focus", SAVE_ROWS)
 _RULES_KEYS = ("rules", "rules_file", "rules_loader")
 _OLD_KEYS = ("rules", "focus")
@@ -124,6 +133,8 @@ class Project:
     root: Path
     settings_path: Path | None
     pipeline_folders: tuple[Path, ...]
+    #: The folder runs are saved in on this computer. When they are kept in storage, the project's own
+    #: work folder for what stays here: a run while it uploads, chain locks, the actions' records.
     runs_folder: Path
     pipelines: Mapping[str, PipelineEntry]
     problems: tuple[str, ...]
@@ -134,6 +145,10 @@ class Project:
     time_zone: str | None = None
     #: The project's own commands the viewer can start, by name. Each says why it cannot run, when it cannot.
     actions: Mapping[str, Action] = field(default_factory=lambda: MappingProxyType({}))
+    #: Where runs are kept in storage, such as 's3://bucket/etl-runs', or None when runs_folder is a folder.
+    runs_store: str | None = None
+    #: The settings that storage signs in with, such as {'aws_profile': 'reporting'}. Never a key.
+    runs_storage: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def find_project(start: Path | str) -> Project:
@@ -156,7 +171,8 @@ def load_project(root: Path) -> Project:
     chain_folders = tuple(
         root / folder for folder in _text_list(settings, "chain_folders", settings_path, DEFAULT_CHAIN_FOLDERS)
     )
-    runs = _runs_folder(_text(settings, "runs_folder", DEFAULT_RUNS_FOLDER, settings_path), settings_path)
+    runs, store = _runs_folder(_text(settings, "runs_folder", DEFAULT_RUNS_FOLDER, settings_path), settings_path)
+    storage = _runs_storage(settings.get(RUNS_STORAGE), store, settings_path)
     save_rows = _save_rows(settings.get(SAVE_ROWS, True), f"'{SAVE_ROWS}' in {settings_path}")
     time_zone = _time_zone(settings.get(TIME_ZONE), settings_path)
     configured = _configured_pipelines(settings, settings_path)
@@ -187,6 +203,8 @@ def load_project(root: Path) -> Project:
         chains=MappingProxyType(chains),
         time_zone=time_zone,
         actions=MappingProxyType(actions),
+        runs_store=store,
+        runs_storage=MappingProxyType(storage),
     )
 
 
@@ -338,22 +356,64 @@ def _text(settings: Mapping[str, Any], key: str, default: str, path: Path | None
     return value
 
 
-#: Text that starts like an address, such as 's3://bucket/runs' or 'https://host/runs'.
-_ADDRESS: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+://")
+#: Characters a storage address of runs may not hold: they would read as a pattern elsewhere.
+_WILDCARDS = "*?["
 
 
-def _runs_folder(value: str, path: Path | None) -> str:
-    """The runs folder as written, refused when it is an address rather than a folder.
+def _runs_folder(value: str, path: Path | None) -> tuple[str, str | None]:
+    """The runs folder on this computer, and the storage address runs are kept in, or None.
 
-    Joined to the project folder, 's3://bucket/runs' would quietly become a local folder named 's3:'.
+    An address such as 's3://bucket/etl-runs' is checked and kept without a '/' at the end. The folder
+    is then the project's own work folder. An address no backend serves is refused by name: joined to
+    the project folder, it would quietly become a local folder named 'gs:'.
+    Why: docs/design/run-storage.md#where-runs-are-kept
     """
-    if _ADDRESS.match(value):
+    found = STORAGE_SCHEME.match(value)
+    if found is None:
+        return value, None
+    scheme = found.group(1).lower()
+    examples = (
+        f"Write a folder in the project, such as '{DEFAULT_RUNS_FOLDER}', a full path, such as '/mnt/etl-runs' "
+        f"or a mounted drive, or an address in {supported_addresses()}, such as 's3://bucket/etl-runs'."
+    )
+    if backend_for(scheme) is None:
         raise ProjectError(
-            f"'runs_folder' in {path} is {value!r}, an address, not a folder. Runs are saved to a folder on "
-            f"this computer or on a mounted drive: write a folder in the project, such as "
-            f"'{DEFAULT_RUNS_FOLDER}', or a full path, such as '/mnt/etl-runs'."
+            f"'runs_folder' in {path} is {value!r}, an address in '{found.group(1)}://' storage, which runs cannot be "
+            f"kept in yet. {examples}"
         )
-    return value
+    rest = value[found.end():]
+    bucket, _, prefix = rest.partition("/")
+    if not bucket or any(mark in rest for mark in _WILDCARDS):
+        raise ProjectError(
+            f"'runs_folder' in {path} is {value!r}, which names no bucket after '{scheme}://', or holds a wildcard. "
+            f"Write it as '{scheme}://bucket' or '{scheme}://bucket/folder'."
+        )
+    folder = "/".join(part for part in prefix.split("/") if part)
+    return f"{LOCAL_WORK_FOLDER}/runs", f"{scheme}://{bucket}" + (f"/{folder}" if folder else "")
+
+
+def _runs_storage(value: Any, store: str | None, path: Path | None) -> dict[str, Any]:
+    """The sign-in settings for the storage runs are kept in, checked against what its backend takes."""
+    if value is None:
+        return {}
+    if store is None:
+        raise ProjectError(
+            f"'{RUNS_STORAGE}' in {path} is given, but 'runs_folder' is a folder, not an address in storage, so it "
+            f"would do nothing. Leave '{RUNS_STORAGE}' out, or write 'runs_folder' as an address, such as "
+            f"'s3://bucket/etl-runs'."
+        )
+    backend = backend_for(store.partition("://")[0])
+    assert backend is not None  # _runs_folder refused any other address
+    fields = dict(backend.settings(writes=True))
+    template = {RUNS_STORAGE: ConfigField(type="object", description="The sign-in settings of the runs' storage.", fields=fields)}
+    try:
+        if not isinstance(value, Mapping):
+            raise ConfigError(f"config field '{RUNS_STORAGE}' must be a mapping, such as 'aws_profile: reporting'")
+        validate_against_template(template, {RUNS_STORAGE: value})
+        backend.check_settings(f"'{RUNS_STORAGE}'", value, True)
+    except ConfigError as refusal:
+        raise ProjectError(f"'{RUNS_STORAGE}' in {path}: {refusal}") from refusal
+    return dict(value)
 
 
 def _save_rows(value: Any, where: str) -> bool:

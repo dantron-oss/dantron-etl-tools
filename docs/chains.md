@@ -326,6 +326,9 @@ The lock is a small file in `<runs folder>/<chain>.chain/`. If a run was killed 
 behind, the next run on the same computer sees that its process has gone, clears the lock and says
 so. A lock left from another computer is never cleared by itself: if that computer is gone, delete
 the file the refusal names. A run without `--write` changes nothing, so it takes no lock.
+When the project keeps its runs in storage, such as `s3://`, the lock stays on this computer, in
+`.dantron/runs/<chain>.chain/`, so it stops two runs on the same computer only. See
+[Where runs are kept](where-runs-are-kept.md#what-stays-on-this-computer).
 
 **When a pipeline fails**, every pipeline that waits for it, however far on, is not started. The
 pipelines that do not depend on it carry on, because their figures do not depend on the failure.

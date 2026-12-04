@@ -11,7 +11,7 @@ from typing import Any
 import polars as pl
 
 from ..focus import FocusSpec, RelatedKeyError
-from ..preview import PortStore, PreviewError, _inside
+from ..preview import PortStore, PreviewError
 from ..spec import PortRef
 
 
@@ -25,7 +25,7 @@ def _columns(store: PortStore, port: str) -> list[str]:
 def _texts(store: PortStore, port: str, match: dict[str, list[str]], wanted: str) -> list[str]:
     """Every distinct text of ``wanted`` at ``port`` on the rows ``match`` keeps, in order."""
     entry = store.ports()[port]
-    scan = pl.scan_parquet(_inside(store.directory, entry["file"]))
+    scan = pl.scan_parquet(store.file(entry["file"]))
     for name, values in match.items():
         scan = scan.filter(pl.col(name).cast(pl.String, strict=False).is_in(values))
     return (

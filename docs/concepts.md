@@ -116,7 +116,7 @@ column the viewer follows:
 
 ```yaml fragment
 pipeline_folders: [pipelines]
-runs_folder: output_files/runs
+runs_folder: output_files/runs  # or a full path, or s3://bucket/etl-runs
 time_zone: America/New_York     # the zone today() reads the date in
 pipelines:
   sales:
@@ -176,6 +176,10 @@ never runs anything.
 A run is saved in `output_files/runs/<pipeline>/`. A run that fails is saved beside the last good
 one, as `<pipeline>.failed/`, and the viewer shows the failing step and its error. The last good run
 is kept.
+
+`runs_folder` can also be a full path, such as a mounted drive, or an address in storage that lasts,
+such as `s3://bucket/etl-runs`, for runs made on a machine that goes away when it stops. The viewer
+then opens them from any computer. See [Where runs are kept](where-runs-are-kept.md).
 
 A saved run holds real rows, which can be personal or financial data. On Linux and macOS, each
 folder a run makes is readable by its owner only (`0700`), and so is each file in it (`0600`),
