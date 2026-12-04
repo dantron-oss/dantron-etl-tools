@@ -7,6 +7,65 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-04
+
+Writers now wait for a pipeline's checks, a timestamp's zone must match the database column it goes
+into, and get_api can page by the last record, carry on past failed requests, leave blank parameters
+out and ask again after a lost connection.
+
+### Added
+
+- **get_api pages by the last record.** `paging: {after_param: after, after_from: seq, after_start: '0'}`
+  asks for the records after the value the last record of each page holds, and stops at an empty page.
+  A value that does not move forward stops the run, so the paging cannot loop. `after_start` may come
+  from a rule, which makes a fetch incremental.
+- **get_api can carry on past a failed request.** With `requests_from`, `on_error: record` leaves a
+  request that gets an error status or no answer out of `rows`, whole, and puts it on a new `failures`
+  port (request, url, status, error) and in the manifest. A 403 is recorded, since it usually means
+  one item is closed to the caller. A 401, every request failing, or an answer that cannot be read
+  still stops the run.
+- **get_api can leave a blank parameter out.** `omit_when_blank: true` on `params[]` or
+  `requests_from.params[]` means a blank value is not sent at all, so one file serves a full fetch and
+  an incremental one. The manifest says what was left out.
+- **get_api can ask again after a lost connection.** `retry_on_connection_error: true` repeats a GET
+  whose connection was reset, refused or closed, under the same retries as a timeout. A name that does
+  not resolve is never asked again.
+- **`with_zone(moment, zone)` gives a timestamp with no zone its zone.** `with_zone([paid_at], 'UTC')`
+  reads each time as the clock time in that zone and gives the same moment with the zone attached. A
+  time the clocks skip or show twice stops the step. It undoes `local_time`.
+- **`run_started_utc()` gives the moment the run started, in UTC,** for comparing with timestamps from
+  the data such as `from_epoch()`. A freshness check no longer depends on the computer's time zone.
+  The clock is read once with its UTC offset, so the value is right even in the autumn hour that
+  repeats. The trace, `run.json` and a chain's saved run record it. `run_started()` is unchanged.
+- **`before_checks: true`** on a writer lets it run without waiting for the checks, for a file that
+  shows what a check found. It is refused on a step that does not write.
+
+### Changed
+
+- **A step that writes waits for the pipeline's checks.** Every `output` step now runs after every
+  `assert_rows` that no writer feeds, so a failing check stops the run before anything is written,
+  wherever the check sits in the file. Running only a writer with `until=` runs its checks too.
+  Figures and fingerprints do not change; only the run order does, and a writer no longer writes when
+  a check fails. The step panel and `dantron-etl run --write` list the checks each writer waits for.
+- **A timestamp's zone must match its Postgres column.** `write_table` and `publish_tables` now refuse a
+  timestamp with no zone for a `timestamp with time zone` column, because the database read it in the
+  login's own zone and could store it hours off. This can stop a publish that used to succeed, wrongly.
+  The fix is one formula step: `with_zone([col], 'UTC')`. A zoned timestamp for a plain `timestamp`
+  column is refused too; use `local_time([col], '<zone>')`.
+- **`publish_tables`' stamp is the right moment in a zoned column.** In a `timestamp with time zone`
+  column it is now the UTC moment, whatever the login's zone. In a plain column it is the UTC clock
+  time, as before.
+- **`load_pipeline(run_started=...)` takes a moment with its UTC offset,** such as
+  `datetime.now().astimezone().replace(microsecond=0)`. A moment with no offset still works for
+  `run_started()`; a flow that calls `run_started_utc()` is refused with one, naming the step.
+
+### Fixed
+
+- **Two timestamps on different clocks are refused by name in a comparison.** A timestamp with no zone
+  compared with one in a zone, or two in different zones, stopped the step with the engine's own error.
+  It is now refused before any row is read, naming `with_zone()` and `local_time()` as the fix.
+- **A saved run cut short with `until=` no longer lists steps it ran as held back.**
+
 ## [0.26.0] - 2026-12-03
 
 API answers saved as JSON can now be taken apart in a pipeline: a list held in a column becomes
@@ -1550,7 +1609,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.1...v0.26.0
 [0.25.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.1...v0.25.0
