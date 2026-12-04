@@ -7,6 +7,27 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-04
+
+A fetch's first run, with nothing saved yet, now finishes, and manifests from many runs stack into one
+table.
+
+### Added
+
+- **A first run reads no file instead of stopping.** `read_json` with `paths_from` and
+  `allow_empty: true` now gives an empty table, typed by `column_types`, when the port has no rows, such
+  as when nothing is saved yet. The step notes that it read no file, and the viewer shows "no files".
+  Without `allow_empty` it is refused as before, and the message says to set it.
+- **`read_json` takes `fields` with `key_column`.** It picks those keys from each inner object, after
+  the key column. With `missing_columns: fill_blank`, a missing key is null, so files whose objects
+  carry different keys read as one table.
+
+### Changed
+
+- **get_api's manifest entries all have the same keys.** A key that does not apply is null. Under
+  `on_error: record` every entry has `error`, so manifests from many runs stack with `read_json`.
+  Replay still reads manifests written before.
+
 ## [0.27.1] - 2026-12-04
 
 ### Added
@@ -1621,7 +1642,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.1...v0.26.0

@@ -724,8 +724,15 @@ class GetApi:
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
                 "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
-                "'sha256', 'rows' and 'page'; 'total' with total_at, 'after' with keyset paging, and "
-                "'params_left_out' when a parameter has omit_when_blank. landing.json beside it keeps the "
+                "'sha256', 'rows' and 'page'; 'total' with total_at, 'after' with keyset paging, "
+                "'params_left_out' when a parameter has omit_when_blank, 'headers_left_out' when a header has it, "
+                "and 'error' with on_error: record.",
+                "So the keys a manifest has depend on the step's settings. Within one manifest every entry has the "
+                "same keys, null where one does not apply: 'error' on a page that came back, 'bytes', 'sha256', "
+                "'rows' and 'page' on a failed request. read_json with paths_matching and key_column stacks the "
+                "manifests of one step's runs, failed requests or not. For manifests written with other settings, "
+                "or before 0.28.0, name the keys in read_json's 'fields' with missing_columns: fill_blank.",
+                "landing.json beside the manifest keeps the "
                 "method, format and records_at (and column_names_at, column_name_key and total_at when set), "
                 "and each request's name and the SHA-256 of its body.",
                 "The answers are written first, landing.json next and manifest.json last, only once every "
@@ -1595,7 +1602,7 @@ def _land(
         [(request.name, request.body) for request in requests],
         {name: config[name] for name in OPTIONAL_SETTINGS},
     )
-    land(_TOOL, config["land_to"], answers, names, settings, config, failures)
+    land(_TOOL, config["land_to"], answers, names, settings, config, failures, record_failures=config["on_error"] == _RECORD)
 
 
 # ---------------------------------------------------------------------------
