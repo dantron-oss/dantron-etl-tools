@@ -53,6 +53,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [Dates in SQLite](database.md#dates-in-sqlite)
 - [One type vocabulary for both engines](database.md#one-type-vocabulary-for-both-engines)
 - [Numbers into a numeric column](database.md#numbers-into-a-numeric-column)
+- [Timestamps and zones](database.md#timestamps-and-zones)
 - [Reading a table's rules](database.md#reading-a-tables-rules)
 - [One loader per driver](database.md#one-loader-per-driver)
 - [Postgres loading](database.md#postgres-loading)

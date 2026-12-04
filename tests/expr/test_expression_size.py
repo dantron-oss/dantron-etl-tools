@@ -1033,6 +1033,7 @@ class TestTheSizeGuard:
             "split_part": "split_part([s], '-', 2)", "starts_with": "starts_with([s], 'a')", "substr": "substr([s], 2, 3)",
             "today": "today()", "run_started": "run_started()", "trim": "trim([s])", "upper": "upper([s])", "uuid5": "uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', [s])",
             "year": "year([t])", "from_epoch": "from_epoch([i], 'ms')", "local_time": "local_time([t], 'America/New_York', 'UTC')",
+            "with_zone": "with_zone([t], 'America/New_York')",
         }
         operators = ["[a] * [b]", "[a] / [b]", "[a] + [b]", "[a] - [b]", "[a] < [b]", "[a] = [b]", "[a] in (1.5, 2.25)", "round([x] * [x], 2)", "mod([x], [x])"]
         assert set(samples) == set(FUNCTIONS), "add a sample for each function"

@@ -41,6 +41,7 @@ from ._table_load import (
     landing_frame,
     require_landable_columns,
     require_matching_table,
+    require_matching_zones,
     require_one_row_per_key,
     require_rows,
 )
@@ -71,10 +72,21 @@ class _Entry:
 
 @dataclass(frozen=True, slots=True)
 class _Stamp:
-    """The time this publish carries, and the column every table carries it in."""
+    """The time this publish carries, and the column every table carries it in.
+
+    `at` is the UTC wall-clock time with no zone. A table whose stamp column holds a zone is given the
+    same moment with its zone (see `for_column`).
+    """
 
     column: str
     at: datetime
+
+    def for_column(self, zoned: bool) -> datetime:
+        """The stamp as written into a column: a moment in UTC for a zoned column, else the UTC wall time.
+
+        Why: docs/design/database.md#timestamps-and-zones
+        """
+        return self.at.replace(tzinfo=UTC) if zoned else self.at
 
 
 class PublishTables:
@@ -194,7 +206,9 @@ class PublishTables:
                 "All the tables are saved together or none are. That is why this tool exists instead "
                 "of several write_table steps, which are one transaction each.",
                 "The stamp time is read once and written identically onto every table, so the tables "
-                "of one publish can be picked out together later. It is in UTC, without a zone.",
+                "of one publish can be picked out together later. It is the time in UTC: a timestamp "
+                "with time zone column gets that moment, a plain timestamp column the UTC clock time. "
+                "The receipt shows it in UTC, without a zone.",
                 "A merge entry must set 'when_incoming_is_null'. 'keep_published' writes "
                 "coalesce(incoming, published): a value overwrites, a gap is filled, and a null leaves "
                 "the published value standing.",
@@ -218,6 +232,11 @@ class PublishTables:
                 "it with cast_columns to Float64 first. A Float64 into a float column is written as it is.",
                 "SQLite has no exact type: a Decimal is sent as its digits, and SQLite stores them by "
                 "its own rule. A numeric(p,s) column is checked the same way on both.",
+                "On Postgres, a timestamp's zone must match its column. A timestamp with no zone into a "
+                "timestamp with time zone column is refused: the database would read it in the login's "
+                "own zone. Say the zone first with with_zone([col], 'UTC'). A zoned timestamp into a "
+                "plain timestamp column is refused too: store a wall-clock time with local_time([col], "
+                "'America/New_York'). SQLite has no zone types, so nothing changes there.",
                 "A port or table named by two entries is refused, and so is a 'stamp_column' named "
                 "like one of the tables.",
                 "A merge loads its rows into a temporary table named _etl_merge_staging first. A "
@@ -297,6 +316,9 @@ class PublishTables:
                     entry.qualified,
                     loader.numeric_declarations(connection, config["schema"], entry.table),
                 )
+                require_matching_zones(
+                    frame, loader.zone_columns(connection, config["schema"], entry.table), entry.qualified
+                )
                 if entry.mode == "merge":
                     require_one_row_per_key(frame, entry.key, entry.qualified)
 
@@ -320,8 +342,8 @@ class PublishTables:
 def _stamp_for(config: Mapping[str, Any]) -> _Stamp | None:
     """This publish's stamp, or None when no stamp column is named. Called once, from execute.
 
-    UTC without a zone: the column is a plain timestamp on both engines, and figures read later elsewhere
-    must still say when they were built.
+    Kept as UTC without a zone, which the receipt shows. Each table is given it as its stamp column
+    needs (see `_Stamp.for_column`), so the stored moment never depends on the login's time zone.
     """
     column = config["stamp_column"]
     if not column:
@@ -405,11 +427,16 @@ def _publish_one(
 ) -> None:
     """Load one table inside the publish's transaction, refused by name if the engine refuses it.
 
-    The stamp is added to the row tuples, not to the frame, which belongs to the caller.
+    The stamp is added to the row tuples, not to the frame, which belongs to the caller. A stamp column
+    that holds a zone is given the moment in UTC with its zone; any other, the UTC wall time.
     """
     columns = [*frame.columns, stamp.column] if stamp else list(frame.columns)
     landing = landing_frame(frame, loader.numeric_declarations(connection, schema, entry.table))
-    rows = [(*row, stamp.at) for row in landing.rows()] if stamp else landing.rows()
+    if stamp:
+        at = stamp.for_column(loader.zone_columns(connection, schema, entry.table).get(stamp.column, False))
+        rows = [(*row, at) for row in landing.rows()]
+    else:
+        rows = landing.rows()
 
     try:
         if entry.mode == "replace":
