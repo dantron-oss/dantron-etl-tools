@@ -351,7 +351,7 @@ computer.
 
 - Raise it, `max_parallel: 4`, when your pipelines are small.
 - Lower it to 1 when one of them is large.
-- Under Prefect it is not used: see below.
+- Under Prefect, the flow `dantron-etl prefect` writes takes it as its task runner's `max_workers`.
 
 Each pipeline runs in a process of its own, so the memory it held is given back when it ends. If the
 system stops one, that pipeline is reported as failed with a note about memory, and the others carry on.
@@ -401,76 +401,40 @@ and why the chain stopped when it stopped. It holds no rows.
 
 ## Running a chain under Prefect
 
-The library does not depend on Prefect. Copy this file into your project, next to
-`etl-project.yaml`, and change `CHAIN` to your chain's name. One flow runs the chain, and each
-pipeline is a task of its own.
+The library does not depend on Prefect. One command writes the flow and its deployment into your
+project:
 
-```python
-"""Run a chain under Prefect: one flow for the chain, one task for each pipeline."""
-
-from pathlib import Path
-from typing import Any
-
-from prefect import flow, get_run_logger, task
-from prefect.task_runners import ThreadPoolTaskRunner
-
-from dantron_etl.chains import load_chain, run_member
-
-ROOT = Path(__file__).resolve().parent  # the project folder
-CHAIN = "weekly_report"
-
-
-@task
-def run_pipeline(pipeline: str, parameters: dict[str, Any]) -> str:
-    record = run_member(ROOT, CHAIN, pipeline, parameters, logger=get_run_logger())
-    if record.outcome != "finished":
-        raise RuntimeError(f"{pipeline} {record.outcome}: {record.message}")
-    return record.outcome
-
-
-@flow(name=CHAIN, task_runner=ThreadPoolTaskRunner(max_workers=2))
-def run_chain(parameters: dict[str, Any] | None = None) -> list[Any]:
-    parameters = parameters or {}
-    plan = load_chain(ROOT, CHAIN, parameters)  # the whole check, before anything runs
-    started: dict[str, Any] = {}
-    for name in plan.order:
-        started[name] = run_pipeline.with_options(task_run_name=name).submit(
-            name, parameters, wait_for=[started[before] for before in plan.after(name)]
-        )
-    return list(started.values())
-
-
-if __name__ == "__main__":
-    run_chain()
+```bash
+dantron-etl prefect weekly_report --pool process
 ```
+
+It writes `weekly_report_flow.py` and `prefect.yaml`. One flow runs the chain, each pipeline is a
+task of its own, and each task posts a short report to Prefect with the line that opens its run in
+the viewer. [Running under Prefect](prefect.md) has the whole story, one section per place it can
+run.
 
 | in a chain | in Prefect |
 |---|---|
 | the chain | a flow |
 | a pipeline in it | a task run, named after the pipeline |
 | `after` | `wait_for` |
-| parameters | the flow's `parameters`, for example `{"week": "2026-W48"}` |
-| a failed pipeline | a failed task; the tasks waiting on it do not run (Prefect shows them as `NotReady`), the others carry on, and the flow ends as failed |
+| parameters | the flow's parameters, one per chain parameter, with the chain file's defaults |
+| a failed pipeline | a failed task, after it has posted its report; the tasks waiting on it do not run (Prefect shows them as `NotReady`), the others carry on, and the flow ends as failed |
 | each step's message | Prefect's run log |
-| `max_parallel` | the task runner's `max_workers` (2 above) |
+| `max_parallel` | the task runner's `max_workers` |
 
-This recipe was run under Prefect 3.9, with a chain that finished and with one where a pipeline failed.
-The flow reads the chain file each time it runs, so a change to the chain needs no change here.
-Each pipeline's run is saved in the project as usual, so the viewer shows it. Scheduling, retries
+The flow reads the chain file each time it runs, so a change to the chain needs no change to the
+flow. It reads the date today() gives and the moment run_started() gives once, and hands the same
+ones to every task, so a run across midnight still has one date. A chain with `from_pipelines`
+waits for the pipeline a value comes from, reads the value with `take_value`, and checks the chain
+again with it before the pipelines that use it start, as `run --write` does. Scheduling, retries
 and alerts are Prefect's: set them on the deployment. A retry of a pipeline that failed on its data
 will fail again.
 
-A chain with `from_pipelines` needs one more step under Prefect, because each task runs on its own:
-once the pipeline the value comes from has finished, read it with
-`take_value(ROOT, plan.chain.from_pipelines["as_at"])`, check the chain again with
-`load_chain(ROOT, CHAIN, {**parameters, "as_at": value})`, and pass that value to the tasks that use
-it. `run_member` refuses a task that uses the value without it, and never reads the file itself.
-
-A chain whose pipelines or derived values call `today()` or `run_started()` should read the date and
-the moment once in the flow, and pass them to every task: `run_member(..., as_of=day,
-run_started=moment)`, with `moment = datetime.now().astimezone().replace(microsecond=0)`. The offset
-lets `run_started_utc()` give the same moment in UTC; a moment with no offset is refused by a
-pipeline that calls it. Left out, each task reads its own clock, and two tasks can disagree.
+Writing the flow by hand instead: each task calls `run_member(ROOT, CHAIN, pipeline, parameters,
+logger=get_run_logger(), as_of=day, run_started=moment)`, after `load_chain` has checked the whole
+chain once in the flow. `run_member` refuses a task that uses a value from a pipeline without it,
+and never reads the file itself.
 
 ## From Python
 

@@ -25,9 +25,11 @@ from typing import Any
 
 from ..expr import moment_now, utc_instant, wall_time
 from ..loader import AS_OF_RULE
+from ..spec import Pipeline
 from ..trace import StepEvent
 from ..viewer.project import (
     SETTINGS_FILE,
+    PipelineEntry,
     Project,
     ProjectError,
     combine_rules,
@@ -49,7 +51,9 @@ __all__ = [
     "CHAIN_RUNS_SUFFIX",
     "ChainRun",
     "MemberResult",
+    "MemberRun",
     "chain_runs",
+    "prepare_member",
     "run_chain",
     "run_member",
 ]
@@ -453,6 +457,46 @@ def run_member(
     """
     from ..runner import logging_sink
 
+    prepared = prepare_member(where, chain, pipeline, parameters, as_of=as_of, run_started=run_started)
+    return prepared.run(logging_sink(logger) if logger is not None else None)
+
+
+@dataclass(frozen=True)
+class MemberRun:
+    """One pipeline of a chain, checked and loaded with the chain's values, ready to run for real."""
+
+    project: Project
+    entry: PipelineEntry
+    #: The pipeline as loaded with the chain's values: what its writers will write is read from it.
+    spec: Pipeline
+    chain: str
+    given: Mapping[str, Any]
+    as_of: date | None
+    as_of_zone: str | None
+    run_started: datetime
+
+    def run(self, sink: Callable[[StepEvent], None] | None = None) -> RunRecord:
+        """Run the pipeline for real and save the run, as :func:`run_member` does. ``sink`` sees each step's event."""
+        return execute(
+            self.project, self.entry, "real", sink=sink, confirm_digest=writes_digest(writes(self.spec, self.project.root)),
+            given=self.given, chain=self.chain, as_of=self.as_of, as_of_zone=self.as_of_zone, run_started=self.run_started,
+        )
+
+
+def prepare_member(
+    where: Project | Path | str,
+    chain: str,
+    pipeline: str,
+    parameters: Mapping[str, Any] | None = None,
+    *,
+    as_of: date | None = None,
+    run_started: datetime | None = None,
+) -> MemberRun:
+    """Check one pipeline of a chain and load it with the chain's values, without running it.
+
+    The same checks and refusals as :func:`run_member`, which is this followed by :meth:`MemberRun.run`.
+    For a scheduler that wants the loaded pipeline too, for example to say what each writer wrote.
+    """
     project = open_project(where)
     if chain not in project.chains:
         raise ChainError(f"There is no chain {chain!r} in the project at {project.root}.")
@@ -483,8 +527,6 @@ def run_member(
             )
     given = {key: value for key, value in values.every().items() if key in entry.rules_needed}
     spec = read_entry(project, entry, combine_rules(entry, own_rules(project, entry), given))
-    digest = writes_digest(writes(spec, project.root))
-    sink = logging_sink(logger) if logger is not None else None
     dated = [f"{pipeline} calls today() at step {step}" for step in spec.today_steps()[:1]]
     dated += [
         f"The derived value {name}, {chain_file.derived[name].expression}, calls today()"
@@ -495,10 +537,7 @@ def run_member(
     ]
     if dated and day is not None and values.parameters.get(AS_OF_RULE) is not None:
         _same_date(day, values.parameters[AS_OF_RULE], dated[0])
-    return execute(
-        project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day,
-        as_of_zone=zone, run_started=moment,
-    )
+    return MemberRun(project, entry, spec, chain, given, day, zone, moment)
 
 
 # ---------------------------------------------------------------------------

@@ -166,7 +166,7 @@ CHAIN_MEANINGS: dict[str, dict[str, str]] = {
 
 # The order commands appear in on the command page: the order a newcomer meets them.
 COMMANDS = (
-    "new", "init", "view", "run", "check", "chain", "chain suggest", "tools", "help", "functions", "catalog", "migrate",
+    "new", "init", "view", "run", "check", "chain", "chain suggest", "prefect", "tools", "help", "functions", "catalog", "migrate",
     "repair-pivots",
 )
 HELP_WIDTH = "100"
