@@ -16,7 +16,8 @@ The rules pinned here, each with its mirror:
 - With allow_empty, every field must be in column_types (refused at load otherwise), and an empty
   list of records gives exactly the fields as columns, in their order, with the declared types.
 - Refused at load: an empty 'fields', a blank entry, a name given twice, 'fields' with
-  column_names_at, and 'fields' with key_column.
+  column_names_at, and 'fields' naming the key_column. 'fields' with key_column is read (the rules for
+  that pair are in test_read_json_keyed_fields.py).
 - Each file a pattern matches is read by the same fields.
 """
 
@@ -197,9 +198,12 @@ class TestSettings:
         )
         assert "takes 'fields' or 'column_names_at', not both" in message
 
-    def test_fields_with_key_column_is_refused(self, tmp_path: Path) -> None:
-        message = refused(tmp_path, {"a.csv": {"rows": 1}}, key_column="file", fields=["rows"])
-        assert "takes 'key_column' or 'fields', not both" in message
+    def test_fields_naming_the_key_column_is_refused(self, tmp_path: Path) -> None:
+        message = refused(tmp_path, {"a.csv": {"rows": 1}}, key_column="file", fields=["rows", "file"])
+        assert "config field 'fields' names 'file', which config field 'key_column' also names" in message
+
+    def test_the_mirror_fields_with_another_key_column_is_read(self, tmp_path: Path) -> None:
+        assert rows(tmp_path, {"a.csv": {"rows": 1}}, key_column="file", fields=["rows"]).rows() == [("a.csv", 1)]
 
     def test_each_file_a_pattern_matches_is_read_by_the_same_fields(self, tmp_path: Path) -> None:
         (tmp_path / "card_a.json").write_bytes(json.dumps(REPORT).encode())

@@ -204,7 +204,7 @@ Work happens on a `feature/<name>` branch and merges into `develop`.
 Work merges into `develop`. `main` holds the latest released version and moves only when a version
 is released. Each release is also a tag on `main`, named `v` and the version, such as `v0.2.0`, and
 pushing the tag publishes that version to [PyPI](https://pypi.org/project/dantron-etl-tools/), where
-projects install it from (`uv add dantron-etl-tools==0.27.1`). The code under a tag never changes
+projects install it from (`uv add dantron-etl-tools==0.28.0`). The code under a tag never changes
 once it is pushed, and a version on PyPI can never be replaced: a fix goes out as a new version.
 
 1. Merge everything for the release into `develop`, and check the suite passes.
