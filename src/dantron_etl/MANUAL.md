@@ -299,8 +299,14 @@ Capabilities that each replace a shape you would otherwise build badly:
   request's first answer and stops the run when they differ. `fields: [id, database_id]` reads only
   those keys of each record, in that order (dotted names reach into nested objects), so an answer
   that is one object holding lists of objects, such as a saved report's description, is one row; a
-  field missing from a record, or holding an object or a list of objects, is refused. Not a script
-  that downloads a file for `read_csv`, whose request no step records.
+  field missing from a record, or holding an object or a list of objects, is refused. When a page is
+  "the records after X", `paging: {after_param: after, after_from: seq, after_start: '0'}` sends the
+  value the last record of each page holds, and refuses a value that does not move forward.
+  `omit_when_blank: true` on a parameter leaves it out when its value is blank, so one file serves a
+  full fetch and an incremental one. With a plan, `on_error: record` leaves a request that fails out
+  of `rows` and puts it on the `failures` port, one row each; a 401, or every request failing,
+  still stops the run. `retry_on_connection_error: true` asks a GET again after a lost connection.
+  Not a script that downloads a file for `read_csv`, whose request no step records.
 - **A file a run uses, kept as it came** (a rates sheet someone sent, a file from an inbox) —
   `land_files`, fed the rows of `list_files`. Each file is copied byte for byte into `folder`, with
   the manifest get_api's `land_to` writes, so `read_json` with `key_column: file` reads either one.
