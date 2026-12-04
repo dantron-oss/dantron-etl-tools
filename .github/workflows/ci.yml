@@ -63,8 +63,8 @@ jobs:
       # A service container cannot be given a command, so the two emulators are started here.
       - name: Start the Google Cloud Storage and Azure emulators
         run: |
-          docker run -d --name gcs -p 4443:4443 fsouza/fake-gcs-server -scheme http -port 4443 -public-host localhost:4443 -backend memory
-          docker run -d --name azurite -p 10010:10000 -e AZURITE_ACCOUNTS="etltest:ZXRsdGVzdGtleQ==" mcr.microsoft.com/azure-storage/azurite azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --inMemoryPersistence --skipApiVersionCheck --loose
+          docker run -d --name gcs -p 4443:4443 fsouza/fake-gcs-server:1.56.1 -scheme http -port 4443 -public-host localhost:4443 -backend memory
+          docker run -d --name azurite -p 10010:10000 -e AZURITE_ACCOUNTS="etltest:ZXRsdGVzdGtleQ==" mcr.microsoft.com/azure-storage/azurite:3.38.0 azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --inMemoryPersistence --skipApiVersionCheck --loose
           for attempt in $(seq 1 60); do
             curl -sf http://localhost:4443/storage/v1/b > /dev/null && (echo > /dev/tcp/127.0.0.1/10010) 2> /dev/null && exit 0
             sleep 1

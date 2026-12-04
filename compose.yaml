@@ -46,14 +46,14 @@ services:
 
   # fake-gcs-server answers as Google Cloud Storage does. Its objects are kept in memory.
   gcs:
-    image: fsouza/fake-gcs-server
+    image: fsouza/fake-gcs-server:1.56.1
     command: ["-scheme", "http", "-port", "4443", "-public-host", "localhost:4443", "-backend", "memory"]
     ports:
       - "4443:4443"
 
   # Azurite answers as Azure Blob Storage does, for one account of its own. Its blobs are kept in memory.
   azurite:
-    image: mcr.microsoft.com/azure-storage/azurite
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
     command: ["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--inMemoryPersistence", "--skipApiVersionCheck", "--loose"]
     environment:
       AZURITE_ACCOUNTS: "etltest:ZXRsdGVzdGtleQ=="
