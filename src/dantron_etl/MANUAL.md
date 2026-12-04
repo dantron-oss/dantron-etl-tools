@@ -303,7 +303,7 @@ Capabilities that each replace a shape you would otherwise build badly:
   JSON text, for json_to_rows to read. When a page is
   "the records after X", `paging: {after_param: after, after_from: seq, after_start: '0'}` sends the
   value the last record of each page holds, and refuses a value that does not move forward.
-  `omit_when_blank: true` on a parameter leaves it out when its value is blank, so one file serves a
+  `omit_when_blank: true` on a parameter or a header leaves it out when its value is blank, so one file serves a
   full fetch and an incremental one. With a plan, `on_error: record` leaves a request that fails out
   of `rows` and puts it on the `failures` port, one row each; a 401, or every request failing,
   still stops the run. `retry_on_connection_error: true` asks a GET again after a lost connection.
