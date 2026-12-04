@@ -4,13 +4,13 @@
 
 *input tool.* Read records from a web API that answers in JSON or CSV, following its pages, into a table.
 
-Use get_api to start a flow from a web API that answers in JSON or CSV. Each request is a GET, or with method: post, a POST of JSON to an address that answers a query. 'records_at' says where the list of records sits in each JSON answer. Each record becomes a row and each key a column; a nested object's keys become columns named with dots, such as 'rate.v'. With 'paging', every page is read and the rows are stacked in page order. 'requests_from' makes one request per row of a plan table. 'land_to' saves every answer as it came, and 'replay_from' reads them back later without calling the web API. The rows go to `rows`.
+Use get_api to start a flow from a web API that answers in JSON or CSV. Each request is a GET, or with method: post, a POST of JSON to an address that answers a query. 'records_at' says where the list of records sits in each JSON answer. Each record becomes a row and each key a column; a nested object's keys become columns named with dots, such as 'rate.v'. With 'paging', every page is read and the rows are stacked in page order. 'requests_from' makes one request per row of a plan table. 'land_to' saves every answer as it came, and 'replay_from' reads them back later without calling the web API. The rows go to `rows`. With on_error: record, a planned request that fails goes to `failures` instead of stopping the run.
 
 ## Ports
 
 - **Reads:** nothing
   (a step reads the ports its own settings name; these are the example's)
-- **Gives:** `rows`
+- **Gives:** `rows`, `failures`
 
 ## Settings
 
@@ -22,6 +22,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `params` | array | optional |  | Query parameters added to the address, each a name and a value. |
 | `params[].name` | string | required |  | The name. |
 | `params[].value` | string | required |  | The value, as text. |
+| `params[].omit_when_blank` | boolean | optional |  | true: a blank value, empty or only spaces, means the parameter is not sent at all. Left out, a blank value is sent as it is. |
 | `headers` | array | optional |  | Plain headers to send, each a name and a value. Never a credential. |
 | `headers[].name` | string | required |  | The name. |
 | `headers[].value` | string | required |  | The value, as text. |
@@ -53,10 +54,15 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `paging.offset_param` | string | optional |  | The query parameter that says how many records to skip, such as 'offset'. |
 | `paging.limit_param` | string | optional |  | The query parameter that says how many records a page holds, such as 'limit'. |
 | `paging.limit` | integer | optional |  | How many records to ask for on each page. |
+| `paging.after_param` | string | optional |  | The query parameter that asks for the records after a value, such as 'after'. Each next page sends the value the last record of the page before holds at 'after_from'. |
+| `paging.after_from` | string | optional |  | With 'after_param': the key of each record holding the value the next page starts after, such as 'seq', with dots for a nested key. |
+| `paging.after_start` | string | optional |  | With 'after_param': the value sent with the first request, as text, such as '0'. Left out, the first request is sent without the parameter. |
 | `max_pages` | integer | default `1000` |  | The most pages one run asks for. Needing more stops the run; it never cuts short. |
 | `timeout` | number | default `30` |  | How many seconds to wait for each answer. |
 | `retries` | integer | default `3` |  | How many times to ask again after 'too many requests' (429) or a server failure (500, 502, 503, 504). |
 | `retry_on_timeout` | boolean | default `false` |  | Ask again, under 'retries', when an answer does not come within 'timeout'. |
+| `retry_on_connection_error` | boolean | default `false` |  | With method get: ask again, under 'retries', when the connection is lost: reset, refused, or closed with no answer. A name that does not resolve is never asked again. |
+| `on_error` | string | default `stop` | `stop`, `record` | With 'requests_from': what a failed request does. 'stop' (left out) stops the run. 'record' leaves it out of `rows` and records it on `failures`. |
 | `max_wait` | number | default `60` |  | The longest wait in seconds before asking again. A server asking for longer stops the run. |
 | `column_types` | array | optional |  | Columns whose worked-out type is wrong, with the type they should be. |
 | `column_types[].column` | string | required |  | The column name, with dots for a nested key, such as 'rate.v'. |
@@ -77,6 +83,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `requests_from.params` | array | optional |  | Query parameters taken from the plan, each a name and the text column holding its value. They are added after 'params'. |
 | `requests_from.params[].name` | string | required |  | The parameter's name. |
 | `requests_from.params[].column` | string | required |  | The text column holding its value. |
+| `requests_from.params[].omit_when_blank` | boolean | optional |  | true: a request whose value is blank, null, empty or only spaces, does not send the parameter at all. Left out, a null or empty value is refused. |
 | `requests_from.body_column` | string | optional |  | With method post: a text column holding each request's JSON body. |
 | `requests_from.land_name_column` | string | optional |  | With 'land_to': a text column naming each request's landed file, such as 'card_4820.csv'. |
 | `request_column` | string | optional |  | With 'requests_from': the column, added after the others, naming the request each row came from. |
@@ -96,7 +103,7 @@ More on some settings:
 - `url`: For example 'https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json'. It may hold ${rules.*} like any setting.
 - `url_from`: For example 'RATES_API_URL', set to 'https://www.bankofcanada.ca/valet'.
 - `url_path`: For example 'observations/FXUSDCAD,FXEURCAD/json'. No '?': use 'params'.
-- `params`: For example [{name: start_date, value: '2026-01-01'}]. Quote a date or a number, so YAML keeps it as text.
+- `params`: For example [{name: start_date, value: '2026-01-01'}]. Quote a date or a number, so YAML keeps it as text. Add omit_when_blank: true to leave one out when its value is blank, such as [{name: from_date, value: '${rules.from_date}', omit_when_blank: true}].
 - `headers`: For example [{name: Accept-Language, value: en}].
 - `header_from`: For example [{name: X-Api-Key, env: PARTNER_A_API_KEY}].
 - `auth`: For example {kind: bearer, token_from: API_TOKEN}.
@@ -105,14 +112,16 @@ More on some settings:
 - `column_name_key`: For example 'name', for cols holding [{"name": "region"}, {"name": "amount"}]. Required when the names are objects; refused when they are text.
 - `fields`: For example [id, database_id], to read {"id": 7, "database_id": 2, "parameters": []} as one row with those two columns.
 - `total_at`: For example '@odata.count', for {"@odata.count": 2, "value": [...]} asked with $count=true.
-- `paging`: For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.
+- `paging`: For example {page_param: page, start: 1}, {next_link: '@odata.nextLink'}, or {after_param: after, after_from: seq, after_start: '${rules.last_seq}'}.
 - `column_types`: For example [{column: d, type: Date}, {column: FXUSDCAD.v, type: Decimal, places: 4}].
 - `body`: For example '{"parameters": [{"type": "date", "value": "${rules.period}"}]}'.
 - `body_from`: For example {port: query, column: body}, the body built by a formula.
-- `requests_from`: For example {port: windows, name_column: window, params: [{name: start, column: start}, {name: end, column: end}], land_name_column: file}.
+- `requests_from`: For example {port: windows, name_column: window, params: [{name: start, column: start}, {name: end, column: end, omit_when_blank: true}], land_name_column: file}.
 - `request_column`: For example 'window'.
 - `max_rows`: For example 1048575.
 - `retry_on_timeout`: For example true, for an API that is sometimes slow to answer. A sending tool has no such setting: a send that timed out may still have arrived.
+- `retry_on_connection_error`: For example true, for a long fetch where one dropped connection at page 4,210 should not lose the whole step.
+- `on_error`: Use 'record' when some planned requests are expected to fail, such as an account that is no longer there, and check `failures` after, for example with assert_rows.
 - `land_to`: For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.
 - `land_name`: For example 'rates.json'.
 - `make_folders`: Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on a period's first run.
@@ -124,11 +133,14 @@ More on some settings:
 ## Notes
 
 - Give the address in 'url', or name an environment variable holding its start in 'url_from' and the rest in 'url_path', so one file works against a test service and a live one. 'params' adds query parameters.
+- omit_when_blank: true on a parameter in 'params' or in requests_from.params leaves it out of the address when its value is blank: empty, only spaces, or, for a plan column, null. So one file serves a full fetch, with from_date blank, and a later one, with from_date '2026-11-01'. A value that is not blank is sent exactly as before. Without it, a blank value in 'params' is sent as it is, and one in the plan is refused, as before. With land_to, each manifest entry lists the parameters its request left out, as 'params_left_out'.
 - Only https:// is used, so nothing travels unencrypted. Plain http:// is refused, except to this computer (localhost). An address holding a user name or password is refused.
 - A credential is never written in the pipeline file. 'auth' names environment variables: {kind: bearer, token_from: API_TOKEN} sends that token; {kind: basic, username_from, password_from} sends a user name and password; {kind: oauth2_client_credentials, token_url, client_id_from, client_secret_from, scope} first asks token_url for a token by a POST, and then sends it. 'header_from' sends any other secret header, such as an API key. A variable that is not set, or is empty, stops the run, naming it.
 - A secret value never appears in a message. A setting that should name a variable but holds something else is refused without repeating it. A name with ':' in it is kept for other stores later; only environment variables are supported yet.
 - A redirect is followed only to the same host. One to another host is refused, so a credential is never handed to a place the file does not name.
 - Paging: {next_link: links.next} follows the address each answer gives; {link_header: true} follows the Link header's next page; {cursor_param, cursor_at} sends back the cursor each answer gives. These stop when the answer gives no next page. {page_param: page, start: 1} counts pages, and {offset_param, limit_param, limit} steps by 'limit'; these stop at the first page with no records.
+- Keyset paging: {after_param: after, after_from: seq, after_start: '0'} asks for the records after a value. Each next page sends the value the last record of the page before holds at 'after_from', as the answer wrote it, before any type is applied. Use it when a page is 'the records after X': offset_param counts records, and drifts when the numbers jump or records are added. 'after_start' is sent with the first request and may hold ${rules.*}, so a run can start after the last value a run before read; left out, the first request goes without the parameter. It stops at the first page with no records.
+- Keyset paging refuses a last record without the 'after_from' key, or holding null, blank text, a list or an object there, naming the page, its address and the value. It also refuses a value that does not move forward: when it and the value sent before are both whole numbers (JSON numbers, or text of digits only), it must be greater; any other value must differ from every value sent before. So it can never ask for the same page twice. With land_to, each manifest entry records the value its page sent, as 'after'.
 - 'max_pages' (1,000 unless set) is the most requests one run makes, the empty page that ends the paging included. Needing more stops the run; the rows are never cut short.
 - A path such as 'data.items' steps into each key in turn. A key that holds dots itself, such as '@odata.nextLink', is read whole when the object has it.
 - An answer that is one object, such as {"status": "ok", "count": 3}, is one record, one row, at 'records_at' or as the whole answer, by read_json's rule. An object whose values are all objects is refused, and so is an empty one. So is an object holding a list, at any depth, that is empty or holds objects, such as {"count": 0, "items": []}: the refusal names its path for 'records_at'. A list of plain values does not stop one record.
@@ -141,19 +153,23 @@ More on some settings:
 - No records at all is refused, because it usually means a wrong address or filter. When none is a correct answer, set allow_empty: true and list every column in 'column_types', so the empty table still has its columns.
 - Each answer is waited for up to 'timeout' seconds. 'too many requests' (429) and a server failure (500, 502, 503, 504) are asked again up to 'retries' times, waiting as long as the Retry-After header says, or 1, 2, 4 seconds without it. A wait longer than 'max_wait' stops the run.
 - A request that times out stops the run at once. With retry_on_timeout: true it is asked again too, under the same 'retries' and waits, for every request the step makes, a POST that reads included. When the retries run out, the refusal says how many times it timed out.
+- A lost connection stops the run at once too: reset, aborted, refused, a broken pipe, or the server closing without an answer. With retry_on_connection_error: true it is asked again under the same 'retries' and waits, and the refusal when they run out says how many tries lost the connection. A name that does not resolve is never asked again: it is a wrong address. It is refused with method: post, because a POST whose connection was lost may already have been acted on.
 - Any other HTTP error, or an answer that is not JSON, stops the run, naming the status, the address with its query values hidden, and the start of the answer.
 - The saved run records each page: its address, its records and the SHA-256 of the answer, so it says exactly what the figures came from.
 - method: post sends a POST to an address that answers a query, such as a saved report's '/api/card/4820/query/json'. It is still reading. 'body' gives the JSON to send, as text, and may hold ${rules.*}; 'body_from' takes it from a port holding exactly one row. The body must be valid JSON, or the step is refused before anything is sent. It goes with 'Content-Type: application/json'. Without a body, an empty POST is sent.
 - A POST is never followed to another address: a redirect would send it again as a GET without its body, so it is refused. Paging by page_param, offset_param or cursor_param works with a POST, sending the same body each time; next_link and link_header are refused with it.
 - format: csv reads each answer by read_csv's rules, with a comma, UTF-8 and a header line: types worked out from the whole answer, 'column_types' to correct them, a line with the wrong number of fields refused. 'records_at', next_link and cursor paging read JSON and are refused with it. An empty answer is refused, as an empty file is. Pages must have the same columns, and are stacked as read_csv stacks files.
 - requests_from: {port, name_column} makes one request per row of the plan on that port, one after another in the plan's order, each with its own paging. 'url_path_column' adds the rest of the address, 'params' adds query parameters as [{name, column}], 'body_column' gives each POST its body and 'land_name_column' each landed file's name. Every column named must be text: make dates text with a formula. The rows are stacked in plan order, and 'request_column' names the request each came from, taken from 'name_column'.
-- A plan with no rows is refused unless allow_empty: true. A request name that is blank or repeated, a blank value, and a body that is not JSON are refused, naming the request, before any request is sent.
+- on_error: record, with requests_from, carries on past a planned request that fails: one that gets an error status after its retries, or no answer, a timeout or a lost connection, after its retries. The request is left out whole, every page of it, and becomes one row on `failures`: 'request' (its name), 'url' (query values hidden; with url_from the variable's name stands for its value, as '${LEDGER_API_URL}/balances?account=...'), 'status' (null when no answer came) and 'error' (what went wrong, with the start of the answer). `rows` and the landed files hold the requests that worked, and a note says how many failed. `failures` always has its columns; under on_error: stop, the default, it has no rows.
+- Even under on_error: record, the run stops on a 401, because the step's own credentials were refused. A 403 is recorded: on one request it usually means that one thing is restricted, not that the credentials are wrong, and credentials with no access at all fail every request, which stops the run. It also stops when every planned request fails, saying how many and showing the first; when an answer comes with a success status but cannot be read, such as text that is not JSON or a missing records_at; and on the checks of a request's rows, max_rows and total_at. Without requests_from, record is refused: with one request it would only hide the failure.
+- With land_to and on_error: record, the manifest lists each failed request as 'failed: <request name>', with its 'request', 'source' (the address as 'url' shows it), 'status' and 'error', and no file. replay_from gives `failures` again from it. A landing that lists failures is refused for replay under on_error: stop.
+- A plan with no rows is refused unless allow_empty: true. A request name that is blank or repeated, a blank value (unless its parameter has omit_when_blank), and a body that is not JSON are refused, naming the request, before any request is sent.
 - max_rows refuses a request whose pages together give that many rows or more, naming it. An export that stops at a cap, such as 1,048,575 rows, then stops the run instead of looking complete.
 - land_to: <folder> saves every answer byte for byte, as 'page-0001.json', 'page-0002.json' and so on, or as 'land_name' (one request) or 'land_name_column' (a plan) name it. With paging, a named request's first page takes the name and each later page adds its number before the ending: 'card_4820.csv', 'card_4820.p0002.csv'. A name must be a safe file name ending in .json or .csv as 'format' says; two requests naming one file are refused before any request.
 - The 'land_to' folder is made when the folder it goes in exists. With make_folders: true, every missing folder above it is made too, once every answer has come back, just before the first is saved.
 - permissions: owner_only lets only the account that ran the flow open the file, from the moment it is made. Every folder the step makes, with make_folders too, is the owner's alone as well; a folder already there keeps its permissions. It is refused on Windows, which has no such setting; run the flow on Linux or macOS.
 - permissions: owner_only is used only with 'land_to'. Every folder the step makes is the owner's alone too, the ones make_folders makes above it included. A folder already there keeps its permissions; the landed answers, landing.json and the manifest are the owner's alone either way. It is refused with an 's3://' land_to, where the bucket's policy decides.
-- manifest.json lists each landed file under its name, so read_json with key_column: file reads it as a table: 'request' (its name, or null for one request), 'source' (the method's address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', 'sha256', 'rows' and 'page', and 'total' with total_at. landing.json beside it keeps the method, format and records_at (and column_names_at, column_name_key and total_at when set), and each request's name and the SHA-256 of its body.
+- manifest.json lists each landed file under its name, so read_json with key_column: file reads it as a table: 'request' (its name, or null for one request), 'source' (the method's address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', 'sha256', 'rows' and 'page'; 'total' with total_at, 'after' with keyset paging, and 'params_left_out' when a parameter has omit_when_blank. landing.json beside it keeps the method, format and records_at (and column_names_at, column_name_key and total_at when set), and each request's name and the SHA-256 of its body.
 - The answers are written first, landing.json next and manifest.json last, only once every answer has been read and turned into rows. A run that fails leaves no manifest, so it can never be replayed by mistake. A folder already holding a manifest is refused unless overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an answer that holds a secret value itself is refused, not saved. The folder is made if its parent exists.
 - A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and set overwrite: true while trying a flow out, or a later run is refused for the manifest the preview left.
 - replay_from: <folder> reads the answers landed there instead of calling the web API: no request is made and no credential or address variable is read. Each file is checked against the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built exactly as the live call built them, by the step's records_at, format, column_types and max_rows.
@@ -190,6 +206,11 @@ config:
 Rows in:
 
 Rows out:
+
+`failures` (no rows)
+
+| request | url | status | error |
+|---|---|---|---|
 
 `rows`
 
@@ -228,6 +249,11 @@ config:
 Rows in:
 
 Rows out:
+
+`failures` (no rows)
+
+| request | url | status | error |
+|---|---|---|---|
 
 `rows`
 
@@ -278,6 +304,11 @@ Rows in:
 
 Rows out:
 
+`failures` (no rows)
+
+| request | url | status | error |
+|---|---|---|---|
+
 `rows`
 
 | d | FXUSDCAD.v | week |
@@ -309,6 +340,11 @@ config:
 Rows in:
 
 Rows out:
+
+`failures` (no rows)
+
+| request | url | status | error |
+|---|---|---|---|
 
 `rows`
 
@@ -342,6 +378,11 @@ Rows in:
 
 Rows out:
 
+`failures` (no rows)
+
+| request | url | status | error |
+|---|---|---|---|
+
 `rows`
 
 | region | amount |
@@ -350,6 +391,93 @@ Rows out:
 | South | 100.10 |
 
 The service gives each row as a list of values and the column names once, under 'data.cols', each in an object's 'name'. Each list becomes a row in the names' order. 'row_count' says the source has 2 rows, and 2 were read; any other number would stop the run.
+
+## Example 6
+
+page by the last record's number
+
+```yaml fragment
+tool: get_api
+config:
+  url_from: LEDGER_API_URL
+  url_path: entries
+  records_at: entries
+  paging:
+    after_param: after
+    after_from: seq
+    after_start: '0'
+  column_types:
+  - column: amount
+    type: Decimal
+    places: 2
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| seq | account | amount |
+|---|---|---|
+| 1 | 4000 | 1234.56 |
+| 2 | 1000 | 100.10 |
+| 7 | 4000 | 25.00 |
+
+`failures` (no rows)
+
+| request | url | status | error |
+|---|---|---|---|
+
+The service gives the entries after a number. The first request sends after=0. The last entry of that page has seq 2, so the next sends after=2, and the one after that after=7, which has no entries, so the paging stops. seq jumps from 2 to 7, and nothing is skipped or read twice, as counting by an offset could.
+
+## Example 7
+
+one request per account, a failed one recorded
+
+```yaml fragment
+tool: get_api
+config:
+  url_from: LEDGER_API_URL
+  url_path: balances
+  requests_from:
+    port: accounts
+    name_column: account
+    params:
+    - name: account
+      column: account
+  request_column: account
+  column_types:
+  - column: balance
+    type: Decimal
+    places: 2
+  on_error: record
+```
+
+Rows in:
+
+`accounts`
+
+| account |
+|---|
+| 4000 |
+| 9999 |
+
+Rows out:
+
+`rows`
+
+| account_name | balance | account |
+|---|---|---|
+| Sales | 1234.56 | 4000 |
+
+`failures`
+
+| request | url | status | error |
+|---|---|---|---|
+| 9999 | ${LEDGER_API_URL}/balances?account=... | 404 | HTTP 404 Not Found: {"error": "no account 9999"} |
+
+Account 9999 is not there, so its request gets HTTP 404. With on_error: record the run goes on: account 4000's balance is on `rows`, and the failed request is one row on `failures`, with its status and the start of the answer. The address shows LEDGER_API_URL by name, so it reads the same against any service.
 
 ---
 

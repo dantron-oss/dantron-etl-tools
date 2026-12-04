@@ -44,6 +44,7 @@ from ._api_landing import (
     MATCHED_SETTINGS,
     OPTIONAL_SETTINGS,
     Answer,
+    Failure,
     check_folder_setting,
     check_land_name,
     check_land_names,
@@ -61,6 +62,7 @@ from ._file_access import OWNER_ONLY_NOTE, PERMISSIONS, permissions_field, refus
 from ._files import MAKE_FOLDERS, make_folders_field, file_read, stacked_files
 from ._http import (
     Client,
+    RequestFailed,
     Response,
     Secrets,
     auth_field,
@@ -104,13 +106,28 @@ _LINK_HEADER: Final[str] = "link_header"
 _CURSOR: Final[str] = "cursor"
 _PAGE: Final[str] = "page"
 _OFFSET: Final[str] = "offset"
+_KEYSET: Final[str] = "keyset"
 _PAGING_STYLES: Final[dict[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
     _NEXT_LINK: (("next_link",), ()),
     _LINK_HEADER: (("link_header",), ()),
     _CURSOR: (("cursor_param", "cursor_at"), ()),
     _PAGE: (("page_param",), ("start",)),
     _OFFSET: (("offset_param", "limit_param", "limit"), ()),
+    _KEYSET: (("after_param", "after_from"), ("after_start",)),
 }
+# The paging settings that name a query parameter the paging sets.
+_PAGING_PARAMS: Final[tuple[str, ...]] = ("cursor_param", "page_param", "offset_param", "limit_param", "after_param")
+# Text that is a whole number for keyset paging: digits only, so '0042' counts and '-1' or '1.5' do not.
+_WHOLE: Final[re.Pattern[str]] = re.compile(r"[0-9]+")
+
+_STOP: Final[str] = "stop"
+_RECORD: Final[str] = "record"
+_ROWS_PORT: Final[str] = "rows"
+_FAILURES_PORT: Final[str] = "failures"
+# One row per planned request that failed under on_error: record.
+_FAILURES_SCHEMA: Final[dict[str, Any]] = {"request": pl.String, "url": pl.String, "status": pl.Int64, "error": pl.String}
+# The one status that still stops the run under on_error: record: the step's own credentials were refused.
+_UNAUTHORISED: Final[int] = 401
 # A Link header entry: the address in angle brackets, then its parameters.
 _LINK_ENTRY: Final[re.Pattern[str]] = re.compile(r"<([^>]*)>([^<]*)")
 _LINK_REL: Final[re.Pattern[str]] = re.compile(r"""rel\s*=\s*(?:"([^"]*)"|([^\s;,]+))""", re.IGNORECASE)
@@ -125,6 +142,7 @@ _CSV_SETTINGS: Final[dict[str, Any]] = {"delimiter": ",", "encoding": "utf8", "h
 _PLAN_COLUMNS: Final[tuple[str, ...]] = ("name_column", "url_path_column", "body_column", "land_name_column")
 
 _EXAMPLE_VARIABLE: Final[str] = "RATES_API_URL"
+_EXAMPLE_LEDGER_VARIABLE: Final[str] = "LEDGER_API_URL"
 _EXAMPLE_TOKEN_VARIABLE: Final[str] = "INVOICES_API_TOKEN"
 _EXAMPLE_QUERY_VARIABLE: Final[str] = "REPORTS_API_URL"
 
@@ -137,7 +155,8 @@ class GetApi:
     category = "input"
     # Empty: a plan table, or a port holding the body, is named in the settings, through input_ports_for.
     input_ports = ()
-    output_ports = ("rows",)
+    # 'failures' holds rows only under on_error: record, and its columns always.
+    output_ports = (_ROWS_PORT, _FAILURES_PORT)
 
     def input_ports_for(self, config: Mapping[str, Any]) -> tuple[str, ...]:
         """The port 'requests_from' names, then the one 'body_from' names. Malformed settings give none."""
@@ -154,6 +173,10 @@ class GetApi:
             "name": ConfigField(type="string", description="The name.", required=True, non_empty=True),
             "value": ConfigField(type="string", description="The value, as text.", required=True),
         }
+
+        def omit_when_blank(description: str) -> ConfigField:
+            return ConfigField(type="boolean", description=description)
+
         return {
             "url": ConfigField(
                 type="string",
@@ -175,7 +198,17 @@ class GetApi:
             "params": ConfigField(
                 type="array",
                 description="Query parameters added to the address, each a name and a value.",
-                items=ConfigField(type="object", description="One query parameter.", fields=name_value),
+                items=ConfigField(
+                    type="object",
+                    description="One query parameter.",
+                    fields={
+                        **name_value,
+                        "omit_when_blank": omit_when_blank(
+                            "true: a blank value, empty or only spaces, means the parameter is not sent at all. Left "
+                            "out, a blank value is sent as it is."
+                        ),
+                    },
+                ),
             ),
             "headers": ConfigField(
                 type="array",
@@ -271,6 +304,24 @@ class GetApi:
                         non_empty=True,
                     ),
                     "limit": ConfigField(type="integer", description="How many records to ask for on each page."),
+                    "after_param": ConfigField(
+                        type="string",
+                        description="The query parameter that asks for the records after a value, such as 'after'. "
+                        "Each next page sends the value the last record of the page before holds at 'after_from'.",
+                        non_empty=True,
+                    ),
+                    "after_from": ConfigField(
+                        type="string",
+                        description="With 'after_param': the key of each record holding the value the next page "
+                        "starts after, such as 'seq', with dots for a nested key.",
+                        non_empty=True,
+                    ),
+                    "after_start": ConfigField(
+                        type="string",
+                        description="With 'after_param': the value sent with the first request, as text, such as "
+                        "'0'. Left out, the first request is sent without the parameter.",
+                        non_empty=True,
+                    ),
                 },
             ),
             "max_pages": ConfigField(
@@ -293,6 +344,19 @@ class GetApi:
                 type="boolean",
                 description="Ask again, under 'retries', when an answer does not come within 'timeout'.",
                 default=False,
+            ),
+            "retry_on_connection_error": ConfigField(
+                type="boolean",
+                description="With method get: ask again, under 'retries', when the connection is lost: reset, "
+                "refused, or closed with no answer. A name that does not resolve is never asked again.",
+                default=False,
+            ),
+            "on_error": ConfigField(
+                type="string",
+                description="With 'requests_from': what a failed request does. 'stop' (left out) stops the run. "
+                "'record' leaves it out of `rows` and records it on `failures`.",
+                default=_STOP,
+                enum=(_STOP, _RECORD),
             ),
             "max_wait": ConfigField(
                 type="number",
@@ -409,6 +473,10 @@ class GetApi:
                                     required=True,
                                     non_empty=True,
                                 ),
+                                "omit_when_blank": omit_when_blank(
+                                    "true: a request whose value is blank, null, empty or only spaces, does not send "
+                                    "the parameter at all. Left out, a null or empty value is refused."
+                                ),
                             },
                         ),
                     ),
@@ -476,7 +544,8 @@ class GetApi:
                 "'rate.v'. With 'paging', every page is read and the rows are stacked in page order. "
                 "'requests_from' makes one request per row of a plan table. 'land_to' saves every answer as "
                 "it came, and 'replay_from' reads them back later without calling the web API. The rows go "
-                "to `rows`."
+                "to `rows`. With on_error: record, a planned request that fails goes to `failures` instead of "
+                "stopping the run."
             ),
             examples=(
                 _exchange_rates_example(),
@@ -484,11 +553,19 @@ class GetApi:
                 _landed_plan_example(),
                 _replay_example(),
                 _named_rows_example(),
+                _keyset_example(),
+                _recorded_failures_example(),
             ),
             notes=(
                 "Give the address in 'url', or name an environment variable holding its start in 'url_from' "
                 "and the rest in 'url_path', so one file works against a test service and a live one. "
                 "'params' adds query parameters.",
+                "omit_when_blank: true on a parameter in 'params' or in requests_from.params leaves it out of the "
+                "address when its value is blank: empty, only spaces, or, for a plan column, null. So one file "
+                "serves a full fetch, with from_date blank, and a later one, with from_date '2026-11-01'. A value "
+                "that is not blank is sent exactly as before. Without it, a blank value in 'params' is sent as it "
+                "is, and one in the plan is refused, as before. With land_to, each manifest entry lists the "
+                "parameters its request left out, as 'params_left_out'.",
                 "Only https:// is used, so nothing travels unencrypted. Plain http:// is refused, except to "
                 "this computer (localhost). An address holding a user name or password is refused.",
                 "A credential is never written in the pipeline file. 'auth' names environment variables: "
@@ -507,6 +584,19 @@ class GetApi:
                 "answer gives. These stop when the answer gives no next page. {page_param: page, start: 1} "
                 "counts pages, and {offset_param, limit_param, limit} steps by 'limit'; these stop at the "
                 "first page with no records.",
+                "Keyset paging: {after_param: after, after_from: seq, after_start: '0'} asks for the records "
+                "after a value. Each next page sends the value the last record of the page before holds at "
+                "'after_from', as the answer wrote it, before any type is applied. Use it when a page is 'the "
+                "records after X': offset_param counts records, and drifts when the numbers jump or records are "
+                "added. 'after_start' is sent with the first request and may hold ${rules.*}, so a run can start "
+                "after the last value a run before read; left out, the first request goes without the parameter. "
+                "It stops at the first page with no records.",
+                "Keyset paging refuses a last record without the 'after_from' key, or holding null, blank text, a "
+                "list or an object there, naming the page, its address and the value. It also refuses a value "
+                "that does not move forward: when it and the value sent before are both whole numbers (JSON "
+                "numbers, or text of digits only), it must be greater; any other value must differ from every "
+                "value sent before. So it can never ask for the same page twice. With land_to, each manifest entry "
+                "records the value its page sent, as 'after'.",
                 "'max_pages' (1,000 unless set) is the most requests one run makes, the empty page that ends "
                 "the paging included. Needing more stops the run; the rows are never cut short.",
                 "A path such as 'data.items' steps into each key in turn. A key that holds dots itself, such "
@@ -551,6 +641,12 @@ class GetApi:
                 "A request that times out stops the run at once. With retry_on_timeout: true it is asked again "
                 "too, under the same 'retries' and waits, for every request the step makes, a POST that reads "
                 "included. When the retries run out, the refusal says how many times it timed out.",
+                "A lost connection stops the run at once too: reset, aborted, refused, a broken pipe, or the "
+                "server closing without an answer. With retry_on_connection_error: true it is asked again under "
+                "the same 'retries' and waits, and the refusal when they run out says how many tries lost the "
+                "connection. A name that does not resolve is never asked again: it is a wrong address. It is "
+                "refused with method: post, because a POST whose connection was lost may already have been acted "
+                "on.",
                 "Any other HTTP error, or an answer that is not JSON, stops the run, naming the status, the "
                 "address with its query values hidden, and the start of the answer.",
                 "The saved run records each page: its address, its records and the SHA-256 of the answer, so "
@@ -574,9 +670,28 @@ class GetApi:
                 "POST its body and 'land_name_column' each landed file's name. Every column named must be "
                 "text: make dates text with a formula. The rows are stacked in plan order, and "
                 "'request_column' names the request each came from, taken from 'name_column'.",
+                "on_error: record, with requests_from, carries on past a planned request that fails: one that "
+                "gets an error status after its retries, or no answer, a timeout or a lost connection, after its "
+                "retries. The request is left out whole, every page of it, and becomes one row on `failures`: "
+                "'request' (its name), 'url' (query values hidden; with url_from the variable's name stands for "
+                "its value, as '${LEDGER_API_URL}/balances?account=...'), 'status' (null when no answer came) "
+                "and 'error' (what went wrong, with the start of the answer). `rows` and the landed files hold "
+                "the requests that worked, and a note says how many failed. `failures` always has its columns; "
+                "under on_error: stop, the default, it has no rows.",
+                "Even under on_error: record, the run stops on a 401, because the step's own credentials were "
+                "refused. A 403 is recorded: on one request it usually means that one thing is restricted, not "
+                "that the credentials are wrong, and credentials with no access at all fail every request, which "
+                "stops the run. It also stops when every planned request fails, saying how many and showing the "
+                "first; when an answer comes with a success status but cannot be read, such as text that is not "
+                "JSON or a missing records_at; and on the checks of a request's rows, max_rows and total_at. "
+                "Without requests_from, record is refused: with one request it would only hide the failure.",
+                "With land_to and on_error: record, the manifest lists each failed request as 'failed: <request "
+                "name>', with its 'request', 'source' (the address as 'url' shows it), 'status' and 'error', and "
+                "no file. replay_from gives `failures` again from it. A landing that lists failures is refused "
+                "for replay under on_error: stop.",
                 "A plan with no rows is refused unless allow_empty: true. A request name that is blank or "
-                "repeated, a blank value, and a body that is not JSON are refused, naming the request, before "
-                "any request is sent.",
+                "repeated, a blank value (unless its parameter has omit_when_blank), and a body that is not "
+                "JSON are refused, naming the request, before any request is sent.",
                 "max_rows refuses a request whose pages together give that many rows or more, naming it. An "
                 "export that stops at a cap, such as 1,048,575 rows, then stops the run instead of looking "
                 "complete.",
@@ -596,7 +711,8 @@ class GetApi:
                 "manifest.json lists each landed file under its name, so read_json with key_column: file "
                 "reads it as a table: 'request' (its name, or null for one request), 'source' (the method's "
                 "address with every query value removed), 'method', 'status', 'received_at' (UTC), 'bytes', "
-                "'sha256', 'rows' and 'page', and 'total' with total_at. landing.json beside it keeps the "
+                "'sha256', 'rows' and 'page'; 'total' with total_at, 'after' with keyset paging, and "
+                "'params_left_out' when a parameter has omit_when_blank. landing.json beside it keeps the "
                 "method, format and records_at (and column_names_at, column_name_key and total_at when set), "
                 "and each request's name and the SHA-256 of its body.",
                 "The answers are written first, landing.json next and manifest.json last, only once every "
@@ -626,7 +742,8 @@ class GetApi:
                 "url_from": "For example 'RATES_API_URL', set to 'https://www.bankofcanada.ca/valet'.",
                 "url_path": "For example 'observations/FXUSDCAD,FXEURCAD/json'. No '?': use 'params'.",
                 "params": "For example [{name: start_date, value: '2026-01-01'}]. Quote a date or a number, so "
-                "YAML keeps it as text.",
+                "YAML keeps it as text. Add omit_when_blank: true to leave one out when its value is blank, such "
+                "as [{name: from_date, value: '${rules.from_date}', omit_when_blank: true}].",
                 "headers": "For example [{name: Accept-Language, value: en}].",
                 "header_from": "For example [{name: X-Api-Key, env: PARTNER_A_API_KEY}].",
                 "auth": "For example {kind: bearer, token_from: API_TOKEN}.",
@@ -638,17 +755,22 @@ class GetApi:
                 "fields": FIELDS_FIELD_HELP,
                 "total_at": "For example '@odata.count', for {\"@odata.count\": 2, \"value\": [...]} asked with "
                 "$count=true.",
-                "paging": "For example {page_param: page, start: 1}, or {next_link: '@odata.nextLink'}.",
+                "paging": "For example {page_param: page, start: 1}, {next_link: '@odata.nextLink'}, or {after_param: "
+                "after, after_from: seq, after_start: '${rules.last_seq}'}.",
                 "column_types": "For example [{column: d, type: Date}, {column: FXUSDCAD.v, type: Decimal, "
                 "places: 4}].",
                 "body": "For example '{\"parameters\": [{\"type\": \"date\", \"value\": \"${rules.period}\"}]}'.",
                 "body_from": "For example {port: query, column: body}, the body built by a formula.",
                 "requests_from": "For example {port: windows, name_column: window, params: [{name: start, column: "
-                "start}, {name: end, column: end}], land_name_column: file}.",
+                "start}, {name: end, column: end, omit_when_blank: true}], land_name_column: file}.",
                 "request_column": "For example 'window'.",
                 "max_rows": "For example 1048575.",
                 "retry_on_timeout": "For example true, for an API that is sometimes slow to answer. A sending "
                 "tool has no such setting: a send that timed out may still have arrived.",
+                "retry_on_connection_error": "For example true, for a long fetch where one dropped connection at "
+                "page 4,210 should not lose the whole step.",
+                "on_error": "Use 'record' when some planned requests are expected to fail, such as an account that "
+                "is no longer there, and check `failures` after, for example with assert_rows.",
                 "land_to": "For example 'landed/${rules.period}/rates' or 's3://example-bucket/landed/rates'.",
                 "land_name": "For example 'rates.json'.",
                 MAKE_FOLDERS: "Set it when the folder above 'land_to' may be missing, such as 'landed/2026-01/' on "
@@ -696,6 +818,7 @@ class GetApi:
         _check_format(config)
         _check_plan_settings(config)
         _check_landing_settings(config)
+        _check_failure_settings(config)
 
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a bad plan or body, a missing environment variable, an unsafe address, and a folder in the way.
@@ -727,17 +850,30 @@ class GetApi:
             max_wait=config["max_wait"],
             secrets=Secrets(),
             retry_on_timeout=config["retry_on_timeout"],
+            retry_on_connection_error=config["retry_on_connection_error"],
         )
         if config["replay_from"] is not None:
-            reads = _replayed_reads(client, requests, config)
+            reads, failures = _replayed_reads(client, requests, config)
             first = None
         else:
             first = _first_address(config)
-            reads = _live_reads(client, first, requests, config)
+            reads, failures = _live_reads(client, first, requests, config)
         frame = _frame(client, reads, requests, first, config)
         if config["land_to"] is not None:
-            _land(client, reads, requests, config)
-        return Ports({"rows": frame}, files_read=[read.file for read in reads])
+            _land(client, reads, requests, failures, config)
+        failed = pl.DataFrame(
+            [{"request": one.name, "url": one.source, "status": one.status, "error": one.error} for one in failures],
+            schema=_FAILURES_SCHEMA,
+        )
+        notes = (
+            [
+                f"{len(failures)} of {len(requests)} request(s) failed and were left out of '{_ROWS_PORT}'; each is a "
+                f"row on '{_FAILURES_PORT}'"
+            ]
+            if failures
+            else []
+        )
+        return Ports({_ROWS_PORT: frame, _FAILURES_PORT: failed}, files_read=[read.file for read in reads], notes=notes)
 
 
 # ---------------------------------------------------------------------------
@@ -805,7 +941,7 @@ def _check_format(config: Mapping[str, Any]) -> None:
             f"{_TOOL} with format: csv has no 'records_at': every line of a CSV answer after its header is a record"
         )
     paging = config["paging"] or {}
-    for field in (_NEXT_LINK, "cursor_at"):
+    for field in (_NEXT_LINK, "cursor_at", "after_from"):
         if paging.get(field) is not None:
             raise ConfigError(
                 f"{_TOOL} with format: csv cannot page by paging.{field}, which is read from a JSON answer. Use "
@@ -845,7 +981,7 @@ def _check_plan_settings(config: Mapping[str, Any]) -> None:
         raise ConfigError(f"{_TOOL} needs 'url' or 'url_from' for requests_from.url_path_column to add to")
     named = {entry["name"]: "params" for entry in config["params"] or []}
     paging = config["paging"] or {}
-    for field in ("cursor_param", "page_param", "offset_param", "limit_param"):
+    for field in _PAGING_PARAMS:
         if paging.get(field) is not None:
             named.setdefault(paging[field], f"paging.{field}")
     for index, entry in enumerate(plan.get("params") or []):
@@ -895,6 +1031,20 @@ def _check_landing_settings(config: Mapping[str, Any]) -> None:
     check_addresses(_TOOL, as_addresses, ("land_to", "replay_from"), written=("land_to",))
 
 
+def _check_failure_settings(config: Mapping[str, Any]) -> None:
+    """Refuse on_error: record without a plan, and asking again after a lost connection with a POST."""
+    if config["on_error"] == _RECORD and config["requests_from"] is None:
+        raise ConfigError(
+            f"{_TOOL} takes on_error: record only with 'requests_from'. With one request, recording its failure "
+            "would only hide it: the step would give no rows and carry on. Leave on_error out"
+        )
+    if config["retry_on_connection_error"] and config["method"] == _POST:
+        raise ConfigError(
+            f"{_TOOL} takes retry_on_connection_error only with method: get. A POST whose connection was lost may "
+            "already have been acted on, so it is never sent again. Leave retry_on_connection_error out"
+        )
+
+
 # ---------------------------------------------------------------------------
 # The requests a step makes: one, or one per row of a plan
 # ---------------------------------------------------------------------------
@@ -902,13 +1052,17 @@ def _check_landing_settings(config: Mapping[str, Any]) -> None:
 
 @dataclass(frozen=True)
 class _Request:
-    """One request: its name, the rest of its address, its query parameters, its body and its landed name."""
+    """One request: its name, the rest of its address, its query parameters, its body and its landed name.
+
+    ``left_out`` names the plan's parameters not sent because the request's value is blank.
+    """
 
     name: str | None
     url_path: str | None
     params: tuple[tuple[str, str], ...]
     body: bytes | None
     land_name: str | None
+    left_out: tuple[str, ...] = ()
 
     def label(self, number: int) -> str:
         """How a refusal names one of its pages: 'page 2', or 'page 2 of request 'week 1''."""
@@ -986,7 +1140,10 @@ def _planned(frame: pl.DataFrame, plan: Mapping[str, Any], config: Mapping[str, 
     def value(row: Mapping[str, Any], column: str, name: str) -> str:
         found = row[column]
         if found is None or found == "":
-            raise ConfigError(f"{_TOOL} requests_from: request {name!r} has no value in column {column!r} of port {port!r}")
+            raise ConfigError(
+                f"{_TOOL} requests_from: request {name!r} has no value in column {column!r} of port {port!r}. If a blank "
+                "value means the parameter is not sent, add omit_when_blank: true to it in requests_from.params"
+            )
         return found
 
     requests: list[_Request] = []
@@ -1005,13 +1162,15 @@ def _planned(frame: pl.DataFrame, plan: Mapping[str, Any], config: Mapping[str, 
             body = _check_body(value(row, plan["body_column"], name), f"requests_from: the body of request {name!r}")
         elif config["body"] is not None:
             body = config["body"].encode("utf-8")
+        sent = [entry for entry in params if not _omitted(entry, row[entry["column"]])]
         requests.append(
             _Request(
                 name=name,
                 url_path=url_path,
-                params=tuple((entry["name"], value(row, entry["column"], name)) for entry in params),
+                params=tuple((entry["name"], value(row, entry["column"], name)) for entry in sent),
                 body=body,
                 land_name=None if land_column is None else row[land_column],
+                left_out=tuple(entry["name"] for entry in params if entry not in sent),
             )
         )
     return requests
@@ -1049,50 +1208,121 @@ class _Read:
     source: str = ""
     status: int = 0
     received_at: str = ""
+    extra: tuple[tuple[str, Any], ...] = ()
 
 
-def _live_reads(client: Client, first: str, requests: Sequence[_Request], config: Mapping[str, Any]) -> list[_Read]:
-    """Every page of every request, asked in order, one request after another."""
+def _live_reads(
+    client: Client, first: str, requests: Sequence[_Request], config: Mapping[str, Any]
+) -> tuple[list[_Read], list[Failure]]:
+    """Every page of every request, asked in order, one request after another, and the requests that failed.
+
+    Under on_error: record, a request that gets an error status or no answer is left out whole, every
+    page of it, and listed as failed. A 401, an answer that cannot be read, and every request failing
+    still stop the run.
+    """
     headers: dict[str, str] = {"Accept": "text/csv"} if config["format"] == _CSV else {}
     headers.update({entry["name"]: entry["value"] for entry in config["headers"] or []})
     headers.update(credential_headers(client, config["auth"], config["header_from"] or []))
     reads: list[_Read] = []
+    failures: list[Failure] = []
+    keyset = (config["paging"] or {}).get("after_param") is not None
+    step_left_out = _left_out(config)
     for index, request in enumerate(requests):
         total = 0
         stated: int | None = None
-        for page in _pages(client, _request_address(first, request), headers, config, request):
-            prefix = "" if request.name is None else f"request {request.name!r}, "
-            if page.number == 1 and config["total_at"] is not None:
-                stated = _stated_total(client, page.parsed.document, config["total_at"], request.label(1))
-            reads.append(
-                _Read(
-                    request=index,
-                    page=page.number,
-                    body=page.response.body,
-                    records=page.parsed.records,
-                    frame=page.parsed.frame,
-                    rows=page.parsed.rows,
-                    file=file_read(f"{prefix}page {page.number}: {shown(page.response.url)}", page.response.body, page.parsed.rows),
-                    names=page.parsed.names,
-                    total=stated,
-                    method=config["method"].upper(),
-                    source=client.secrets.clean(shown(page.asked)),
-                    status=page.response.status,
-                    received_at=page.received_at,
+        before = len(reads)
+        left_out = (("params_left_out", [*step_left_out, *request.left_out]),) if _records_left_out(config) else ()
+        try:
+            for page in _pages(client, _request_address(first, request), headers, config, request):
+                prefix = "" if request.name is None else f"request {request.name!r}, "
+                if page.number == 1 and config["total_at"] is not None:
+                    stated = _stated_total(client, page.parsed.document, config["total_at"], request.label(1))
+                reads.append(
+                    _Read(
+                        request=index,
+                        page=page.number,
+                        body=page.response.body,
+                        records=page.parsed.records,
+                        frame=page.parsed.frame,
+                        rows=page.parsed.rows,
+                        file=file_read(f"{prefix}page {page.number}: {shown(page.response.url)}", page.response.body, page.parsed.rows),
+                        names=page.parsed.names,
+                        total=stated,
+                        method=config["method"].upper(),
+                        source=client.secrets.clean(shown(page.asked)),
+                        status=page.response.status,
+                        received_at=page.received_at,
+                        extra=((("after", page.after),) if keyset else ()) + left_out,
+                    )
+                )
+                total += page.parsed.rows
+                _refuse_max_rows(client, request, total, config)
+        except RequestFailed as failure:
+            if config["on_error"] != _RECORD or failure.status == _UNAUTHORISED:
+                raise
+            # A request is all or nothing: the pages it gave before the failure go too.
+            del reads[before:]
+            failures.append(
+                Failure(
+                    index,
+                    str(request.name),
+                    config["method"].upper(),
+                    _as_named(failure.url, config),
+                    failure.status,
+                    _now(),
+                    failure.reason,
                 )
             )
-            total += page.parsed.rows
-            _refuse_max_rows(client, request, total, config)
+            continue
         if stated is not None:
             _refuse_short_of_total(client, request, total, stated, sum(1 for read in reads if read.request == index), config)
-    return reads
+    if requests and len(failures) == len(requests):
+        one = failures[0]
+        raise client.refusal(
+            f"got nothing: every one of the {len(requests)} planned request(s) failed, so the run stops rather than "
+            f"give no rows. The first, request {one.name!r}, failed at {one.source}: {one.error}"
+        )
+    return reads, failures
 
 
-def _replayed_reads(client: Client, requests: Sequence[_Request], config: Mapping[str, Any]) -> list[_Read]:
-    """Every landed answer, read back as the live call read it. Nothing is asked of the web API."""
+def _as_named(place: str, config: Mapping[str, Any]) -> str:
+    """An address as a message shows it, with url_from's variable named in place of its value.
+
+    So a failed request reads alike against a test service and a live one, and a replay, which reads
+    no variable, shows it as the live run did. post_api shows its addresses the same way.
+    """
+    if config["url_from"] is None:
+        return place
+    start = urllib.parse.urlsplit(shown(from_environment(config["url_from"], "url_from")))
+    base = urllib.parse.urlunsplit((start.scheme, start.netloc, start.path.rstrip("/"), "", ""))
+    if place == base or place.startswith((f"{base}/", f"{base}?")):
+        return "${" + config["url_from"] + "}" + place[len(base):]
+    return place
+
+
+def _now() -> str:
+    """The time now, in UTC, as the manifest writes it."""
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _replayed_reads(
+    client: Client, requests: Sequence[_Request], config: Mapping[str, Any]
+) -> tuple[list[_Read], list[Failure]]:
+    """Every landed answer, read back as the live call read it, and the requests the landing lists as failed.
+
+    Nothing is asked of the web API. A landing that lists failed requests replays only under
+    on_error: record, so its failures are on `failures` again; under stop it is refused.
+    """
     folder = config["replay_from"]
     settings = {name: config[name] for name in MATCHED_SETTINGS}
-    landed = replayed(_TOOL, folder, settings, [(request.name, request.body) for request in requests], config)
+    landed, failures = replayed(_TOOL, folder, settings, [(request.name, request.body) for request in requests], config)
+    if failures and config["on_error"] != _RECORD:
+        one = failures[0]
+        raise client.refusal(
+            f"cannot replay '{folder}' with on_error: stop: its manifest lists {len(failures)} request(s) that failed "
+            f"when it was landed, such as request {one.name!r} ({one.error}). Set on_error: record to replay it with "
+            f"those on '{_FAILURES_PORT}'"
+        )
     reads: list[_Read] = []
     totals = [0] * len(requests)
     stated: list[int | None] = [None] * len(requests)
@@ -1131,7 +1361,7 @@ def _replayed_reads(client: Client, requests: Sequence[_Request], config: Mappin
         count = stated[index]
         if count is not None:
             _refuse_short_of_total(client, request, totals[index], count, sum(1 for read in reads if read.request == index), config)
-    return reads
+    return reads, failures
 
 
 def _refuse_max_rows(client: Client, request: _Request, total: int, config: Mapping[str, Any]) -> None:
@@ -1185,13 +1415,17 @@ def _refuse_short_of_total(
 
 @dataclass(frozen=True)
 class _Parsed:
-    """One answer read: its document (JSON only), its records or its frame, and how many rows it gave."""
+    """One answer read: its document (JSON only), its records or its frame, and how many rows it gave.
+
+    ``last`` is the answer's last record as it came, before 'fields' picks its keys, for keyset paging.
+    """
 
     document: Any
     records: list[Any] | None
     frame: pl.DataFrame | None
     rows: int
     names: list[str] | None = None
+    last: Any = None
 
 
 def _parse(client: Client, body: bytes, config: Mapping[str, Any], label: str, url: str | None, kind: str) -> _Parsed:
@@ -1213,9 +1447,11 @@ def _parse(client: Client, body: bytes, config: Mapping[str, Any], label: str, u
         names = column_names(document, config["column_names_at"], config["column_name_key"], where, client.refusal)
         rows, place = _found_records(client, document, config["records_at"], where)
         records = named_rows(rows, names, place, client.refusal)
-        return _Parsed(document, records, None, len(records), names)
+        return _Parsed(document, records, None, len(records), names, records[-1] if records else None)
     records = _records(client, document, config["records_at"], where, config["fields"])
-    return _Parsed(document, records, None, len(records))
+    found, _ = _found_records(client, document, config["records_at"], where)
+    last = found if isinstance(found, dict) else found[-1] if isinstance(found, list) and found else None
+    return _Parsed(document, records, None, len(records), last=last)
 
 
 def _frame(
@@ -1302,8 +1538,13 @@ def _csv_rows(
     return stacked
 
 
-def _land(client: Client, reads: Sequence[_Read], requests: Sequence[_Request], config: Mapping[str, Any]) -> None:
-    """Land every answer read, once all of them have been turned into rows. A secret is never saved."""
+def _land(
+    client: Client, reads: Sequence[_Read], requests: Sequence[_Request], failures: Sequence[Failure], config: Mapping[str, Any]
+) -> None:
+    """Land every answer read, once all of them have been turned into rows. A secret is never saved.
+
+    The manifest also lists each request that failed under on_error: record, with no file.
+    """
     answers = [
         Answer(
             read.request,
@@ -1316,6 +1557,7 @@ def _land(client: Client, reads: Sequence[_Read], requests: Sequence[_Request], 
             read.body,
             read.rows,
             read.total,
+            read.extra,
         )
         for read in reads
     ]
@@ -1334,7 +1576,7 @@ def _land(client: Client, reads: Sequence[_Read], requests: Sequence[_Request], 
         [(request.name, request.body) for request in requests],
         {name: config[name] for name in OPTIONAL_SETTINGS},
     )
-    land(_TOOL, config["land_to"], answers, names, settings, config)
+    land(_TOOL, config["land_to"], answers, names, settings, config, failures)
 
 
 # ---------------------------------------------------------------------------
@@ -1362,8 +1604,13 @@ def _check_paging(paging: Mapping[str, Any] | None, params: Sequence[Mapping[str
         raise ConfigError(f"config field 'paging.limit' must be at least 1, got {paging['limit']}")
     if paging.get("start") is not None and paging["start"] < 0:
         raise ConfigError(f"config field 'paging.start' must not be negative, got {paging['start']}")
+    if paging.get("after_start") is not None and not paging["after_start"].strip():
+        raise ConfigError(
+            f"config field 'paging.after_start' holds {paging['after_start']!r}, which is blank. Give the value to start "
+            "after, such as '0', or leave it out to send the first request without it"
+        )
     named = {entry["name"] for entry in params}
-    for field in ("cursor_param", "page_param", "offset_param", "limit_param"):
+    for field in _PAGING_PARAMS:
         if paging.get(field) is not None and paging[field] in named:
             raise ConfigError(
                 f"query parameter {paging[field]!r} is set both by 'params' and by paging.{field}; paging sets it"
@@ -1383,12 +1630,30 @@ def _first_address(config: Mapping[str, Any]) -> str:
         path = path.rstrip("/") + "/" + config["url_path"].lstrip("/")
     paging = config["paging"] or {}
     present = {name for name, _ in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)}
-    for name in ("cursor_param", "page_param", "offset_param", "limit_param"):
+    for name in _PAGING_PARAMS:
         if paging.get(name) is not None and paging[name] in present:
             raise ConfigError(f"query parameter {paging[name]!r} is in the address and is set by paging.{name}; paging sets it")
-    added = urllib.parse.urlencode([(entry["name"], entry["value"]) for entry in config["params"] or []])
+    added = urllib.parse.urlencode(
+        [(entry["name"], entry["value"]) for entry in config["params"] or [] if not _omitted(entry, entry["value"])]
+    )
     query = "&".join(part for part in (parts.query, added) if part)
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, ""))
+
+
+def _omitted(entry: Mapping[str, Any], value: str | None) -> bool:
+    """Whether a query parameter is left out: it says omit_when_blank and its value is null, empty or only spaces."""
+    return bool(entry.get("omit_when_blank")) and (value is None or not value.strip())
+
+
+def _left_out(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """The names of the step's own 'params' left out because their value is blank."""
+    return tuple(entry["name"] for entry in config["params"] or [] if _omitted(entry, entry["value"]))
+
+
+def _records_left_out(config: Mapping[str, Any]) -> bool:
+    """Whether the manifest records the parameters each request left out: when any may be left out."""
+    plan = config["requests_from"] or {}
+    return any(entry.get("omit_when_blank") for entry in [*(config["params"] or []), *(plan.get("params") or [])])
 
 
 def _with_params(url: str, extra: Sequence[tuple[str, str]]) -> str:
@@ -1404,6 +1669,7 @@ class _Page:
     response: Response
     parsed: "_Parsed"
     received_at: str
+    after: str | None = None
 
 
 def _pages(
@@ -1415,7 +1681,9 @@ def _pages(
     page_number = paging.get("start") if paging.get("start") is not None else 1
     offset = 0
     cursor: str | None = None
-    url = _paged_address(first, paging, page_number, offset, cursor)
+    after: str | None = paging.get("after_start")
+    sent = [] if after is None else [after]
+    url = _paged_address(first, paging, page_number, offset, cursor, after)
     asked: set[str] = set()
     number = 0
     while True:
@@ -1432,10 +1700,10 @@ def _pages(
             response = client.post_json(url, request.body or b"", headers, label)
         else:
             response = client.get(url, headers, label)
-        received_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        received_at = _now()
         kind = response.headers.get("Content-Type", "no content type")
         parsed = _parse(client, response.body, config, label, response.url, kind)
-        yield _Page(number, url, response, parsed, received_at)
+        yield _Page(number, url, response, parsed, received_at, after)
         if not paging:
             return
         document = parsed.document
@@ -1455,6 +1723,12 @@ def _pages(
             url = _paged_address(first, paging, page_number, offset, cursor)
             if url in asked:
                 raise client.refusal(f"{label} gave back a cursor already used; the paging would never end")
+        elif paging.get("after_param") is not None:
+            if not parsed.rows:
+                return
+            after = _next_after(client, parsed.last, paging["after_from"], sent, f"{label} ({shown(response.url)})")
+            sent.append(after)
+            url = _paged_address(first, paging, page_number, offset, cursor, after)
         else:
             if not parsed.rows:
                 return
@@ -1463,7 +1737,41 @@ def _pages(
             url = _paged_address(first, paging, page_number, offset, cursor)
 
 
-def _paged_address(first: str, paging: Mapping[str, Any], page_number: int, offset: int, cursor: str | None) -> str:
+def _next_after(client: Client, last: Any, after_from: str, sent: Sequence[str], where: str) -> str:
+    """The value the next page asks for the records after: the last record's 'after_from', checked to move forward.
+
+    Refused when the last record lacks it, holds null, blank text or something that is not a value,
+    or when it does not move forward: two whole numbers must grow, and anything else must differ from
+    every value sent before. So keyset paging can never ask for the same page twice.
+    """
+    found, value = found_at(last, after_from) if isinstance(last, dict) else (False, None)
+
+    def refused(why: str) -> ConfigError:
+        return client.refusal(
+            f"paging.after_from {after_from!r}: the last record of {where} {why}, so the next page cannot be asked for"
+        )
+
+    if not found:
+        keys = ", ".join(last) if isinstance(last, dict) else kind_of(last)
+        raise refused(f"has no such key; it has: {keys}")
+    if value is None or isinstance(value, bool | dict | list) or (isinstance(value, str) and not value.strip()):
+        shown_value = json_text(value) if not isinstance(value, dict | list) else kind_of(value)
+        raise refused(f"holds {shown_value}, not a value to start after")
+    text = value if isinstance(value, str) else json_text(value)
+    previous = sent[-1] if sent else None
+    if previous is not None and _WHOLE.fullmatch(previous) and _WHOLE.fullmatch(text):
+        if int(text) <= int(previous):
+            raise refused(f"holds {json_text(value)}, which does not move forward from {previous}, the value sent before")
+    elif text in sent:
+        raise refused(f"holds {json_text(value)}, a value already sent; the paging would never end")
+    return text
+
+
+def _paged_address(
+    first: str, paging: Mapping[str, Any], page_number: int, offset: int, cursor: str | None, after: str | None = None
+) -> str:
+    if paging.get("after_param") is not None:
+        return first if after is None else _with_params(first, [(paging["after_param"], after)])
     if paging.get("page_param") is not None:
         return _with_params(first, [(paging["page_param"], str(page_number))])
     if paging.get("offset_param") is not None:
@@ -1575,8 +1883,12 @@ class _ExampleHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
         body = self.answers.get(self.path)
         if body is None or (self.path.startswith("/invoices") and self.headers.get("Authorization") != "Bearer example-token"):
+            missing = _MISSING_ANSWERS.get(self.path, b"")
             self.send_response(404)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(missing)))
             self.end_headers()
+            self.wfile.write(missing)
             return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -1611,13 +1923,14 @@ _INVOICE_PAGES: Final[dict[str, bytes]] = {
 
 @contextmanager
 def _example_server(**variables: str) -> Iterator[None]:
-    """Serve the examples' answers on this computer, with RATES_API_URL naming the server, for the block."""
-    handler = type("Handler", (_ExampleHandler,), {"answers": {"/valet/observations/FXUSDCAD/json?start_date=2026-01-01": _RATES_ANSWER, **_INVOICE_PAGES, **_WEEKLY_ANSWERS, **_QUERY_ANSWER}})
+    """Serve the examples' answers on this computer, with RATES_API_URL and LEDGER_API_URL naming the server, for the block."""
+    handler = type("Handler", (_ExampleHandler,), {"answers": {"/valet/observations/FXUSDCAD/json?start_date=2026-01-01": _RATES_ANSWER, **_INVOICE_PAGES, **_WEEKLY_ANSWERS, **_QUERY_ANSWER, **_LEDGER_ANSWERS}})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     thread.start()
+    here = f"http://127.0.0.1:{server.server_port}"
     try:
-        with temporary_environment(**{_EXAMPLE_VARIABLE: f"http://127.0.0.1:{server.server_port}", **variables}):
+        with temporary_environment(**{_EXAMPLE_VARIABLE: here, _EXAMPLE_LEDGER_VARIABLE: here, **variables}):
             yield
     finally:
         server.shutdown()
@@ -1644,6 +1957,7 @@ def _exchange_rates_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=Ports(
             {
+                _FAILURES_PORT: _no_failures(),
                 "rows": pl.DataFrame(
                     {
                         "d": pl.Series(["2026-01-02", "2026-01-05"]).str.to_date(),
@@ -1674,6 +1988,7 @@ def _paged_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=Ports(
             {
+                _FAILURES_PORT: _no_failures(),
                 "rows": pl.DataFrame(
                     {
                         "invoice": ["INV-1", "INV-2"],
@@ -1735,6 +2050,7 @@ def _landed_plan_example() -> WorkedExample:
         ),
         outputs=Ports(
             {
+                _FAILURES_PORT: _no_failures(),
                 "rows": pl.DataFrame(
                     {
                         "d": pl.Series(["2026-01-02", "2026-01-05", "2026-01-08"]).str.to_date(),
@@ -1781,6 +2097,7 @@ def _named_rows_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=Ports(
             {
+                _FAILURES_PORT: _no_failures(),
                 "rows": pl.DataFrame(
                     {
                         "region": ["North", "South"],
@@ -1834,6 +2151,7 @@ def _replay_example() -> WorkedExample:
         inputs=Ports({}),
         outputs=Ports(
             {
+                _FAILURES_PORT: _no_failures(),
                 "rows": pl.DataFrame(
                     {
                         "region": ["North", "South"],
@@ -1844,6 +2162,102 @@ def _replay_example() -> WorkedExample:
         ),
         check_row_order=True,
         setup=_landed_folder,
+    )
+
+
+def _no_failures() -> pl.DataFrame:
+    """`failures` with its columns and no rows, as every run without a failed request gives it."""
+    return pl.DataFrame(schema=_FAILURES_SCHEMA)
+
+
+_LEDGER_ANSWERS: Final[dict[str, bytes]] = {
+    "/entries?after=0": json.dumps(
+        {"entries": [{"seq": 1, "account": "4000", "amount": "1234.56"}, {"seq": 2, "account": "1000", "amount": "100.10"}]}
+    ).encode(),
+    "/entries?after=2": json.dumps({"entries": [{"seq": 7, "account": "4000", "amount": "25.00"}]}).encode(),
+    "/entries?after=7": json.dumps({"entries": []}).encode(),
+    "/balances?account=4000": json.dumps({"account_name": "Sales", "balance": "1234.56"}).encode(),
+}
+# The answers the example server gives with its 404, by address.
+_MISSING_ANSWERS: Final[dict[str, bytes]] = {"/balances?account=9999": b'{"error": "no account 9999"}'}
+
+
+def _keyset_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="page by the last record's number",
+        configuration={
+            "url_from": _EXAMPLE_LEDGER_VARIABLE,
+            "url_path": "entries",
+            "records_at": "entries",
+            "paging": {"after_param": "after", "after_from": "seq", "after_start": "0"},
+            "column_types": [{"column": "amount", "type": "Decimal", "places": 2}],
+        },
+        explanation="The service gives the entries after a number. The first request sends after=0. The last entry "
+        "of that page has seq 2, so the next sends after=2, and the one after that after=7, which has no entries, so "
+        "the paging stops. seq jumps from 2 to 7, and nothing is skipped or read twice, as counting by an offset "
+        "could.",
+        inputs=Ports({}),
+        outputs=Ports(
+            {
+                _ROWS_PORT: pl.DataFrame(
+                    {
+                        "seq": [1, 2, 7],
+                        "account": ["4000", "1000", "4000"],
+                        "amount": pl.Series(
+                            [decimal.Decimal("1234.56"), decimal.Decimal("100.10"), decimal.Decimal("25.00")],
+                            dtype=pl.Decimal(38, 2),
+                        ),
+                    }
+                ),
+                _FAILURES_PORT: _no_failures(),
+            }
+        ),
+        check_row_order=True,
+        setup=_example_server,
+    )
+
+
+def _recorded_failures_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="one request per account, a failed one recorded",
+        configuration={
+            "url_from": _EXAMPLE_LEDGER_VARIABLE,
+            "url_path": "balances",
+            "requests_from": {
+                "port": "accounts",
+                "name_column": "account",
+                "params": [{"name": "account", "column": "account"}],
+            },
+            "request_column": "account",
+            "column_types": [{"column": "balance", "type": "Decimal", "places": 2}],
+            "on_error": "record",
+        },
+        explanation="Account 9999 is not there, so its request gets HTTP 404. With on_error: record the run goes on: "
+        "account 4000's balance is on `rows`, and the failed request is one row on `failures`, with its status and the "
+        "start of the answer. The address shows LEDGER_API_URL by name, so it reads the same against any service.",
+        inputs=Ports({"accounts": pl.DataFrame({"account": ["4000", "9999"]})}),
+        outputs=Ports(
+            {
+                _ROWS_PORT: pl.DataFrame(
+                    {
+                        "account_name": ["Sales"],
+                        "balance": pl.Series([decimal.Decimal("1234.56")], dtype=pl.Decimal(38, 2)),
+                        "account": ["4000"],
+                    }
+                ),
+                _FAILURES_PORT: pl.DataFrame(
+                    {
+                        "request": ["9999"],
+                        "url": ["${LEDGER_API_URL}/balances?account=..."],
+                        "status": [404],
+                        "error": ['HTTP 404 Not Found: {"error": "no account 9999"}'],
+                    },
+                    schema=_FAILURES_SCHEMA,
+                ),
+            }
+        ),
+        check_row_order=True,
+        setup=_example_server,
     )
 
 
