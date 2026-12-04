@@ -213,7 +213,17 @@ class GetApi:
             "headers": ConfigField(
                 type="array",
                 description="Plain headers to send, each a name and a value. Never a credential.",
-                items=ConfigField(type="object", description="One header.", fields=name_value),
+                items=ConfigField(
+                    type="object",
+                    description="One header.",
+                    fields={
+                        **name_value,
+                        "omit_when_blank": omit_when_blank(
+                            "true: a blank value, empty or only spaces, means the header is not sent at all. Left "
+                            "out, a blank value is sent as it is."
+                        ),
+                    },
+                ),
             ),
             "header_from": ConfigField(
                 type="array",
@@ -566,6 +576,9 @@ class GetApi:
                 "that is not blank is sent exactly as before. Without it, a blank value in 'params' is sent as it "
                 "is, and one in the plan is refused, as before. With land_to, each manifest entry lists the "
                 "parameters its request left out, as 'params_left_out'.",
+                "omit_when_blank: true on a header in 'headers' works the same way: a blank value, such as "
+                "If-Modified-Since on a full fetch, means the header is not sent at all. With land_to, each "
+                "manifest entry names the headers left out, as 'headers_left_out', never their values.",
                 "Only https:// is used, so nothing travels unencrypted. Plain http:// is refused, except to "
                 "this computer (localhost). An address holding a user name or password is refused.",
                 "A credential is never written in the pipeline file. 'auth' names environment variables: "
@@ -744,7 +757,9 @@ class GetApi:
                 "params": "For example [{name: start_date, value: '2026-01-01'}]. Quote a date or a number, so "
                 "YAML keeps it as text. Add omit_when_blank: true to leave one out when its value is blank, such "
                 "as [{name: from_date, value: '${rules.from_date}', omit_when_blank: true}].",
-                "headers": "For example [{name: Accept-Language, value: en}].",
+                "headers": "For example [{name: Accept-Language, value: en}]. Add omit_when_blank: true to leave one "
+                "out when its value is blank, such as [{name: If-Modified-Since, value: '${rules.since}', "
+                "omit_when_blank: true}].",
                 "header_from": "For example [{name: X-Api-Key, env: PARTNER_A_API_KEY}].",
                 "auth": "For example {kind: bearer, token_from: API_TOKEN}.",
                 "records_at": "For example 'observations', or 'data.items'.",
@@ -1221,17 +1236,21 @@ def _live_reads(
     still stop the run.
     """
     headers: dict[str, str] = {"Accept": "text/csv"} if config["format"] == _CSV else {}
-    headers.update({entry["name"]: entry["value"] for entry in config["headers"] or []})
+    headers.update({entry["name"]: entry["value"] for entry in config["headers"] or [] if not _omitted(entry, entry["value"])})
     headers.update(credential_headers(client, config["auth"], config["header_from"] or []))
     reads: list[_Read] = []
     failures: list[Failure] = []
     keyset = (config["paging"] or {}).get("after_param") is not None
     step_left_out = _left_out(config)
+    # The names only: a header's value is never landed.
+    headers_left_out = tuple(entry["name"] for entry in config["headers"] or [] if _omitted(entry, entry["value"]))
     for index, request in enumerate(requests):
         total = 0
         stated: int | None = None
         before = len(reads)
         left_out = (("params_left_out", [*step_left_out, *request.left_out]),) if _records_left_out(config) else ()
+        if any(entry.get("omit_when_blank") for entry in config["headers"] or []):
+            left_out += (("headers_left_out", list(headers_left_out)),)
         try:
             for page in _pages(client, _request_address(first, request), headers, config, request):
                 prefix = "" if request.name is None else f"request {request.name!r}, "
@@ -1641,7 +1660,7 @@ def _first_address(config: Mapping[str, Any]) -> str:
 
 
 def _omitted(entry: Mapping[str, Any], value: str | None) -> bool:
-    """Whether a query parameter is left out: it says omit_when_blank and its value is null, empty or only spaces."""
+    """Whether a parameter or header is left out: it says omit_when_blank and its value is null, empty or only spaces."""
     return bool(entry.get("omit_when_blank")) and (value is None or not value.strip())
 
 

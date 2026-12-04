@@ -1001,6 +1001,15 @@
                 "required": true,
                 "type": "string"
               },
+              "omit_when_blank": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "boolean"
+              },
               "value": {
                 "default": null,
                 "enum": null,

@@ -7,6 +7,15 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-04
+
+### Added
+
+- **get_api can leave a blank header out.** `omit_when_blank: true` on a header in `headers`, as on a
+  parameter, means a blank value is not sent at all, so a full fetch sends no `If-Modified-Since` and a
+  later one sends it. With `land_to`, each manifest entry names the headers left out, as
+  `headers_left_out`, never their values.
+
 ## [0.27.0] - 2026-12-04
 
 Writers now wait for a pipeline's checks, a timestamp's zone must match the database column it goes
@@ -1612,7 +1621,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.1...HEAD
+[0.27.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.0...v0.27.1
 [0.27.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.1...v0.26.0
 [0.25.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.0...v0.25.1

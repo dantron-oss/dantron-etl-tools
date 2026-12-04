@@ -13,6 +13,9 @@ Every request goes to a server on this computer. The rules pinned here, each wit
   (an empty list when none was). The mirror: with no parameter set to omit_when_blank, no entry has
   'params_left_out'.
 - A replay of such a landing gives the rows the live run gave.
+- headers[].omit_when_blank: true leaves a header out when its value is blank, and each manifest entry
+  names it in 'headers_left_out'. The mirror: a header that is not blank is sent; without the setting a
+  blank header is sent empty, as before, and no entry has 'headers_left_out'.
 """
 
 import json
@@ -136,3 +139,34 @@ class TestTheManifest:
         run(api_server, Ports({"plan": plan}), **planned(), land_to=str(tmp_path / "landed"))
         manifest = json.loads((tmp_path / "landed" / "manifest.json").read_bytes())
         assert all("params_left_out" not in entry for entry in manifest.values())
+
+
+class TestHeaders:
+    @staticmethod
+    def sent(server: Any) -> dict[str, str]:
+        return {name.casefold(): value for name, value in server.requests[-1][2].items()}
+
+    @pytest.mark.parametrize("value", ["", "  "])
+    def test_a_blank_header_is_not_sent_and_the_manifest_names_it(self, api_server: Any, tmp_path: Any, value: str) -> None:
+        api_server.answer("/e", [{"amount": 1}])
+        headers = [{"name": "If-Modified-Since", "value": value, "omit_when_blank": True}, {"name": "Accept-Language", "value": "en"}]
+        run(api_server, headers=headers, land_to=str(tmp_path / "landed"))
+        assert "if-modified-since" not in self.sent(api_server) and self.sent(api_server)["accept-language"] == "en"
+        manifest = json.loads((tmp_path / "landed" / "manifest.json").read_bytes())
+        assert [entry["headers_left_out"] for entry in manifest.values()] == [["If-Modified-Since"]]
+
+    def test_mirror_a_header_that_is_not_blank_is_sent_and_named_nowhere(self, api_server: Any, tmp_path: Any) -> None:
+        api_server.answer("/e", [{"amount": 1}])
+        headers = [{"name": "If-Modified-Since", "value": "2026-11-01T00:00:00", "omit_when_blank": True}]
+        run(api_server, headers=headers, land_to=str(tmp_path / "landed"))
+        assert self.sent(api_server)["if-modified-since"] == "2026-11-01T00:00:00"
+        landed = (tmp_path / "landed" / "manifest.json").read_bytes()
+        assert [entry["headers_left_out"] for entry in json.loads(landed).values()] == [[]]
+        assert b"2026-11-01T00:00:00" not in landed
+
+    def test_mirror_without_the_setting_a_blank_header_is_sent_empty(self, api_server: Any, tmp_path: Any) -> None:
+        api_server.answer("/e", [{"amount": 1}])
+        run(api_server, headers=[{"name": "If-Modified-Since", "value": ""}], land_to=str(tmp_path / "landed"))
+        assert self.sent(api_server)["if-modified-since"] == ""
+        manifest = json.loads((tmp_path / "landed" / "manifest.json").read_bytes())
+        assert all("headers_left_out" not in entry for entry in manifest.values())
