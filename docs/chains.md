@@ -207,6 +207,7 @@ pipelines:
   the run writes into. The plan shows such a value as "set when the run starts", and a file named
   with it as `out/<set when the run starts>/first.csv`: the moment is only known when the run
   starts. The saved chain run holds the real value, and the confirmation still matches.
+  `run_started_utc()` is the same moment in UTC, and is handed on the same way.
 - The plan, the chain's page and the saved chain run show each derived value with its expression.
   The page has no field for one.
 - Where a derived value is used: the plan lists the pipelines that write `${rules.period_end}`
@@ -464,8 +465,9 @@ it. `run_member` refuses a task that uses the value without it, and never reads 
 
 A chain whose pipelines or derived values call `today()` or `run_started()` should read the date and
 the moment once in the flow, and pass them to every task: `run_member(..., as_of=day,
-run_started=moment)`, with `moment = datetime.now().replace(microsecond=0)`. Left out, each task
-reads its own clock, and two tasks can disagree.
+run_started=moment)`, with `moment = datetime.now().astimezone().replace(microsecond=0)`. The offset
+lets `run_started_utc()` give the same moment in UTC; a moment with no offset is refused by a
+pipeline that calls it. Left out, each task reads its own clock, and two tasks can disagree.
 
 ## From Python
 

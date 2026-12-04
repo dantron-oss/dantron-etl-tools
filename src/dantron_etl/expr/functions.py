@@ -40,7 +40,7 @@ from .dates import MAX_YEAR, MIN_YEAR, count_between, date_or_null, days_in_mont
 from .errors import Refusal
 from .families import Family
 from .formatting import rounded_half_away, written_as_text
-from .today import RUN_STARTED, TODAY, date_for_today, moment_for_run_started
+from .today import RUN_STARTED, RUN_STARTED_UTC, TODAY, date_for_today, instant_for_run_started_utc, moment_for_run_started
 
 
 @dataclass(frozen=True)
@@ -117,6 +117,14 @@ def _today() -> pl.Expr:
 def _run_started() -> pl.Expr:
     """The moment the run started, the same on every row and in every step. Why: docs/design/expressions.md#run_started"""
     return pl.lit(moment_for_run_started(), dtype=pl.Datetime("us"))
+
+
+def _run_started_utc() -> pl.Expr:
+    """The moment the run started as a UTC instant, the same on every row and in every step.
+
+    Why: docs/design/expressions.md#run_started_utc
+    """
+    return pl.lit(instant_for_run_started_utc(), dtype=pl.Datetime("us", "UTC"))
 
 
 def _coalesce(*parts: pl.Expr) -> pl.Expr:
@@ -800,8 +808,19 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
         result_dtype=pl.Datetime("us"),
         to_polars=_run_started,
         summary="The moment the run started, by the computer's clock, to the second, the same in every row and "
-        "step: Alteryx's DateTimeNow, read once for the run. --as-of does not move it.",
+        "step: Alteryx's DateTimeNow, read once for the run. --as-of does not move it. It is local time with "
+        "no zone: to compare it with instants from the data, such as from_epoch(), use run_started_utc().",
         example="run_started()",
+    ),
+    Function(
+        RUN_STARTED_UTC,
+        params=(),
+        result=Family.DATE,
+        result_dtype=pl.Datetime("us", "UTC"),
+        to_polars=_run_started_utc,
+        summary="The same moment as run_started(), as an instant in UTC: the one to compare with instants from "
+        "the data, such as from_epoch(), whatever zone the computer is in.",
+        example="run_started_utc()",
     ),
     Function(
         "year",

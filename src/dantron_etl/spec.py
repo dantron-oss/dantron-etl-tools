@@ -17,7 +17,7 @@ from typing import Any
 from .config import expression_values
 from .errors import PipelineError, name_choices
 from .contract import column_references_for
-from .expr import calls_run_started, calls_today
+from .expr import calls_run_started, calls_run_started_utc, calls_today
 from .registry import REGISTRY, ToolRegistry
 
 __all__ = ["Container", "Lane", "Pipeline", "PortRef", "Step"]
@@ -105,8 +105,9 @@ class Pipeline:
     #: The date every ``today()`` in the flow gives. None until one is given; a run of a flow that calls
     #: ``today()`` is refused without it. Why: docs/design/expressions.md#today
     as_of: date | None = field(default=None, compare=False)
-    #: The moment every ``run_started()`` in the flow gives. None until a run starts: the runner then
-    #: reads the clock once. Why: docs/design/expressions.md#run_started
+    #: The moment every ``run_started()`` and ``run_started_utc()`` in the flow gives: local wall-clock
+    #: time, with its UTC offset when known. None until a run starts: the runner then reads the clock
+    #: once. Why: docs/design/expressions.md#run_started
     run_started: datetime | None = field(default=None, compare=False)
     # Lookups built once: step by id, the readers of each port, and the checks each writer waits for.
     _by_id: Mapping[str, Step] = field(init=False, compare=False, repr=False)
@@ -227,7 +228,7 @@ class Pipeline:
         with a cached frame still matches, the flow that made the frame has not changed. For a step
         with several output ports the port name is included too. Each step's ``id``, ``tool``,
         ``config`` and ``inputs`` are covered, ``as_of`` for a step that calls ``today()``, and
-        ``run_started`` for a step that calls ``run_started()``; ``lane``, ``stage``, ``why`` and
+        ``run_started`` for a step that calls ``run_started()`` or ``run_started_utc()``; ``lane``, ``stage``, ``why`` and
         ``container`` are not. So a frame made by a step that calls ``run_started()`` matches only
         within the run that made it.
         Refuses an unknown step or port.
@@ -349,8 +350,12 @@ class Pipeline:
         return self._steps_calling(calls_today)
 
     def run_started_steps(self) -> tuple[str, ...]:
-        """Return the ids of the steps whose expressions call ``run_started()``, in file order."""
+        """Return the ids of the steps whose expressions call ``run_started()`` or ``run_started_utc()``, in file order."""
         return self._steps_calling(calls_run_started)
+
+    def run_started_utc_steps(self) -> tuple[str, ...]:
+        """Return the ids of the steps whose expressions call ``run_started_utc()``, in file order."""
+        return self._steps_calling(calls_run_started_utc)
 
     def _steps_calling(self, calls: Callable[[str], bool]) -> tuple[str, ...]:
         registry = self.registry if self.registry is not None else REGISTRY

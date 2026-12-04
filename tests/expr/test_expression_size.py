@@ -1031,7 +1031,8 @@ class TestTheSizeGuard:
             "quarter": "quarter([t])", "regex_extract": "regex_extract([s], '([0-9]+)', 1)", "regex_match": "regex_match([s], '^a$')",
             "regex_replace": "regex_replace([s], 'a', 'b')", "right": "right([s], 4)", "round": "round([b], 2)", "sign": "sign([b])",
             "split_part": "split_part([s], '-', 2)", "starts_with": "starts_with([s], 'a')", "substr": "substr([s], 2, 3)",
-            "today": "today()", "run_started": "run_started()", "trim": "trim([s])", "upper": "upper([s])", "uuid5": "uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', [s])",
+            "today": "today()", "run_started": "run_started()",
+            "run_started_utc": "run_started_utc()", "trim": "trim([s])", "upper": "upper([s])", "uuid5": "uuid5('6ba7b810-9dad-11d1-80b4-00c04fd430c8', [s])",
             "year": "year([t])", "from_epoch": "from_epoch([i], 'ms')", "local_time": "local_time([t], 'America/New_York', 'UTC')",
             "with_zone": "with_zone([t], 'America/New_York')",
         }

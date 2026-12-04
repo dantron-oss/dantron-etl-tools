@@ -79,6 +79,7 @@ CALLS: dict[str, list[str]] = {
     "fill": ["[t]", "'a'", "[t]", "'b'", "[t]"],  # a template from a column, so no pair is refused as unused
     "today": [],  # no argument to make null
     "run_started": [],  # no argument to make null
+    "run_started_utc": [],  # no argument to make null
 }
 
 # A null is skipped by these, so the answer is the other value; or (nullif's second) compared with nothing.

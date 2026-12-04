@@ -315,6 +315,9 @@ class RunRecord:
     #: The moment the run started, which every run_started() in it gave, as ISO 8601 text with no zone.
     #: None for a run saved before it was recorded, or refused before it started.
     run_started: str | None = None
+    #: The same moment in UTC, which every run_started_utc() in it gave, as ISO 8601 text. None for a
+    #: run saved before it was recorded, or given a moment with no UTC offset.
+    run_started_utc: str | None = None
     #: What the run's show_message steps showed, when it finished. Not saved in run.json: the lines
     #: are on each step's `shown` port, kept with the run's other frames.
     messages: tuple[Message, ...] = ()
@@ -368,6 +371,7 @@ def _read(directory: Path, name: str) -> RunRecord | None:
                 focus=_saved_focus(data, name),
                 rows_saved=data.get("rows_saved", True) is not False,
                 run_started=data["run_started"] if isinstance(data.get("run_started"), str) else None,
+                run_started_utc=data["run_started_utc"] if isinstance(data.get("run_started_utc"), str) else None,
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             return _unknown(name, directory, record_file)
@@ -664,6 +668,8 @@ def _save_trace(
     data["steps_ran"] = sum(1 for event in trace.events if event.step_id != data["failed_step"])
     if trace.run_started is not None:
         data["run_started"] = trace.run_started.isoformat()
+    if trace.run_started_utc is not None:
+        data["run_started_utc"] = trace.run_started_utc.isoformat()
     data["focus"] = _focus_data(focus)
     read = {
         event.step_id: [{"file": one.name, "rows": one.rows, "sha256": one.sha256} for one in event.files_read]
