@@ -17,9 +17,13 @@ MIN_YEAR: Final[int] = 1
 MAX_YEAR: Final[int] = 9999
 
 
-
 def zone_is_known(zone: str) -> bool:
-    """Whether the engine knows a time zone by this name, such as UTC or America/Toronto."""
+    """Whether the engine knows a time zone by this name, such as UTC or America/Toronto.
+
+    Blank text is no zone: the engine would quietly use a timestamp's own zone for it.
+    """
+    if not zone.strip():
+        return False
     try:
         pl.Series([None], dtype=pl.Datetime("us")).dt.replace_time_zone(zone)
     except pl.exceptions.PolarsError:
