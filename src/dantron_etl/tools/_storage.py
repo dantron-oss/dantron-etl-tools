@@ -1,8 +1,8 @@
 """Files kept in cloud storage, named by an address such as 's3://bucket/folder/file.csv'.
 
 A file tool's path can be a file on this computer or an address in a storage service. The part
-before '://' says which service, and each service is a backend. Only Amazon S3 ('s3://') is built;
-any other scheme is refused, naming the ones that are.
+before '://' says which service, and each service is a backend, kept in the core storage layer that
+saved runs use too. Any scheme no backend serves is refused, naming the ones that are.
 
 Reading fetches the object's bytes and hands them to the same code that reads a local file.
 Writing builds the file exactly as a local write does, then uploads it. Every check that comes
@@ -14,105 +14,37 @@ Why: docs/design/tools.md#files-in-cloud-storage
 
 import fnmatch
 import posixpath
-import re
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
-from typing import IO, Any, Final, Protocol
+from typing import IO, Any, Final
 
-from ..authoring import ConfigError, ConfigField
-from ._s3 import S3
+from ..authoring import (
+    STORAGE_SCHEME,
+    Address,
+    Backend,
+    ConfigError,
+    ConfigField,
+    StoredObject,
+    is_remote,
+    storage_backends,
+)
 
-#: A scheme of two letters or more, then '://'. One letter is a Windows drive, as in 'C://data'.
-_SCHEME: Final[re.Pattern[str]] = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]+)://")
+_SCHEME: Final = STORAGE_SCHEME
 _WILDCARDS: Final[str] = "*?["
 #: The start of the lock file a spreadsheet program leaves beside a workbook someone has open.
 _LOCK_FILE_START: Final[str] = "~$"
 
 
-@dataclass(frozen=True)
-class Address:
-    """One object's address, split: the scheme, the bucket (or container), and the key within it."""
-
-    text: str
-    scheme: str
-    bucket: str
-    key: str
-
-
-@dataclass(frozen=True)
-class StoredObject:
-    """One object a listing found: its key, its size in bytes, and when it last changed, in UTC."""
-
-    key: str
-    size: int
-    modified: datetime
-
-
-class Backend(Protocol):
-    """What a storage service must do for the file tools. Each method refuses an error by name."""
-
-    #: The scheme before '://', such as 's3'.
-    scheme: str
-    #: How the service is named in a refusal, such as 'Amazon S3'.
-    title: str
-
-    def settings(self, writes: bool) -> Mapping[str, ConfigField]:
-        """The step settings this service reads, such as the profile to sign in with."""
-        ...
-
-    def notes(self, writes: bool) -> tuple[str, ...]:
-        """The lines a tool's help gives about this service: how to name a file there and sign in."""
-        ...
-
-    def field_help(self, writes: bool) -> Mapping[str, str]:
-        """An example for each of this service's settings."""
-        ...
-
-    def check_settings(self, tool: str, config: Mapping[str, Any], used: bool) -> None:
-        """Refuse settings that do not fit together, or that are given when no address uses them."""
-        ...
-
-    def size(self, tool: str, field: str, address: Address, config: Mapping[str, Any]) -> int | None:
-        """The object's size in bytes, or None when there is no object at the address."""
-        ...
-
-    def fetch(self, tool: str, field: str, address: Address, config: Mapping[str, Any]) -> bytes:
-        """The object's bytes."""
-        ...
-
-    def listing(self, tool: str, field: str, bucket: str, prefix: str, config: Mapping[str, Any]) -> list[StoredObject]:
-        """Every object in the bucket whose key starts with ``prefix``."""
-        ...
-
-    def upload(self, tool: str, address: Address, source: IO[bytes], config: Mapping[str, Any]) -> None:
-        """Store what ``source`` holds, from its start, at the address."""
-        ...
-
-    def delete(self, tool: str, bucket: str, keys: Sequence[str], config: Mapping[str, Any]) -> None:
-        """Remove the objects with these keys."""
-        ...
-
-
-#: Each storage service, by its scheme. A new one is added here, and every file tool takes its addresses.
-_BACKENDS: Final[dict[str, Backend]] = {backend.scheme: backend for backend in (S3(),)}
-
-
-def _backends() -> dict[str, Backend]:
-    return _BACKENDS
+def _backends() -> Mapping[str, Backend]:
+    """Each storage service, by its scheme: the storage layer's, so a backend added there is served here."""
+    return storage_backends()
 
 
 def supported() -> str:
     """The addresses a step may name, as a refusal lists them."""
     return ", ".join(f"'{scheme}://' ({backend.title})" for scheme, backend in _backends().items())
-
-
-def is_remote(path: Any) -> bool:
-    """Whether ``path`` is an address in a storage service, such as 's3://bucket/key', rather than a file here."""
-    return isinstance(path, str) and _SCHEME.match(path) is not None
 
 
 def address(tool: str, field: str, path: str) -> Address:
@@ -150,7 +82,7 @@ def backend(found: Address) -> Backend:
 
 
 def _notes(writes: bool) -> tuple[str, ...]:
-    found = [line for service in _BACKENDS.values() for line in service.notes(writes)]
+    found = [line for service in _backends().values() for line in service.notes(writes)]
     found.append(
         "Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported."
     )
@@ -166,7 +98,7 @@ STORAGE_WRITE_NOTES: Final[tuple[str, ...]] = _notes(writes=True)
 def storage_field_help(*, writes: bool) -> dict[str, str]:
     """An example for each setting storage_settings adds."""
     found: dict[str, str] = {}
-    for service in _BACKENDS.values():
+    for service in _backends().values():
         found.update(service.field_help(writes))
     return found
 

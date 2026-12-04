@@ -3,7 +3,8 @@
 Each pipeline runs in a process of its own, so the memory it held is given back when it ends and a
 pipeline the system stops cannot take the others with it. At most ``max_parallel`` run at a time.
 A pipeline that fails stops every pipeline that waits for it; the others carry on. Each pipeline's
-run is saved as it is when run alone, and the chain's run is saved beside them.
+run is saved as it is when run alone, and the chain's run is saved beside them: in the runs folder,
+or, when the project keeps its runs in storage, uploaded there as one file.
 
 Why: docs/design/chains.md#running-a-chain
 """
@@ -17,7 +18,7 @@ import secrets
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import FIRST_COMPLETED, Executor, Future, ProcessPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,8 @@ from ..viewer.project import (
     today_in,
 )
 from ..viewer.messages import Message, from_plain, to_plain
+from ..errors import ConfigError
+from ..viewer import run_store
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
 from .chain_file import ChainError, read_chain_file
 from .plan import ChainPlan, load_chain, open_project, plan_chain
@@ -73,7 +76,8 @@ class MemberResult:
     steps_total: int = 0
     failed_step: str | None = None
     message: str | None = None
-    #: The folder its run was saved in, while that run is still the one kept there.
+    #: Where its run was saved: its folder, while that run is still the one kept there, or, in storage,
+    #: its folder's address, which the command's ``view --run`` opens.
     directory: str | None = None
     #: What its show_message steps showed, when it finished. Not saved with the chain's run: the
     #: lines are kept in the pipeline's own run.
@@ -106,6 +110,8 @@ class ChainRun:
     run_started: str | None = None
     #: The same moment in UTC, which run_started_utc() gave. None when its UTC offset was not known.
     run_started_utc: str | None = None
+    #: Where the chain's run is kept: ``saved`` as text, or, in storage, the address it was uploaded to.
+    saved_to: str = ""
 
     def member(self, name: str) -> MemberResult:
         return next(result for result in self.members if result.pipeline == name)
@@ -243,7 +249,10 @@ def _run_members(
         pool.shutdown(wait=False, cancel_futures=True)
         for future, member in running.items():
             results[member] = MemberResult(member, FAILED, message="stopped: the chain's run was interrupted")
-        _save(plan, covered, results, started, "stopped", day, zone, taken, moment=moment)
+        try:
+            _save(plan, covered, results, started, "stopped", day, zone, taken, moment=moment)
+        except ChainError:
+            pass  # the chain's run is kept on this computer; what stopped the run is the error to raise
         raise
     pool.shutdown(wait=True)
     if stop is not None:
@@ -383,7 +392,7 @@ def _record_fields(record: RunRecord) -> dict[str, Any]:
         "steps_total": record.steps_total,
         "failed_step": record.failed_step,
         "message": record.message,
-        "directory": str(record.directory),
+        "directory": record.saved_to or str(record.directory),
         "messages": to_plain(record.messages),
     }
 
@@ -542,13 +551,27 @@ def _save(
         run_started=wall_time(moment).isoformat() if moment is not None else None,
         run_started_utc=_utc_text(moment),
     )
-    data = {key: value for key, value in asdict(run).items() if key != "saved"}
+    data = {key: value for key, value in asdict(run).items() if key not in ("saved", "saved_to")}
     data["members"] = [{key: value for key, value in member.items() if key != "messages"} for member in data["members"]]
     incoming = folder / f".{target.name}.incoming"
     incoming.write_text(json.dumps(data, indent=2), encoding="utf8")
     _owner_only(incoming, 0o600)
     os.replace(incoming, target)
-    return run
+    store = plan.project.runs_store
+    if store is None:
+        return replace(run, saved_to=str(target))
+    # One object is stored whole or not at all, so the chain's run needs no complete.json of its own.
+    # Why: docs/design/run-storage.md#a-chains-run
+    address = run_store.chain_run_address(store, folder.name, target.name)
+    try:
+        run_store.upload_file(address, plan.project.runs_storage, target)
+    except ConfigError as refusal:
+        raise ChainError(
+            f"Chain '{plan.name}' ran, and its run was saved on this computer but could not be uploaded to "
+            f"'{address}': {refusal}. The chain's run is still at {target}."
+        ) from refusal
+    target.unlink(missing_ok=True)
+    return replace(run, saved_to=address)
 
 
 def _plain(values: Mapping[str, Any]) -> dict[str, Any]:
@@ -568,18 +591,42 @@ def _taken_record(plan: ChainPlan, name: str, taken: Mapping[str, Any]) -> dict[
     return {"value": value, "how": how, "pipeline": rule.pipeline, "file": rule.file, "column": rule.column}
 
 
-def chain_runs(project: Project, name: str) -> tuple[ChainRun, ...]:
-    """A chain's saved runs, the latest first. A file that does not read back is skipped."""
+def chain_runs(project: Project, name: str, *, limit: int | None = None) -> tuple[ChainRun, ...]:
+    """A chain's saved runs, the latest first, at most ``limit`` of them. A file that does not read back is skipped.
+
+    When the project keeps its runs in storage, they are read from there.
+    """
+    if project.runs_store is not None:
+        found = []
+        for address, data in run_store.stored_chain_runs(project.runs_store, project.runs_storage, f"{name}{CHAIN_RUNS_SUFFIX}"):
+            run = _chain_run(dict(data), Path(run_store.file_name(address)), address)
+            if run is not None:
+                found.append(run)
+                if limit is not None and len(found) >= limit:
+                    break
+        return tuple(found)
     folder = project.runs_folder / f"{name}{CHAIN_RUNS_SUFFIX}"
     if not folder.is_dir():
         return ()
-    found: list[ChainRun] = []
+    runs: list[ChainRun] = []
     for path in sorted(folder.glob("*.json"), reverse=True):
+        if limit is not None and len(runs) >= limit:
+            break
         try:
             data = json.loads(path.read_text(encoding="utf8"))
-            members = tuple(MemberResult(**member) for member in data.pop("members"))
-            covered = tuple(data.pop("covered"))
-            found.append(ChainRun(**data, covered=covered, members=members, saved=path))
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError):
             continue
-    return tuple(found)
+        run = _chain_run(data, path, str(path))
+        if run is not None:
+            runs.append(run)
+    return tuple(runs)
+
+
+def _chain_run(data: dict[str, Any], saved: Path, saved_to: str) -> ChainRun | None:
+    """A chain's run as saved, or None when it does not read back."""
+    try:
+        members = tuple(MemberResult(**member) for member in data.pop("members"))
+        covered = tuple(data.pop("covered"))
+        return ChainRun(**data, covered=covered, members=members, saved=saved, saved_to=saved_to)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None

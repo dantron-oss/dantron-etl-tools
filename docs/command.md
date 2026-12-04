@@ -11,6 +11,7 @@ Run it from anywhere inside a project. A project is a folder with an `etl-projec
 | `dantron-etl new <folder>` | Makes a new project with a working example, and launchers you can double-click. |
 | `dantron-etl init [folder]` | Adds the settings file, the launchers, a `viewer` target in the Makefile and a `.gitignore` line for saved runs to a repo you already have. Writes only what is missing and never overwrites a file. |
 | `dantron-etl view` | Starts the viewer on this computer only, opens your browser, and prints the address. Runs until ctrl-c. A second `view` for the same project opens the one already running. |
+| `dantron-etl view --run <folder or address>` | Opens one saved run, wherever it is kept: its folder, a full path, or its address in storage, such as `s3://bucket/etl-runs/orders/<run id>`, as the run printed when it was saved. Needs no project. See [Where runs are kept](where-runs-are-kept.md). |
 | `dantron-etl run <pipeline>` | Runs a preview: every step except the writers and the steps after them. Prints each step and saves the run for the viewer. |
 | `dantron-etl run <pipeline> --write` | A real run. Lists every file and table it will write and asks you to type the pipeline's name first. `--yes` skips the question, for scheduled jobs. |
 | `dantron-etl run <chain>` | Checks a chain and prints its plan: the order, the values, what passes between its pipelines. Runs nothing. |
@@ -152,7 +153,7 @@ Example:
 ### `dantron-etl view`
 
 ```text
-usage: dantron-etl view [-h] [--port PORT] [--host HOST] [--no-browser]
+usage: dantron-etl view [-h] [--port PORT] [--host HOST] [--no-browser] [--run FOLDER_OR_ADDRESS]
 
 Open the viewer for the project you are in.
 
@@ -161,11 +162,17 @@ The viewer lists every pipeline. From there you can run a preview and look at ev
 It keeps running until you press ctrl-c. If it is already running for this project, it is
 opened again instead of starting a second one.
 
+With --run, it opens one saved run, wherever it is kept: its folder, or its address in storage
+such as s3://bucket/etl-runs/orders/<run id>, as the run reported when it was saved. That needs
+no project: only a sign-in to the storage, when the run is kept there.
+
 options:
-  -h, --help    show this help message and exit
-  --port PORT   the port to use (default 8899)
-  --host HOST   the address to listen on (default 127.0.0.1, this computer only)
-  --no-browser  do not open the browser; just print the address
+  -h, --help            show this help message and exit
+  --port PORT           the port to use (default 8899)
+  --host HOST           the address to listen on (default 127.0.0.1, this computer only)
+  --no-browser          do not open the browser; just print the address
+  --run FOLDER_OR_ADDRESS
+                        open this one saved run: its folder, or its address in storage
 
 Example:
   dantron-etl view

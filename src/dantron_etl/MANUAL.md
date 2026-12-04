@@ -1531,6 +1531,14 @@ them. Those rows can be personal or financial data.
   viewer says where rows would be that they are not saved. A failed step's message is kept, since it
   says why the run stopped, and can name one value; the example rows it lists are left out.
 
+`runs_folder` can be a folder in the project, a full path (a mounted drive or a share), or an
+address in storage such as `s3://bucket/etl-runs`, with `runs_storage: {aws_profile: <name>}` to
+sign in. Use storage when runs happen on a machine that goes away, such as a cloud worker: each run
+is uploaded to a folder of its own with `complete.json` last, the viewer lists and opens runs from
+there, and `dantron-etl view --run <address>` opens one run, the address each save reports as
+`saved_to`. Expiring old runs is the storage's own lifecycle rule. docs/where-runs-are-kept.md has
+the details.
+
 ---
 
 ## 7c. Several pipelines in order: chains

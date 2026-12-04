@@ -107,6 +107,15 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [The environment variable comes first, and is checked](paths.md#the-environment-variable-comes-first-and-is-checked)
 - [What marks a project](paths.md#what-marks-a-project)
 
+## [Runs kept in storage that lasts](run-storage.md)
+
+- [One storage layer](run-storage.md#one-storage-layer)
+- [Where runs are kept](run-storage.md#where-runs-are-kept)
+- [Saving a run](run-storage.md#saving-a-run)
+- [A chain's run](run-storage.md#a-chains-run)
+- [Opening a run](run-storage.md#opening-a-run)
+- [What stays on this computer](run-storage.md#what-stays-on-this-computer)
+
 ## [Asking the database for fewer rows](sql-target.md)
 
 - [A narrow part of the language](sql-target.md#a-narrow-part-of-the-language)

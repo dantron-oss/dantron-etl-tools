@@ -6,6 +6,9 @@ the run's own folder. A real run also writes, and only after the reader has conf
 
 Each run is written into a hidden folder first and then renamed into place. A run that fails or is
 refused goes into ``<name>.failed`` and leaves ``<name>``, the last good run, as it was.
+
+A project whose runs are kept in storage, such as 's3://bucket/etl-runs', saves each run the same
+way on this computer, then uploads it to a folder of its own there: see run_store.py.
 """
 
 from __future__ import annotations
@@ -26,16 +29,18 @@ from typing import Any
 import polars as pl
 
 from ..db import describe_connection
-from ..errors import DataError, ToolError
+from ..errors import ConfigError, DataError, ToolError
 from ..expr import ExpressionError
 from ..focus import EntityOption, FocusError, FocusSpec, available_entities
 from ..preview import MANIFEST, PAGE_NAME, persist_panels, persist_trace
 from ..preview_landing import LANDED, landed_folder_name, preview_lands_in
 from ..runner import run_pipeline
 from ..spec import Pipeline
+from ..storage import is_remote
 from ..trace import PipelineTrace, StepEvent, StepFailedError
+from . import run_store
 from .messages import SHOWS_ONLY, Message, messages
-from .project import SETTINGS_FILE, Project, PipelineEntry, ProjectError, load_entry, today_in
+from .project import LOCAL_WORK_FOLDER, SETTINGS_FILE, Project, PipelineEntry, ProjectError, load_entry, today_in
 from .project_settings import parse_focus
 from .render import build, build_panels
 
@@ -44,12 +49,16 @@ __all__ = [
     "FAILED_SUFFIX",
     "KINDS",
     "RUN_FILE",
+    "UNSENT_SUFFIX",
     "Plan",
     "RunRecord",
     "Write",
     "execute",
     "last_runs",
     "latest",
+    "open_run",
+    "project_runs",
+    "run_files",
     "preview_plan",
     "run_folder",
     "save_run",
@@ -59,6 +68,8 @@ __all__ = [
 
 RUN_FILE = "run.json"
 FAILED_SUFFIX = ".failed"
+#: A run kept in storage whose upload failed stays on this computer in ``<runs folder>/<name>.unsent/<run id>``.
+UNSENT_SUFFIX = ".unsent"
 ENTITIES_FILE = "entities.json"
 WRITER_CATEGORY = "output"
 KINDS = ("preview", "real")
@@ -325,6 +336,10 @@ class RunRecord:
     #: What the run's show_message steps showed, when it finished. Not saved in run.json: the lines
     #: are on each step's `shown` port, kept with the run's other frames.
     messages: tuple[Message, ...] = ()
+    #: Where the run is kept: its folder on this computer, or its folder's address in storage, such as
+    #: 's3://bucket/etl-runs/orders/2026-12-04T10-15-00-000000Z-1a2b3c'. The command's ``view --run`` opens it.
+    #: For a run in storage, ``directory`` is the folder on this computer its files are fetched into.
+    saved_to: str = ""
 
 
 def _focus_data(focus: FocusSpec | None) -> dict[str, Any] | None:
@@ -350,7 +365,7 @@ def _now() -> str:
 def _unknown(name: str, directory: Path, stamp: Path) -> RunRecord:
     """A run saved by something else: it has ports but no record of how it ran."""
     started = datetime.fromtimestamp(stamp.stat().st_mtime).astimezone().isoformat()
-    return RunRecord(name, "unknown", "unknown", started, None, 0, 0, (), None, None, directory)
+    return RunRecord(name, "unknown", "unknown", started, None, 0, 0, (), None, None, directory, saved_to=str(directory))
 
 
 def _read(directory: Path, name: str) -> RunRecord | None:
@@ -376,6 +391,7 @@ def _read(directory: Path, name: str) -> RunRecord | None:
                 rows_saved=data.get("rows_saved", True) is not False,
                 run_started=data["run_started"] if isinstance(data.get("run_started"), str) else None,
                 run_started_utc=data["run_started_utc"] if isinstance(data.get("run_started_utc"), str) else None,
+                saved_to=str(directory),
             )
         except (ValueError, KeyError, TypeError, AttributeError):
             return _unknown(name, directory, record_file)
@@ -418,6 +434,70 @@ def latest(good: RunRecord | None, failed: RunRecord | None) -> RunRecord | None
     if good is None or failed is None:
         return good or failed
     return failed if _when(failed) >= _when(good) else good
+
+
+def project_runs(project: Project, name: str) -> tuple[RunRecord | None, RunRecord | None]:
+    """The last good run of pipeline ``name`` and the last failed or refused one, wherever the project keeps runs.
+
+    In storage, the failed one is kept only when it is newer than the good one, as a good run saved to
+    a folder deletes the failed one. A run whose upload did not finish is never one of them.
+    """
+    if project.runs_store is None:
+        return last_runs(project.runs_folder, name)
+    failed = None
+    for address, marker in run_store.stored_runs(project.runs_store, project.runs_storage, name):
+        record = _stored_record(address, marker)
+        if record.outcome == "finished":
+            return record, failed
+        failed = failed or record
+    return None, failed
+
+
+def _stored_record(address: str, marker: Mapping[str, Any]) -> RunRecord:
+    """The record of a run kept in storage, from its complete.json. Its files are fetched into ``directory``."""
+    data = dict(marker["run"])
+    data.setdefault("pipeline", run_store.file_name(address.rsplit("/", 1)[0]))
+    try:
+        return replace(_record(run_store.cache_folder(address), data), saved_to=address)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        started = str(marker.get("uploaded") or "")
+        directory = run_store.cache_folder(address)
+        return RunRecord(str(data["pipeline"]), "unknown", "unknown", started, None, 0, 0, (), None, None, directory, saved_to=address)
+
+
+def open_run(where: str, settings: Mapping[str, Any] | None = None) -> RunRecord:
+    """The saved run at ``where``: a run's folder on this computer, or the address of one in storage.
+
+    ``where`` is what a save reports as ``saved_to``. ``settings`` are the storage's sign-in settings,
+    such as a project's runs_storage. Refused with a ProjectError when no saved run is there.
+    """
+    if is_remote(where):
+        try:
+            marker = run_store.read_marker(where, settings or {})
+        except ConfigError as refusal:
+            raise ProjectError(str(refusal)) from refusal
+        if marker is None:
+            raise ProjectError(
+                f"There is no complete run at '{where}': its {run_store.COMPLETE_FILE} is not there. A run whose "
+                f"upload did not finish is never shown. Check the address: it is the run's own folder, as the "
+                f"run reported when it was saved."
+            )
+        return _stored_record(where.rstrip("/"), marker)
+    folder = Path(where).resolve()
+    record = _read(folder, folder.name)
+    if record is None:
+        raise ProjectError(
+            f"There is no saved run in {where}: it holds neither {RUN_FILE} nor {MANIFEST}. Name the run's own "
+            f"folder, as the run reported when it was saved."
+        )
+    return record
+
+
+def run_files(record: RunRecord, settings: Mapping[str, Any] | None = None) -> Callable[[str], bool] | None:
+    """For a run kept in storage, what fetches one of its files into ``record.directory``; None for a run here."""
+    if not is_remote(record.saved_to):
+        return None
+    return run_store.fetcher(record.saved_to, settings or {})
 
 
 def _swap_in(incoming: Path, target: Path) -> None:
@@ -471,6 +551,10 @@ def _make_folder(folder: Path) -> None:
         except FileExistsError:
             continue  # made by another save at the same moment; left as it is
         _owner_only(one, _OWNER_ONLY_FOLDER)
+        if one.name == LOCAL_WORK_FOLDER:
+            # What a project keeps here is for this computer only, never for its repository.
+            with contextlib.suppress(OSError):
+                (one / ".gitignore").write_bytes(b"*\n")
 
 
 def _keep_for_owner(incoming: Path) -> None:
@@ -487,40 +571,90 @@ def _slot(project: Project, name: str, good: bool) -> Path:
     return project.runs_folder / (name if good else f"{name}{FAILED_SUFFIX}")
 
 
-def _save(project: Project, name: str, good: bool, fill: Callable[[Path], None]) -> Path:
-    """Write a run into a hidden folder, then move it into the good or the failed slot.
+@dataclass(frozen=True)
+class _Where:
+    """Where one run is saved: its slot folder here, or, in storage, its own folder's address.
+
+    ``folder`` is where the run is, on this computer: the slot, or for a run in storage, the folder it is
+    left in when its upload fails. ``address`` is None for a run saved to a folder.
+    """
+
+    folder: Path
+    address: str | None = None
+
+    @property
+    def shown(self) -> str:
+        return self.address or str(self.folder)
+
+
+def _where(project: Project, name: str, good: bool) -> _Where:
+    """Where the next run of pipeline ``name`` is saved, chosen before anything is written."""
+    if project.runs_store is None:
+        return _Where(_slot(project, name, good))
+    run_id = run_store.new_run_id()
+    unsent = project.runs_folder / f"{name}{UNSENT_SUFFIX}" / run_id
+    return _Where(unsent, run_store.run_address(project.runs_store, name, run_id))
+
+
+def _save(project: Project, name: str, where: _Where, good: bool, fill: Callable[[Path], None]) -> Path:
+    """Write a run into a hidden folder, then move it into the good or the failed slot, or upload it.
 
     The hidden folder is made for the owner only before anything is written into it, so no one else
     can open a file in it at any point. Everything in it is made owner-only before it moves into place.
+    Returns the folder the run is in on this computer, or for a run in storage, its cache folder.
     """
     folder = project.runs_folder
     _make_folder(folder)
     failed_slot = _slot(project, name, False)
-    target = _slot(project, name, good)
     incoming = folder / f".{name}.incoming-{secrets.token_hex(6)}"
     incoming.mkdir(mode=_OWNER_ONLY_FOLDER)
     _owner_only(incoming, _OWNER_ONLY_FOLDER)
     try:
         fill(incoming)
         _keep_for_owner(incoming)
-        _swap_in(incoming, target)
+        if where.address is not None:
+            _upload(project, name, where, incoming)
+            return run_store.cache_folder(where.address)
+        _swap_in(incoming, where.folder)
     except BaseException:
         shutil.rmtree(incoming, ignore_errors=True)
         raise
     # A good run makes the last failed one out of date, so it is deleted.
     if good and failed_slot.exists():
         shutil.rmtree(failed_slot)
-    return target
+    return where.folder
+
+
+def _upload(project: Project, name: str, where: _Where, incoming: Path) -> None:
+    """Upload a run saved in ``incoming`` to its folder in storage, complete.json last, then remove it here.
+
+    When the upload fails, the run is moved to ``where.folder`` and kept, and the refusal says where.
+    Why: docs/design/run-storage.md#saving-a-run
+    """
+    from ..cli import COMMAND
+
+    assert where.address is not None
+    try:
+        run_store.upload_run(where.address, project.runs_storage, incoming)
+    except ConfigError as refusal:
+        _make_folder(where.folder.parent)
+        os.replace(incoming, where.folder)
+        raise ProjectError(
+            f"The run of pipeline '{name}' was saved on this computer but could not be uploaded to "
+            f"'{where.address}': {refusal}. The run is still at {where.folder}. Open it with: "
+            f"{COMMAND} view --run {where.folder}"
+        ) from refusal
+    shutil.rmtree(incoming, ignore_errors=True)
 
 
 def _write_record(directory: Path, record: Mapping[str, Any]) -> None:
     (directory / RUN_FILE).write_text(json.dumps(record, indent=2), encoding="utf8")
 
 
-def _record(directory: Path, data: Mapping[str, Any]) -> RunRecord:
+def _record(directory: Path, data: Mapping[str, Any], saved_to: str | None = None) -> RunRecord:
     # Kept in run.json for a reader, not on the record: the chain's values and the files each step read.
     fields = {key: value for key, value in data.items() if key not in ("chain", "files_read", "as_of", "landed")}
-    fields.update(held_back=tuple(data["held_back"]), directory=directory)
+    fields.update(held_back=tuple(data["held_back"]), directory=directory, saved_to=saved_to or str(directory))
     fields["rows_saved"] = data.get("rows_saved", True) is not False
     fields["focus"] = _saved_focus(data, str(data["pipeline"]))
     return RunRecord(**fields)
@@ -563,8 +697,9 @@ def run_folder(project: Project) -> Path:
 
 def _refuse(project: Project, entry: PipelineEntry, data: dict[str, Any], message: str) -> RunRecord:
     data.update(outcome="refused", message=message, finished=_now())
-    target = _save(project, entry.name, False, lambda into: _write_record(into, data))
-    return _record(target, data)
+    where = _where(project, entry.name, False)
+    target = _save(project, entry.name, where, False, lambda into: _write_record(into, data))
+    return _record(target, data, where.address)
 
 
 def execute(
@@ -706,10 +841,15 @@ def _save_trace(
     if read:
         data["files_read"] = read
     landed = None if staging is None else staging / LANDED
+    good = data["outcome"] == "finished"
+    where = _where(project, str(data["pipeline"]), good)
     if landed is not None and landed.is_dir():
-        slot = _slot(project, str(data["pipeline"]), data["outcome"] == "finished")
         data["landed"] = {
-            event.step_id: str(slot / LANDED / landed_folder_name(event.step_id))
+            event.step_id: (
+                f"{where.address}/{LANDED}/{landed_folder_name(event.step_id)}"
+                if where.address is not None
+                else str(where.folder / LANDED / landed_folder_name(event.step_id))
+            )
             for event in trace.events
             if (landed / landed_folder_name(event.step_id)).is_dir()
         }
@@ -729,8 +869,8 @@ def _save_trace(
         (into / PAGE_NAME).write_text(page, encoding="utf-8")
         _write_record(into, data)
 
-    target = _save(project, str(data["pipeline"]), data["outcome"] == "finished", fill)
-    record = _record(target, data)
+    target = _save(project, str(data["pipeline"]), where, good, fill)
+    record = _record(target, data, where.address)
     return record if failure is not None else replace(record, messages=messages(spec, trace))
 
 

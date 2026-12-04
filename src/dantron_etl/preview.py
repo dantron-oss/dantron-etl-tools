@@ -18,7 +18,7 @@ import re
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, quote, urlparse
@@ -199,13 +199,33 @@ class PortStore:
 
     ``PortStore(directory)`` refuses a directory with no ``ports.json``. It keeps no frame in
     memory: each request reads the Parquet file lazily.
+
+    ``fetch``, for a run kept in storage, makes one of the run's files ready in ``directory`` before
+    it is read: given the file's name, it answers whether the run has it. Each file is fetched the
+    first time it is asked for, so opening a run fetches none of its rows.
     """
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, fetch: Callable[[str], bool] | None = None) -> None:
         self.directory = Path(directory)
-        if not (self.directory / MANIFEST).is_file():
+        self._fetch = fetch
+        if not self._has(MANIFEST):
             raise PreviewError(f"no run has been written to {self.directory}: {MANIFEST} is not there")
         self._manifest: dict[str, Any] | None = None
+
+    def _has(self, name: str) -> bool:
+        """Whether the run has the file ``name``, fetched into ``directory`` first when it is kept in storage."""
+        if self._fetch is not None and not self._fetch(name):
+            return False
+        return (self.directory / name).is_file()
+
+    def file(self, name: str) -> Path:
+        """The path of the run's file ``name``, fetched first when the run is kept in storage.
+
+        Refuses (:class:`PreviewError`) a name that leads outside the run's directory.
+        """
+        found = _inside(self.directory, name)
+        self._has(name)
+        return found
 
     @property
     def manifest(self) -> dict[str, Any]:
@@ -220,7 +240,7 @@ class PortStore:
     def panels(self) -> dict[str, str]:
         """Return the index of steps that have a panel. A run with no panels gives an empty dict."""
         index = self.directory / PANEL_MANIFEST
-        return json.loads(index.read_text(encoding="utf8")) if index.is_file() else {}
+        return json.loads(index.read_text(encoding="utf8")) if self._has(PANEL_MANIFEST) else {}
 
     def panel(self, step: str) -> str:
         """Return the panel markup written for ``step``, exactly as written.
@@ -232,7 +252,8 @@ class PortStore:
         if name is None:
             have = ", ".join(sorted(written)) or "no panels at all"
             raise PreviewError(f"no panel for step {step!r} in this run; it has: {have}")
-        return _inside(self.directory / PANEL_DIR, name).read_text(encoding="utf-8")
+        _inside(self.directory / PANEL_DIR, name)
+        return self.file(f"{PANEL_DIR}/{name}").read_text(encoding="utf-8")
 
     def window(
         self,
@@ -323,7 +344,7 @@ class PortStore:
                     f"no step said anything about the rows of port {port!r}, so it cannot be narrowed to {level!r}"
                 )
 
-        scan = pl.scan_parquet(_inside(self.directory, entry["file"]))
+        scan = pl.scan_parquet(self.file(entry["file"]))
         beside = _beside(columns)
         if marks is not None:
             # The status and the port must have the same row count; a mismatch would pad with nulls.
@@ -336,7 +357,7 @@ class PortStore:
             # The marks ride beside the rows as one column, so every slice and filter keeps them
             # lined up. They are joined by position: there is no key to join on.
             scan = pl.concat(
-                [scan, pl.scan_parquet(_inside(self.directory, marks["file"])).select(pl.struct(pl.all()).alias(beside))],
+                [scan, pl.scan_parquet(self.file(marks["file"])).select(pl.struct(pl.all()).alias(beside))],
                 how="horizontal",
             )
             if level is not None:

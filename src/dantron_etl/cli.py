@@ -94,7 +94,10 @@ def _parser() -> argparse.ArgumentParser:
         "Finds the project from the folder you are in, starts the viewer and opens it in your browser.\n"
         "The viewer lists every pipeline. From there you can run a preview and look at every step's rows.\n"
         "It keeps running until you press ctrl-c. If it is already running for this project, it is\n"
-        "opened again instead of starting a second one.",
+        "opened again instead of starting a second one.\n\n"
+        "With --run, it opens one saved run, wherever it is kept: its folder, or its address in storage\n"
+        "such as s3://bucket/etl-runs/orders/<run id>, as the run reported when it was saved. That needs\n"
+        "no project: only a sign-in to the storage, when the run is kept there.",
         f"{COMMAND} view",
     )
     view.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"the port to use (default {DEFAULT_PORT})")
@@ -104,6 +107,9 @@ def _parser() -> argparse.ArgumentParser:
         help=f"the address to listen on (default {DEFAULT_HOST}, this computer only)",
     )
     view.add_argument("--no-browser", action="store_true", help="do not open the browser; just print the address")
+    view.add_argument(
+        "--run", metavar="FOLDER_OR_ADDRESS", help="open this one saved run: its folder, or its address in storage"
+    )
     view.set_defaults(action=_view)
 
     run = command(
@@ -307,6 +313,8 @@ def _refuse(message: object) -> int:
 def _view(arguments: argparse.Namespace) -> int:
     from .viewer.project import ProjectError, find_project
 
+    if arguments.run is not None:
+        return _view_run(arguments)
     try:
         project = find_project(Path.cwd())
     except (ProjectRootNotFound, ProjectError) as error:
@@ -340,6 +348,44 @@ def _view(arguments: argparse.Namespace) -> int:
     if not arguments.no_browser:
         _open_browser(url)
     print(f"Viewer for {project.root} is running at {url}")
+    print("Press ctrl-c to stop it.", flush=True)
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
+    print("The viewer has stopped.")
+    return 0
+
+
+def _view_run(arguments: argparse.Namespace) -> int:
+    """Open one saved run, wherever it is kept. A project's runs_storage signs in, when the folder you are in has one."""
+    from .viewer.project import ProjectError, find_project
+    from .viewer.server import start_run_server
+
+    settings: Mapping[str, object] = {}
+    with contextlib.suppress(ProjectRootNotFound, ProjectError):
+        settings = find_project(Path.cwd()).runs_storage
+    host = arguments.host
+    if host not in LOOPBACK:
+        print(
+            f"Warning: the viewer is listening on {host or 'every address'}. Anyone who can reach this "
+            f"computer on the network can open it and read every row of this run."
+        )
+    reached_locally = host in ANY_ADDRESS or host in LOOPBACK
+    port = arguments.port if _can_bind(DEFAULT_HOST if reached_locally else host, arguments.port) else 0
+    try:
+        server = start_run_server(arguments.run, settings=settings, host=host, port=port)
+    except ProjectError as error:
+        return _refuse(error)
+    except OSError as error:
+        return _refuse(f"The viewer could not start on port {port}: {error}")
+    url = f"http://{DEFAULT_HOST}:{server.port}/" if reached_locally else server.url
+    if not arguments.no_browser:
+        _open_browser(url)
+    print(f"The run kept in {arguments.run} is open at {url}")
     print("Press ctrl-c to stop it.", flush=True)
     try:
         while True:
@@ -470,7 +516,10 @@ def _run(arguments: argparse.Namespace) -> int:
 
     if not arguments.write:
         print(f"Preview of {entry.name}: the steps that write are held back.")
-        record = execute(project, entry, "preview", sink=_print_event, as_of=arguments.as_of)
+        try:
+            record = execute(project, entry, "preview", sink=_print_event, as_of=arguments.as_of)
+        except ProjectError as error:
+            return _refuse(error)
         return _report(record)
 
     try:
@@ -651,7 +700,7 @@ def _chain_report(run: ChainRun) -> int:
     print(f"Chain {run.chain} {run.outcome}: {'; '.join(parts)}.", file=stream)
     if run.message:
         print(run.message, file=stream)
-    print(f"The chain's run is saved in {run.saved}. To look at it: {COMMAND} view")
+    print(f"The chain's run is saved in {run.saved_to or run.saved}. To look at it: {COMMAND} view")
     from .viewer.messages import messages_text
 
     # Only a pipeline that finished has messages. Each shows them, in the chain's order, even when another failed.
@@ -712,7 +761,12 @@ def _report(record: RunRecord) -> int:
         print(f"The pipeline did not run: {record.message}", file=sys.stderr)
     else:
         print(f"Finished: {record.steps_ran} of {record.steps_total} steps ran.")
-    print(f"The run is saved in {record.directory}. To look at it: {COMMAND} view")
+    from .storage import is_remote
+
+    if is_remote(record.saved_to):
+        print(f"The run is saved in {record.saved_to}. To look at it: {COMMAND} view --run {record.saved_to}")
+    else:
+        print(f"The run is saved in {record.directory}. To look at it: {COMMAND} view")
     if record.messages:  # only a run that finished has them
         from .viewer.messages import messages_text
 
