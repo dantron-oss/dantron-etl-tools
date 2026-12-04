@@ -684,7 +684,7 @@ class _Compiler:
                 raise error(
                     self._text,
                     f"{self._describe(clocked[0])} and {self._describe(other)}, but {name}{'()' if called else ''} "
-                    f"compares timestamps only on one clock. Give them the same zone first: with_zone([t], 'UTC') "
+                    f"compares timestamps only on one clock. Give them the same time zone first: with_zone([t], 'UTC') "
                     f"says which zone a timestamp with no zone was written in, and local_time([t], 'UTC') moves one "
                     f"with a zone onto that zone's clock",
                 )
