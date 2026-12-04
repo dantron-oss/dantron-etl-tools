@@ -242,13 +242,13 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-43 tools, by category:
+44 tools, by category:
 
 | category | tools |
 |---|---|
 | `input` | `get_api`, `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_json`, `read_table` |
 | `preparation` | `cast_columns`, `filter`, `limit_rows`, `match_one_to_many`, `match_one_to_one`, `record_id`, `remove_duplicates`, `rename_columns`, `select_columns`, `sort` |
-| `transform` | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
+| `transform` | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `json_to_rows`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
@@ -331,6 +331,16 @@ Capabilities that each replace a shape you would otherwise build badly:
   with `column_names_at` and `column_name_key`, as in get_api. `fields: [id, owner.name]` reads only
   those keys, as in get_api; then one object is one row whatever lists its other keys hold. Not
   `read_csv`, which refuses `.json`.
+- **A list kept as JSON text in a column** (an order's lines, a payment's allocations, as read_json
+  and get_api keep a nested list) — `json_to_rows`, Alteryx's JSON Parse for a list. One row per
+  item, beside the parent's `keep` columns, numbered by `position_column`; the item's keys become
+  columns by read_json's rules (dotted names, exact `Decimal` from `column_types`, `fields`). A
+  parent whose list is `[]` or null goes whole to `no_items`, never dropped. A list inside an item
+  stays text, so a second `json_to_rows` step reads the next level. `value_column` reads a list of
+  plain values. `records_at: data.items` reads the list inside each row's JSON (a row without it,
+  or with null, `[]` or `{}` there, goes to `no_items`), and `key_column: item_key` reads an object
+  of objects keyed `"0"`, `"1"` as rows, each key kept as text. Not `regex_extract_groups`, which
+  splits nested objects and quoted commas wrongly.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
