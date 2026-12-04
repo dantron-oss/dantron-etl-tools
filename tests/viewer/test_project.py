@@ -517,3 +517,32 @@ def test_a_real_project_lists_its_large_pipelines_read_only() -> None:
     assert project.pipelines, f"no pipelines listed in {_LARGE_PROJECT}"
     assert all(entry.steps > 0 for entry in project.pipelines.values()), sorted(project.pipelines)
     assert max(entry.steps for entry in project.pipelines.values()) > 100
+
+
+class TestRunsFolder:
+    """runs_folder is a folder: one in the project, or a full path such as a mounted drive.
+
+    An address such as 's3://bucket/runs' is refused by name. Joined to the project folder it would
+    quietly have become a local folder named 's3:'. Mirror: a full path is used as written.
+    """
+
+    @pytest.mark.parametrize("address", ["s3://bucket/etl-runs", "gs://bucket/runs", "https://example.com/runs"])
+    def test_an_address_is_refused_by_name(self, tmp_path: Path, address: str) -> None:
+        (tmp_path / "pipelines").mkdir()
+        (tmp_path / "etl-project.yaml").write_text(f"runs_folder: '{address}'\n", encoding="utf8")
+        with pytest.raises(ProjectError) as caught:
+            load_project(tmp_path)
+        said = str(caught.value)
+        assert address in said and "runs_folder" in said and "full path" in said
+
+    def test_mirror_a_full_path_is_used_as_written(self, tmp_path: Path) -> None:
+        elsewhere = tmp_path / "mounted" / "etl-runs"
+        project = tmp_path / "project"
+        (project / "pipelines").mkdir(parents=True)
+        (project / "etl-project.yaml").write_text(f"runs_folder: '{elsewhere.as_posix()}'\n", encoding="utf8")
+        assert load_project(project).runs_folder == elsewhere
+
+    def test_mirror_a_folder_in_the_project_is_inside_it(self, tmp_path: Path) -> None:
+        (tmp_path / "pipelines").mkdir()
+        (tmp_path / "etl-project.yaml").write_text("runs_folder: saved/runs\n", encoding="utf8")
+        assert load_project(tmp_path).runs_folder == tmp_path.resolve() / "saved" / "runs"

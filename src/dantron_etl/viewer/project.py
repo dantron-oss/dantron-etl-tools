@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Final
 
 from ..focus import FocusSpec
 from ..loader import read_pipeline
@@ -156,7 +156,7 @@ def load_project(root: Path) -> Project:
     chain_folders = tuple(
         root / folder for folder in _text_list(settings, "chain_folders", settings_path, DEFAULT_CHAIN_FOLDERS)
     )
-    runs = _text(settings, "runs_folder", DEFAULT_RUNS_FOLDER, settings_path)
+    runs = _runs_folder(_text(settings, "runs_folder", DEFAULT_RUNS_FOLDER, settings_path), settings_path)
     save_rows = _save_rows(settings.get(SAVE_ROWS, True), f"'{SAVE_ROWS}' in {settings_path}")
     time_zone = _time_zone(settings.get(TIME_ZONE), settings_path)
     configured = _configured_pipelines(settings, settings_path)
@@ -335,6 +335,24 @@ def _text(settings: Mapping[str, Any], key: str, default: str, path: Path | None
     value = settings.get(key, default)
     if not isinstance(value, str) or not value:
         raise ProjectError(f"'{key}' in {path} is {value!r}. Write a folder name, for example '{key}: {default}'.")
+    return value
+
+
+#: Text that starts like an address, such as 's3://bucket/runs' or 'https://host/runs'.
+_ADDRESS: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+://")
+
+
+def _runs_folder(value: str, path: Path | None) -> str:
+    """The runs folder as written, refused when it is an address rather than a folder.
+
+    Joined to the project folder, 's3://bucket/runs' would quietly become a local folder named 's3:'.
+    """
+    if _ADDRESS.match(value):
+        raise ProjectError(
+            f"'runs_folder' in {path} is {value!r}, an address, not a folder. Runs are saved to a folder on "
+            f"this computer or on a mounted drive: write a folder in the project, such as "
+            f"'{DEFAULT_RUNS_FOLDER}', or a full path, such as '/mnt/etl-runs'."
+        )
     return value
 
 
