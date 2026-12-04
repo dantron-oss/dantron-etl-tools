@@ -245,6 +245,52 @@ steps:
     inputs: {rows: month.rows}
 ```
 
+## A moment written as a count since 1970
+
+Some API answers give a moment as text such as `/Date(1767225600000+0000)/`: milliseconds since
+1970-01-01 UTC. Take the digits out with `regex_extract`, make them a whole number with
+`cast_columns`, then turn the number into a moment with `from_epoch`. `local_time` gives the time a
+clock in your zone showed at that moment.
+
+```yaml
+name: Payment times
+
+steps:
+  - id: payments
+    tool: read_csv
+    config: {path: data/payments.csv}
+
+  - id: digits
+    tool: formula
+    config:
+      columns:
+        - {name: created_ms, value: "regex_extract([created], '/Date[(](-?[0-9]+)', 1)"}
+    inputs: {rows: payments.rows}
+
+  - id: as_number
+    tool: cast_columns
+    config:
+      columns:
+        - {column: created_ms, type: Int64}
+    inputs: {rows: digits.rows}
+
+  - id: moments
+    tool: formula
+    config:
+      columns:
+        - {name: created_at, value: "from_epoch([created_ms], 'ms')"}
+        - {name: created_local, value: "local_time(from_epoch([created_ms], 'ms'), 'America/New_York')"}
+    inputs: {rows: as_number.rows}
+
+  - id: save
+    tool: write_csv
+    config: {path: output/payment_times.csv, overwrite: true}
+    inputs: {rows: moments.rows}
+```
+
+`/Date(1767225600000+0000)/` gives `created_at` 2026-01-01 00:00 UTC and `created_local`
+2025-12-31 19:00, the evening before in New York. A count in seconds takes `'s'` instead of `'ms'`.
+
 ## A number inside a sentence
 
 `format_number` writes a number as text with the separators you choose. `concat` puts it in the

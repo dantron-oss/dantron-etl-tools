@@ -1400,6 +1400,40 @@ In an object of objects that drops a row. get_api keeps its earlier behaviour he
 
 **UTF-8 only.** JSON is UTF-8 by its standard, so there is no `encoding` setting.
 
+## json_to_rows
+
+**Why a tool.** read_json and get_api keep a record's nested list as its JSON text, because one cell
+cannot hold many records. An API answer often holds an order's lines or a payment's allocations that
+way. Turning that text into rows changes the table's shape, one row into many, which no expression
+function can do. No pair of existing tools does it safely: `regex_extract_groups` splits on commas
+and braces, and a nested object or a quoted comma splits it in the wrong place.
+
+**One reader of records.** Each item is read as read_json reads a record, by the same code in
+`tools/_json_records.py`: dotted column names, lists kept as text, types worked out from every value,
+an exact `Decimal` from the digits as written, `fields` and `missing_columns` with the same rules.
+One difference: with `fields`, a field holding a list of objects is kept as text instead of refused,
+because a second json_to_rows step is exactly how it is read.
+
+**Parents with no items are not dropped.** SQL's lateral join over a JSON array drops a parent whose
+list is empty or null. Here that parent goes, whole, to `no_items`, so a total over the parents can
+still be checked, and there is no `allow_empty`: an empty `rows` is visible as every parent on
+`no_items`.
+
+**Per row, on purpose.** The text is read with Python's JSON reader, one row at a time, like
+`format_number` and `uuid5`. polars' own JSON reading needs one schema for every row and reads
+decimals through a float, which would break both the type rules and the exact amounts. The columns
+are then built once from lists, so 100,000 parents of three items each take about two seconds.
+
+**`records_at` and `key_column` follow read_json.** Some answers put the list one level down, or
+write it as an object keyed `"0"`, `"1"`. `records_at` finds it by read_json's path rules, and a row
+with no list there (the path missing, or null, `[]` or `{}`) goes to `no_items`, as SQL's
+`jsonb_typeof` guard leaves such a row out; a plain value there is refused, as it means the path is
+wrong. `key_column` reads an object of objects as read_json does, keeping each key as text. A
+non-empty list under `key_column` is refused rather than given made-up keys.
+
+**`keep` naming the column being read is refused.** Its text would repeat on every item row, and no
+one needs it there; the parent row with its text is still on the input.
+
 ## read_excel
 
 **A sheet is named, never an index.** "The first tab" is a guess dressed as a default: a delivered pack
@@ -1635,6 +1669,11 @@ Python decimals decided; the notes recommend declaring the places at the source,
 night with one 3-place value changes the column's type. An exact column from any driver is widened to
 38 digits in all, so `numeric(12,2)` and a computed 2-place column always match. SQLite has no exact
 type and is read as before.
+
+**A Postgres json or jsonb column is read as its text**, `"col"::text` as a numeric is. psycopg turns
+each value into Python objects, and the rows of one JSON column seldom share one shape, so building a
+column from those objects stopped the read with an engine error. The text keeps every digit and the
+shape, and json_to_rows reads it the way read_json reads a file. SQLite keeps JSON as text already.
 
 **Rows come in no particular order.** A database promises none without ORDER BY; a step that needs
 order sorts first.

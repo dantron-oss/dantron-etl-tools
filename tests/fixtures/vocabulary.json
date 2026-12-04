@@ -41,10 +41,12 @@
     "floor": 1,
     "format_date": 2,
     "format_number": 4,
+    "from_epoch": 2,
     "greatest": "two or more",
     "least": "two or more",
     "left": 2,
     "len": 1,
+    "local_time": "2 or 3",
     "lower": 1,
     "make_date": 3,
     "mod": 2,
@@ -1661,6 +1663,184 @@
         "joined",
         "left_only",
         "right_only"
+      ]
+    },
+    "json_to_rows": {
+      "category": "transform",
+      "config": {
+        "column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": true,
+          "type": "string"
+        },
+        "column_types": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": {
+              "column": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": true,
+                "required": true,
+                "type": "string"
+              },
+              "format": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": true,
+                "required": false,
+                "type": "string"
+              },
+              "places": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "integer"
+              },
+              "type": {
+                "default": null,
+                "enum": [
+                  "String",
+                  "Int64",
+                  "Float64",
+                  "Decimal",
+                  "Boolean",
+                  "Date",
+                  "Datetime",
+                  "Time"
+                ],
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": true,
+                "type": "string"
+              }
+            },
+            "items": null,
+            "non_empty": false,
+            "required": false,
+            "type": "object"
+          },
+          "non_empty": false,
+          "required": false,
+          "type": "array"
+        },
+        "fields": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": true,
+          "required": false,
+          "type": "array"
+        },
+        "keep": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": {
+            "default": null,
+            "enum": null,
+            "fields": null,
+            "items": null,
+            "non_empty": true,
+            "required": false,
+            "type": "string"
+          },
+          "non_empty": false,
+          "required": true,
+          "type": "array"
+        },
+        "key_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "missing_columns": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "fill_blank"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "missing_everywhere": {
+          "default": "refuse",
+          "enum": [
+            "refuse",
+            "fill_blank"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
+        "position_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "records_at": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        },
+        "value_column": {
+          "default": null,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": true,
+          "required": false,
+          "type": "string"
+        }
+      },
+      "input_ports": [
+        "rows"
+      ],
+      "output_ports": [
+        "rows",
+        "no_items"
       ]
     },
     "land_files": {

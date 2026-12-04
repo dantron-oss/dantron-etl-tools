@@ -77,6 +77,11 @@ _SHAPES = {
     "row_above": '<path d="M3 5h11M3 12h11M3 19h11M17 5h1a3.5 3.5 0 0 1 0 7h-1M19 10l-2 2 2 2"/>',
     "trend": '<path d="M4 20h16M4 16l5-5 4 3 7-7M15 7h5v5"/>',
     "unpivot": '<path d="M4 4v6M8 4v6M12 4v6M5 14v1a4 4 0 0 0 4 4h11M17 16l3 3-3 3"/>',
+    # A JSON list, in braces, opened into rows.
+    "braces_rows": (
+        '<path d="M7 4c-1.5 0-2 .7-2 2v3.5c0 1-.6 2.5-2 2.5 1.4 0 2 1.5 2 2.5V18c0 1.3.5 2 2 2"/>'
+        '<path d="M11 6h10M11 12h10M11 18h10"/>'
+    ),
     # Combine.
     "layers": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
     # Text.
@@ -147,6 +152,7 @@ _BY_TOOL = {
     "multi_row_formula": "row_above",
     "running_total": "trend",
     "unpivot": "unpivot",
+    "json_to_rows": "braces_rows",
     "join": "circles",
     "union": "layers",
     "normalize_text": "letters",

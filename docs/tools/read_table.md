@@ -49,6 +49,7 @@ More on some settings:
 - A Postgres numeric with no places stated arrives at the most places any of its values has, so its type can change from one night to the next. Declare the places at the source, such as numeric(18,2), and the type stays put.
 - A numeric value a Decimal cannot hold (more than 38 digits, or NaN) stops the step, naming the column.
 - SQLite has no exact type: its numbers arrive as Int64 or Float64.
+- A Postgres json or jsonb column arrives as text: each value's JSON, its numbers' digits as the database keeps them. Use json_to_rows to turn a list in it into rows.
 - Rows arrive in no particular order. Put a sort after it if order matters.
 - The schema and table names must be plain names. Anything else is refused before a connection opens.
 - 'where' keeps a row the way filter does: a row where the condition is null is not read.

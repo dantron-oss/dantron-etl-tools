@@ -206,7 +206,7 @@ def check_fields(tool: str, config: Mapping[str, Any], source: str) -> None:
                 f"config field 'fields' names {name!r} twice, as entries {fields.index(name) + 1} and {index + 1}; "
                 "each key is read once"
             )
-    if config["column_names_at"] is not None:
+    if config.get("column_names_at") is not None:
         raise ConfigError(
             f"{tool} takes 'fields' or 'column_names_at', not both: with column_names_at each record is a list of "
             "values, with no keys to pick. Keep the columns you need with select_columns after this step"
@@ -218,7 +218,7 @@ def check_fields(tool: str, config: Mapping[str, Any], source: str) -> None:
             f"{tool} declares column_types for column(s) {', '.join(unknown)} that 'fields' does not name; "
             f"fields: {', '.join(fields)}"
         )
-    if config["allow_empty"]:
+    if config.get("allow_empty"):
         undeclared = [name for name in fields if name not in declared]
         if undeclared:
             raise ConfigError(
@@ -236,6 +236,7 @@ def picked_fields(
     one_object_at: str | None = None,
     fill_blank: bool = False,
     found: set[str] | None = None,
+    lists_of_objects: bool = False,
 ) -> list[dict[str, Any]]:
     """Each record cut down to ``fields``, in that order, each found as 'records_at' finds a path.
 
@@ -244,7 +245,9 @@ def picked_fields(
     says where the records are in a refusal. ``one_object_at`` is the path of the one object read
     as one record ('' for the whole answer or file), so a refusal can name the list's full path.
     With ``fill_blank`` (read_json's 'missing_columns: fill_blank'), a field a record does not have
-    is null in its row instead. Each field some record has is added to ``found``.
+    is null in its row instead. Each field some record has is added to ``found``. With
+    ``lists_of_objects`` (json_to_rows, whose next step can read such a list), a list holding
+    objects is kept as its JSON text too.
     """
     picked: list[dict[str, Any]] = []
     for number, record in enumerate(records, start=1):
@@ -268,7 +271,7 @@ def picked_fields(
                     f"{', '.join(value) or 'none'}); a column holds one value. Name the keys you need in fields"
                     f"{such_as}"
                 )
-            if isinstance(value, list) and any(isinstance(item, dict) for item in value):
+            if not lists_of_objects and isinstance(value, list) and any(isinstance(item, dict) for item in value):
                 if one_object_at is None:
                     advice = "Leave it out of fields, or read those records in a step of their own"
                 else:
@@ -362,25 +365,35 @@ def json_text(value: Any) -> str:
 
 def flattened(tool: str, record: Mapping[str, Any], number: int) -> dict[str, Any]:
     """One record's keys as columns, a nested object's keys joined to its own with a dot."""
-    into: dict[str, Any] = {}
-    _flatten(tool, record, "", into, number)
+    into, twice = flattened_or_clash(record)
+    if twice is not None:
+        raise DataError(
+            f"{tool} found column {twice!r} twice in record {number}: once as a key holding a dot and "
+            "once as a nested key",
+            offending=None,
+            total=number,
+        )
     return into
 
 
-def _flatten(tool: str, record: Mapping[str, Any], prefix: str, into: dict[str, Any], number: int) -> None:
+def flattened_or_clash(record: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """One record's keys as columns, and the first column it gives twice (a key holding a dot and a nested key), or None."""
+    into: dict[str, Any] = {}
+    return into, _flatten(record, "", into)
+
+
+def _flatten(record: Mapping[str, Any], prefix: str, into: dict[str, Any]) -> str | None:
     for key, value in record.items():
         name = f"{prefix}.{key}" if prefix else key
         if isinstance(value, dict):
-            _flatten(tool, value, name, into, number)
+            twice = _flatten(value, name, into)
+            if twice is not None:
+                return twice
             continue
         if name in into:
-            raise DataError(
-                f"{tool} found column {name!r} twice in record {number}: once as a key holding a dot and "
-                "once as a nested key",
-                offending=None,
-                total=number,
-            )
+            return name
         into[name] = value
+    return None
 
 
 def _columns(tool: str, records: Sequence[Mapping[str, Any]]) -> dict[str, list[Any]]:

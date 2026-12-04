@@ -1054,6 +1054,13 @@ class RowLoader:
         """
         return {}
 
+    def json_columns(self, connection: Any, schema: str | None, table: str) -> frozenset[str]:
+        """Return each column declared as JSON, which a read takes as its JSON text.
+
+        The default, and SQLite, which keeps JSON as text already, answer with no columns.
+        """
+        return frozenset()
+
     def numeric_declarations(
         self, connection: Any, schema: str | None, table: str
     ) -> dict[str, tuple[int | None, int | None]]:
@@ -1382,6 +1389,28 @@ class _PostgresLoader(RowLoader):
     ) -> dict[str, tuple[int | None, int | None]]:
         """Every numeric column: Postgres holds each one exactly."""
         return self.numeric_declarations(connection, schema, table)
+
+    def json_columns(self, connection: Any, schema: str | None, table: str) -> frozenset[str]:
+        """Each ``json`` and ``jsonb`` column, found with ``format_type`` over ``pg_attribute``.
+
+        psycopg turns their values into Python objects, and one table of them rarely shares one shape,
+        so they are read as their text. An array of JSON is not counted. An idle connection's
+        transaction is ended after the read, as numeric_declarations does.
+        """
+        qualified = qualified_name(schema, table)
+        idle = not connection.autocommit and connection.info.transaction_status.name == "IDLE"
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "select attname, format_type(atttypid, atttypmod) from pg_attribute "
+                "where attrelid = %s::regclass and attnum > 0 and not attisdropped",
+                (qualified,),
+            )
+            return frozenset(name for name, spelling in cursor.fetchall() if spelling in ("json", "jsonb"))
+        finally:
+            cursor.close()
+            if idle:
+                connection.rollback()
 
     def numeric_declarations(
         self, connection: Any, schema: str | None, table: str

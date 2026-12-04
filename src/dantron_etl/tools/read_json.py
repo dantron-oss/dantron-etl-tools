@@ -262,7 +262,8 @@ class ReadJson:
                 "'key_column' that is also a field of a record is refused, naming the record.",
                 "Types are worked out from every record: whole numbers, decimals (Float64), true/false or "
                 "text. A column holding numbers in some records and text in others is refused; say what "
-                "it is in 'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'.",
+                "it is in 'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'; "
+                "json_to_rows turns it into rows, one per item.",
                 "'column_types' corrects a column's type, as in read_csv. Text such as '2026-01-31' "
                 "converts to a date. A Decimal is built from the number exactly as the file wrote it, "
                 "never through a float. A value with more places than declared is refused, never rounded.",

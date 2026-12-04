@@ -10,11 +10,26 @@ from typing import Final, Literal
 
 import polars as pl
 
-__all__ = ["MAX_YEAR", "MIN_YEAR", "count_between", "date_or_null", "days_in_month"]
+__all__ = ["MAX_YEAR", "MIN_YEAR", "count_between", "date_or_null", "days_in_month", "zone_is_known"]
 
 #: The years a calendar date can have.
 MIN_YEAR: Final[int] = 1
 MAX_YEAR: Final[int] = 9999
+
+
+def zone_is_known(zone: str) -> bool:
+    """Whether the engine knows a time zone by this name, such as UTC or America/Toronto.
+
+    Blank text is no zone: the engine would quietly use a timestamp's own zone for it.
+    """
+    if not zone.strip():
+        return False
+    try:
+        pl.Series([None], dtype=pl.Datetime("us")).dt.replace_time_zone(zone)
+    except pl.exceptions.PolarsError:
+        return False
+    return True
+
 
 _LONG_MONTHS: Final[list[int]] = [1, 3, 5, 7, 8, 10, 12]
 _SHORT_MONTHS: Final[list[int]] = [4, 6, 9, 11]

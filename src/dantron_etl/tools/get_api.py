@@ -533,7 +533,8 @@ class GetApi:
                 "and replay_from checks it again from the landed answers.",
                 "Types are worked out from every page: whole numbers, decimals (Float64), true/false or text. "
                 "A column holding numbers in some records and text in others is refused; say what it is in "
-                "'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'.",
+                "'column_types'. A list is kept as its JSON text, such as '[\"a\", \"b\"]'; json_to_rows turns "
+                "it into rows, one per item.",
                 "'column_types' corrects a column's type, as in read_csv. Values that are text, such as "
                 "'1.3708', convert to numbers or dates. A Decimal is built from the number exactly as the "
                 "answer wrote it, never through a float. A value with more places than declared is refused, "
