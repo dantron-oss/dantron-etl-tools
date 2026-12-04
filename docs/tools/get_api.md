@@ -26,6 +26,7 @@ Use get_api to start a flow from a web API that answers in JSON or CSV. Each req
 | `headers` | array | optional |  | Plain headers to send, each a name and a value. Never a credential. |
 | `headers[].name` | string | required |  | The name. |
 | `headers[].value` | string | required |  | The value, as text. |
+| `headers[].omit_when_blank` | boolean | optional |  | true: a blank value, empty or only spaces, means the header is not sent at all. Left out, a blank value is sent as it is. |
 | `header_from` | array | optional |  | Headers whose value is a secret, such as an API key, each read from an environment variable. |
 | `header_from[].name` | string | required |  | The header, such as 'X-Api-Key'. |
 | `header_from[].env` | string | required |  | The environment variable holding its value. |
@@ -104,7 +105,7 @@ More on some settings:
 - `url_from`: For example 'RATES_API_URL', set to 'https://www.bankofcanada.ca/valet'.
 - `url_path`: For example 'observations/FXUSDCAD,FXEURCAD/json'. No '?': use 'params'.
 - `params`: For example [{name: start_date, value: '2026-01-01'}]. Quote a date or a number, so YAML keeps it as text. Add omit_when_blank: true to leave one out when its value is blank, such as [{name: from_date, value: '${rules.from_date}', omit_when_blank: true}].
-- `headers`: For example [{name: Accept-Language, value: en}].
+- `headers`: For example [{name: Accept-Language, value: en}]. Add omit_when_blank: true to leave one out when its value is blank, such as [{name: If-Modified-Since, value: '${rules.since}', omit_when_blank: true}].
 - `header_from`: For example [{name: X-Api-Key, env: PARTNER_A_API_KEY}].
 - `auth`: For example {kind: bearer, token_from: API_TOKEN}.
 - `records_at`: For example 'observations', or 'data.items'.
@@ -134,6 +135,7 @@ More on some settings:
 
 - Give the address in 'url', or name an environment variable holding its start in 'url_from' and the rest in 'url_path', so one file works against a test service and a live one. 'params' adds query parameters.
 - omit_when_blank: true on a parameter in 'params' or in requests_from.params leaves it out of the address when its value is blank: empty, only spaces, or, for a plan column, null. So one file serves a full fetch, with from_date blank, and a later one, with from_date '2026-11-01'. A value that is not blank is sent exactly as before. Without it, a blank value in 'params' is sent as it is, and one in the plan is refused, as before. With land_to, each manifest entry lists the parameters its request left out, as 'params_left_out'.
+- omit_when_blank: true on a header in 'headers' works the same way: a blank value, such as If-Modified-Since on a full fetch, means the header is not sent at all. With land_to, each manifest entry names the headers left out, as 'headers_left_out', never their values.
 - Only https:// is used, so nothing travels unencrypted. Plain http:// is refused, except to this computer (localhost). An address holding a user name or password is refused.
 - A credential is never written in the pipeline file. 'auth' names environment variables: {kind: bearer, token_from: API_TOKEN} sends that token; {kind: basic, username_from, password_from} sends a user name and password; {kind: oauth2_client_credentials, token_url, client_id_from, client_secret_from, scope} first asks token_url for a token by a POST, and then sends it. 'header_from' sends any other secret header, such as an API key. A variable that is not set, or is empty, stops the run, naming it.
 - A secret value never appears in a message. A setting that should name a variable but holds something else is refused without repeating it. A name with ':' in it is kept for other stores later; only environment variables are supported yet.
