@@ -12,8 +12,13 @@ rules pinned here, each with its mirror:
 - Two get_api steps in one preview land in two folders, never one.
 - The step's event in a preview carries a note saying where the answers went; a real run's does not.
   The run's record and page name the run folder copy.
-- An s3:// land_to in a preview lands on this computer, in the run folder, and nothing is written to
-  the bucket.
+- A local land_to is checked in a preview as a real landing checks it, without writing, and the
+  preview still finishes: a manifest there without overwrite, another step's manifest, a file of a
+  landed name someone else put there, a missing folder above without make_folders, and a land_to
+  that is a file each add a note "the real run will be refused: ...". Mirrors: overwrite, a file of
+  another name, make_folders and a clean land_to give no such note; a real run carries none.
+- An s3:// land_to in a preview lands on this computer, in the run folder: no call to storage is
+  made for landing, nothing is written to the bucket, and a note says the real folder was not checked.
 - A step that lands with no step running (no runner) while a preview names a folder is refused.
 """
 
@@ -29,6 +34,7 @@ from dantron_etl.authoring import ConfigError, Ports, run_tool
 from dantron_etl.cli import main
 from dantron_etl.preview import PAGE_NAME
 from dantron_etl.preview_landing import landed_folder_name, preview_lands_in, running_step
+from dantron_etl.tools import _api_landing
 from dantron_etl.tools.get_api import GetApi
 from dantron_etl.viewer.project import load_entry, load_project
 from dantron_etl.viewer.runs import RUN_FILE, execute, writes, writes_digest
@@ -249,6 +255,103 @@ class TestItIsShown:
         assert "Landed in this run" not in (record.directory / PAGE_NAME).read_text(encoding="utf-8")
 
 
+REFUSED = "the real run will be refused: "
+
+
+def previewed_notes(project: Any) -> tuple[str, ...]:
+    """The notes on the get_api step's event in a preview, which must still finish."""
+    events: list[Any] = []
+    record = execute(project, project.pipelines[NAME], "preview", sink=events.append)
+    assert record.outcome == "finished", record.message
+    (event,) = [one for one in events if one.step_id == "fetch"]
+    return event.notes
+
+
+def refusals(notes: tuple[str, ...]) -> list[str]:
+    return [note for note in notes if note.startswith(REFUSED)]
+
+
+class TestAPreviewSaysWhatTheRealRunWillMeet:
+    """A local land_to is checked as a real landing checks it, without writing; the preview is never refused."""
+
+    def landed_once(self, tmp_path: Path, served: Any, **extra: Any) -> Any:
+        """A project whose land_to an earlier real run landed in, then given ``extra`` settings."""
+        root = tmp_path / "p"
+        write_project(root, step("fetch", served.url("/rates"), "landed/2026-01"))
+        assert real(load_project(root)).outcome == "finished"
+        return write_project(root, step("fetch", served.url("/rates"), "landed/2026-01", **extra))
+
+    def test_a_manifest_already_there_without_overwrite(self, tmp_path: Path, served: Any) -> None:
+        project = self.landed_once(tmp_path, served)
+        folder = project.root / "landed" / "2026-01"
+        before = every_file(folder)
+        (note,) = refusals(previewed_notes(project))
+        assert f"'{folder}': it already holds a manifest.json" in note
+        assert "set overwrite: true" in note
+        assert every_file(folder) == before
+
+    def test_mirror_a_manifest_already_there_with_overwrite(self, tmp_path: Path, served: Any) -> None:
+        project = self.landed_once(tmp_path, served, overwrite=True)
+        assert refusals(previewed_notes(project)) == []
+
+    def test_mirror_a_clean_land_to_gives_no_such_note(self, project: Any) -> None:
+        notes = previewed_notes(project)
+        assert refusals(notes) == []
+        assert len(notes) == 1  # only where the answers went
+        assert not (project.root / "landed").exists()
+
+    def test_another_steps_manifest(self, tmp_path: Path, served: Any) -> None:
+        project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "landed/2026-01", overwrite=True))
+        folder = project.root / "landed" / "2026-01"
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_bytes(b"{}")
+        (note,) = refusals(previewed_notes(project))
+        assert "has no landing.json beside it, so get_api did not write it" in note
+        assert sorted(every_file(folder)) == ["manifest.json"]
+
+    def test_a_file_of_the_same_name_someone_else_put_there(self, tmp_path: Path, served: Any) -> None:
+        project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "landed/2026-01"))
+        folder = project.root / "landed" / "2026-01"
+        folder.mkdir(parents=True)
+        (folder / "page-0001.json").write_bytes(b"by hand")
+        (note,) = refusals(previewed_notes(project))
+        assert "refuses to land 'page-0001.json'" in note and "a file of that name is already there" in note
+        assert every_file(folder) == {"page-0001.json": b"by hand"}
+
+    def test_mirror_a_file_of_another_name_is_no_matter(self, tmp_path: Path, served: Any) -> None:
+        project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "landed/2026-01"))
+        folder = project.root / "landed" / "2026-01"
+        folder.mkdir(parents=True)
+        (folder / "notes.txt").write_bytes(b"by hand")
+        assert refusals(previewed_notes(project)) == []
+
+    def test_the_folder_above_is_missing_without_make_folders(self, tmp_path: Path, served: Any) -> None:
+        project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "landed/2026-01", make_folders=False))
+        (note,) = refusals(previewed_notes(project))
+        assert "the folder" in note and "it goes in does not exist" in note and "make_folders: true" in note
+        assert not (project.root / "landed").exists()
+
+    def test_mirror_the_folder_above_is_missing_with_make_folders(self, tmp_path: Path, served: Any) -> None:
+        project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "landed/2026-01", make_folders=True))
+        assert refusals(previewed_notes(project)) == []
+        assert not (project.root / "landed").exists()
+
+    def test_land_to_is_a_file(self, tmp_path: Path, served: Any) -> None:
+        project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "landed"))
+        (project.root / "landed").write_bytes(b"a file")
+        (note,) = refusals(previewed_notes(project))
+        assert "it is a file, not a folder" in note
+        assert (project.root / "landed").read_bytes() == b"a file"
+
+    def test_a_real_run_carries_no_such_note(self, tmp_path: Path, served: Any) -> None:
+        project = self.landed_once(tmp_path, served, overwrite=True)
+        entry = project.pipelines[NAME]
+        events: list[Any] = []
+        digest = writes_digest(writes(load_entry(project, entry), project.root))
+        assert execute(project, entry, "real", confirm_digest=digest, sink=events.append).outcome == "finished"
+        assert all(not one.notes for one in events)
+
+
 class TestS3LandTo:
     @pytest.fixture
     def bucket(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
@@ -267,12 +370,24 @@ class TestS3LandTo:
             client.create_bucket(Bucket="example-bucket")
             yield client
 
-    def test_a_preview_writes_nothing_to_the_bucket(self, tmp_path: Path, served: Any, bucket: Any) -> None:
+    def test_a_preview_writes_nothing_to_the_bucket(
+        self, tmp_path: Path, served: Any, bucket: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "s3://example-bucket/landed/2026-01"))
-        record = execute(project, project.pipelines[NAME], "preview")
+        events: list[Any] = []
+        calls: list[str] = []
+        for name in ("stored_size", "read_bytes", "upload", "remove_if_there"):
+            monkeypatch.setattr(_api_landing, name, lambda *args, name=name, **kw: calls.append(name))
+        record = execute(project, project.pipelines[NAME], "preview", sink=events.append)
         assert record.outcome == "finished", record.message
+        assert calls == []  # no call to storage for landing: not a write, not a look at the folder
         assert bucket.list_objects_v2(Bucket="example-bucket").get("KeyCount") == 0
         assert (record.directory / "landed" / "fetch" / "page-0001.json").read_bytes() == ANSWER
+        (event,) = [one for one in events if one.step_id == "fetch"]
+        assert event.notes[1] == (
+            "the real folder 's3://example-bucket/landed/2026-01' was not checked: a preview makes no call to S3. "
+            "A real run checks it before any request"
+        )
 
     def test_a_real_run_lands_in_the_bucket(self, tmp_path: Path, served: Any, bucket: Any) -> None:
         project = write_project(tmp_path / "p", step("fetch", served.url("/rates"), "s3://example-bucket/landed/2026-01"))

@@ -153,7 +153,9 @@ and the command prints its lines once the run has finished.
 A preview never changes anything outside the run it saves. A reader that keeps what it read, such as
 `get_api` with `land_to`, keeps it in the run's own folder instead, under `landed/<step id>`. The
 `land_to` folder is not made, written or replaced, on this computer or in S3. The step's notes, and the
-run's page, say where the answers went. A real run lands in `land_to`.
+run's page, say where the answers went. A real run lands in `land_to`. When a real run would be
+refused there, such as for a manifest already in the folder, a second note says so. The folder is only
+read, and an S3 folder is not looked at.
 
 A **real run** runs every step, writers included. `dantron-etl run <pipeline> --write` first lists
 every file and table it will write, and asks you to type the pipeline's name. The viewer's

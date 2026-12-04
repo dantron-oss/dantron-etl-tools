@@ -96,9 +96,13 @@ a stale one is cleared like a stale save.
 digest and a real run are unchanged. A script that calls `run_pipeline` itself sets no folder and
 lands in `land_to`, as before.
 
-**The real folder is not looked at.** A preview does not check whether `land_to` already holds a
-manifest or whether the folder above it exists: for an `s3://` folder that would be a call to S3. The
-real run still refuses both before it asks the web API anything. The preview folder is new each time,
+**The real folder is checked, never written.** A preview should still say what the real run will
+meet. For a `land_to` on this computer, get_api makes the same checks a real landing makes, reading
+only: a manifest already there without `overwrite`, another step's manifest or a file of a landed
+name someone else put there, a missing folder above it without `make_folders`, a `land_to` that is a
+file. A problem becomes a second note, "the real run will be refused: ...", and the preview still
+finishes. An `s3://` folder is not checked, since that would be a call to S3; the note says so. The
+real run still refuses all of these before it asks the web API anything. The preview folder is new each time,
 so it is made whatever `make_folders` says and `overwrite` does not matter. `permissions` still
 applies, and the saved run is the owner's alone anyway.
 
