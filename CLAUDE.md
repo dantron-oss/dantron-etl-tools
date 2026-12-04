@@ -215,8 +215,8 @@ fail when it stops being true.
 
 - **Do not mutate an input frame.** The boundary hands each tool a copy of its inputs, so a change
   cannot leak, and refuses a change to the copy's columns or row count.
-- **Vectorised only.** No row-by-row Python inside a tool. (`format_number` and `uuid5` are the
-  known per-row exceptions, documented as such.)
+- **Vectorised only.** No row-by-row Python inside a tool. (`format_number`, `uuid5` and the
+  `json_to_rows` tool are the known per-row exceptions, documented as such.)
 - **Import polars and the standard library at module level, nothing else.** YAML, openpyxl and
   database drivers are imported inside the function that needs them. Every module-level import is
   one that every consumer is forced to carry. That is also why `preview.py` uses `json`, not

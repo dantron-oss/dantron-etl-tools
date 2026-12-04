@@ -356,6 +356,16 @@ class TestATimestampInAZoneIsReadAsADateInAStatedZone:
     def test_utc_gives_the_date_the_cast_gave_before(self) -> None:
         assert self._cast_paid(in_zone="UTC")["paid_at"].to_list() == [date(2026, 2, 1), None]
 
+    @pytest.mark.parametrize("zone", ["", "  "])
+    def test_a_blank_zone_is_refused_not_read_as_the_timestamps_own(self, zone: str) -> None:
+        # Blank, the engine would quietly use America/Toronto and give 2026-01-31.
+        with pytest.raises(ConfigError) as caught:
+            self._cast_paid(in_zone=zone)
+        assert "columns[0].in_zone" in str(caught.value) and "not one the engine knows" in str(caught.value)
+
+    def test_mirror_a_named_zone_is_taken(self) -> None:
+        assert self._cast_paid(in_zone="Asia/Tokyo")["paid_at"].to_list() == [date(2026, 2, 1), None]
+
     def test_the_stated_zone_decides_the_day(self) -> None:
         assert self._cast_paid(in_zone="America/Toronto")["paid_at"].to_list() == [date(2026, 1, 31), None]
 

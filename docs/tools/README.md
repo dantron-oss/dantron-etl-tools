@@ -2,7 +2,7 @@
 
 # The tools
 
-43 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
+44 tools, grouped by what they do. Each page lists the tool's ports and settings, the rules it follows, and worked examples. Every worked example is run by the test suite, so the rows shown are what the tool really gives.
 
 The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <tool>`.
 
@@ -44,6 +44,7 @@ The same text is in the terminal: `dantron-etl tools` and `dantron-etl help <too
 | [`expand_date_range`](expand_date_range.md) | Turn each row with a start and end date into one row per month between them. |
 | [`formula`](formula.md) | Add a calculated column, or change one, using an expression such as [price] * [quantity]. |
 | [`group_by`](group_by.md) | Make one row per group, with totals, counts or other summaries for each group. |
+| [`json_to_rows`](json_to_rows.md) | Turn a JSON list held in a column into rows: one row per item, beside its parent's columns. |
 | [`make_groups`](make_groups.md) | Put records that are linked, directly or through others, into the same group. |
 | [`multi_row_formula`](multi_row_formula.md) | Work out a column from other rows, such as the change from the row above or a running balance. |
 | [`running_total`](running_total.md) | Add running totals of number columns, in row order, starting again for each group. |

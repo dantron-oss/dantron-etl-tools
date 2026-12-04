@@ -28,6 +28,7 @@ from .expr import (
     row_references,
     sql_condition,
 )
+from .expr.dates import zone_is_known
 from .expr.exact import TOO_LARGE_REMEDY
 
 __all__ = [
@@ -332,13 +333,11 @@ ZONE_FIELD: Final[ConfigField] = ConfigField(
 
 def check_zone_name(zone: str, field: str) -> None:
     """Refuse a time zone name the engine does not know, naming the field and the name."""
-    try:
-        pl.Series([None], dtype=pl.Datetime("us")).dt.replace_time_zone(zone)
-    except pl.exceptions.PolarsError:
+    if not zone_is_known(zone):
         raise ConfigError(
             f"config field {field!r} names the time zone {zone!r}, which is not one the engine knows; "
             f"write an IANA name such as UTC or America/Toronto"
-        ) from None
+        )
 
 
 def require_stated_zone(dtype: pl.DataType, zone: str | None, field: str, *, reading: str) -> None:

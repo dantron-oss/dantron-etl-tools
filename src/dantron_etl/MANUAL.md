@@ -242,13 +242,13 @@ nulls, what is refused and why. Read them. They are where the money bugs live.
 
 ### 3.1 The tools that ship
 
-43 tools, by category:
+44 tools, by category:
 
 | category | tools |
 |---|---|
 | `input` | `get_api`, `list_files`, `list_to_rows`, `read_csv`, `read_excel`, `read_json`, `read_table` |
 | `preparation` | `cast_columns`, `filter`, `limit_rows`, `match_one_to_many`, `match_one_to_one`, `record_id`, `remove_duplicates`, `rename_columns`, `select_columns`, `sort` |
-| `transform` | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
+| `transform` | `assemble_date`, `case_when`, `cross_tab`, `date_diff`, `expand_date_range`, `formula`, `group_by`, `json_to_rows`, `make_groups`, `multi_row_formula`, `running_total`, `unpivot` |
 | `combine` | `join`, `union` |
 | `text` | `normalize_text`, `regex_extract_groups` |
 | `assert` | `assert_rows` |
@@ -331,6 +331,16 @@ Capabilities that each replace a shape you would otherwise build badly:
   with `column_names_at` and `column_name_key`, as in get_api. `fields: [id, owner.name]` reads only
   those keys, as in get_api; then one object is one row whatever lists its other keys hold. Not
   `read_csv`, which refuses `.json`.
+- **A list kept as JSON text in a column** (an order's lines, a payment's allocations, as read_json
+  and get_api keep a nested list) — `json_to_rows`, Alteryx's JSON Parse for a list. One row per
+  item, beside the parent's `keep` columns, numbered by `position_column`; the item's keys become
+  columns by read_json's rules (dotted names, exact `Decimal` from `column_types`, `fields`). A
+  parent whose list is `[]` or null goes whole to `no_items`, never dropped. A list inside an item
+  stays text, so a second `json_to_rows` step reads the next level. `value_column` reads a list of
+  plain values. `records_at: data.items` reads the list inside each row's JSON (a row without it,
+  or with null, `[]` or `{}` there, goes to `no_items`), and `key_column: item_key` reads an object
+  of objects keyed `"0"`, `"1"` as rows, each key kept as text. Not `regex_extract_groups`, which
+  splits nested objects and quoted commas wrongly.
 - **Every tab of a workbook whose name follows a pattern** — `read_excel` with `sheets_matching`.
   Not one read step per tab, which has to be edited every time the workbook gains a tab.
 - **Every file in a folder that follows a pattern** (one bank file a week) — `read_csv` or
@@ -548,7 +558,7 @@ fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 
 Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `day_of_week`,
 `add_months`, `add_days`, `months_between`, `days_between`, `make_date`, `month_end`, `month_start`,
-`parse_date`, `format_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
+`parse_date`, `format_date`, `from_epoch`, `local_time`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
 `format_number`, `uuid5`, `fill`, `today`, `run_started`.
@@ -608,6 +618,23 @@ and `%%`. Any other part is refused when the file loads: `%c` and `%p` follow th
 language settings, and `%-d` is read by some computers and not others. So is a time of day (`%H`,
 `%M`, `%S`) on a `Date`, which has none. A null stays null; a timestamp in a time zone is written
 in its own zone.
+
+**Moments and time zones.** `from_epoch(count, unit)` turns a count since 1970-01-01 UTC into a
+moment in UTC. The unit is `'s'`, `'ms'` or `'us'`, written in the file:
+`from_epoch([created_ms], 'ms')` turns `1767225600000` into 2026-01-01 00:00 UTC. The count must be
+a whole number; read text holding one as `Int64` first with `cast_columns` (the cookbook has the
+recipe for `/Date(1767225600000)/`). A null stays null. A count that lands outside the years 1 to
+9999 stops the step and names the values; it usually means the unit is wrong.
+
+`local_time(moment, zone)` gives the time a clock in `zone` showed at that moment, clock changes
+included: `local_time([paid_at], 'America/New_York')`. The answer is a timestamp with no zone. That
+is on purpose: a report shows a local time, a spreadsheet cell cannot hold a zone, and `month_end`
+and `days_between` take a timestamp only without one. Keep the moment in its own column for
+anything that needs the instant. A timestamp with no zone is refused, unless a third argument says
+the zone its times were written in: `local_time([paid_at], 'America/New_York', 'UTC')`. A time the
+clocks in that zone skip, or show twice, then stops the step; it is never guessed. Both zones are
+names such as `UTC` or `Europe/London`, written in the file and checked when it loads. A date, text,
+and a third argument beside a timestamp that already has a zone are refused.
 
 **Numbers.** `floor` and `ceil` go down or up to a whole number and keep the number's type, so a
 `Decimal` stays a `Decimal`. `sign` gives -1, 0 or 1. `mod(a, b)` is the remainder with the sign of
