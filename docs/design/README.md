@@ -110,6 +110,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 ## [Runs kept in storage that lasts](run-storage.md)
 
 - [One storage layer](run-storage.md#one-storage-layer)
+- [Google Cloud Storage and Azure](run-storage.md#google-cloud-storage-and-azure)
 - [Where runs are kept](run-storage.md#where-runs-are-kept)
 - [Saving a run](run-storage.md#saving-a-run)
 - [A chain's run](run-storage.md#a-chains-run)

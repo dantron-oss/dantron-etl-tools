@@ -96,7 +96,7 @@ class TestRunsFolder:
     def test_a_drive_letter_is_not_an_address(self, drive: str) -> None:
         assert _runs_folder(drive, None) == (drive, None)
 
-    @pytest.mark.parametrize("address", ["az://container/runs", "gs://bucket/runs", "https://example.com/runs"])
+    @pytest.mark.parametrize("address", ["abfss://container/runs", "ftp://host/runs", "https://example.com/runs"])
     def test_an_address_no_backend_serves_is_refused_naming_those_that_are(self, tmp_path: Path, address: str) -> None:
         said = refused(tmp_path, f"runs_folder: '{address}'\n")
         assert address in said and "'s3://' (Amazon S3)" in said and "full path" in said
@@ -281,7 +281,7 @@ class TestANewBackend:
         assert pl.read_csv(io.BytesIO(memory.objects[("box", "out/kept.csv")])).equals(rows)
 
     def test_a_refusal_lists_it_among_the_addresses_served(self, tmp_path: Path, memory: Memory) -> None:
-        said = refused(tmp_path, "runs_folder: 'gs://bucket/runs'\n")
+        said = refused(tmp_path, "runs_folder: 'ftp://host/runs'\n")
         assert "'mem://' (Memory store)" in said and "'s3://' (Amazon S3)" in said
 
     def test_mirror_without_it_its_addresses_are_refused(self, tmp_path: Path) -> None:

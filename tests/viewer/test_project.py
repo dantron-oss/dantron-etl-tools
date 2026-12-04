@@ -522,12 +522,12 @@ def test_a_real_project_lists_its_large_pipelines_read_only() -> None:
 class TestRunsFolder:
     """runs_folder is a folder in the project, a full path such as a mounted drive, or an address in storage.
 
-    An address no backend serves, such as 'gs://' or 'https://', is refused by name, naming what is
-    built. Joined to the project folder it would quietly have become a local folder named 'gs:'.
+    An address no backend serves, such as 'ftp://' or 'https://', is refused by name, naming what is
+    built. Joined to the project folder it would quietly have become a local folder named 'ftp:'.
     Mirror: an 's3://' address is kept, and a full path is used as written.
     """
 
-    @pytest.mark.parametrize("address", ["gs://bucket/runs", "https://example.com/runs", "ftp://host/runs"])
+    @pytest.mark.parametrize("address", ["abfss://bucket/runs", "https://example.com/runs", "ftp://host/runs"])
     def test_an_address_no_backend_serves_is_refused_by_name(self, tmp_path: Path, address: str) -> None:
         (tmp_path / "pipelines").mkdir()
         (tmp_path / "etl-project.yaml").write_text(f"runs_folder: '{address}'\n", encoding="utf8")

@@ -189,7 +189,7 @@ in the terminal. Every tool's worked examples are run by the test suite.
 | [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md) | Several pipelines run in order, from the command line or under Prefect. |
 | [Running under Prefect](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/prefect.md) | One command writes a Prefect flow and deployment for a chain or a pipeline: on your own server, Docker, Kubernetes, Prefect's own machines, AWS, Google Cloud or Azure. |
 | [Actions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/actions.md) | Your project's own scripts, started from the viewer with a form. |
-| [Where runs are kept](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/where-runs-are-kept.md) | A folder, a mounted drive, or storage such as Amazon S3, and opening a run from any computer. |
+| [Where runs are kept](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/where-runs-are-kept.md) | A folder, a mounted drive, or storage in Amazon S3, Google Cloud or Azure, and opening a run from any computer. |
 | [Cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md) | Common shapes, ready to copy. |
 | [Checking your pipeline](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/checking-your-pipeline.md) | How to know the figures are right. |
 | [The command](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/command.md) | Every `dantron-etl` command. |
@@ -213,7 +213,8 @@ Postgres, install the extra: `uv add "dantron-etl-tools[postgres]"`, or
 
 The file tools also read and write files in Amazon S3, named as `s3://bucket/folder/file.csv`. Install
 the `s3` extra (`uv add "dantron-etl-tools[s3]"`) and sign in as for the AWS command line
-(`aws sso login --profile <name>`). [The cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md#read-from-and-write-to-s3) shows how.
+(`aws sso login --profile <name>`). Google Cloud Storage (`gs://`, the `gcs` extra) and Azure Blob
+Storage (`az://`, the `azure` extra) work the same way. [The cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md#read-from-and-write-to-s3) shows how.
 
 For agents writing pipelines, `src/dantron_etl/MANUAL.md` ships inside the package with the rules
 that matter most.

@@ -30,7 +30,7 @@ from ..expr import ExpressionError
 from ..loader import AS_OF_RULE
 from ..spec import Pipeline
 from ..viewer.project import Project, ProjectError, load_entry
-from .needs import aws_profiles, environment_names, extras_needed
+from .needs import AZURE_VARIABLES, GOOGLE_VARIABLES, aws_profiles, environment_names, extras_needed
 
 __all__ = ["DEPLOYMENT_FILE", "POOLS", "Pool", "PrefectFiles", "prefect_texts", "write_prefect"]
 
@@ -159,9 +159,14 @@ def prefect_texts(
             f"There is no chain or pipeline {name!r} in the project at {project.root}; "
             f"{name_choices(name, known, 'its chains and pipelines')}."
         )
-    variables = tuple(sorted({one for spec in specs for one in environment_names(spec)}))
-    extras = tuple(sorted({one for spec in specs for one in extras_needed(spec)}))
-    profiles = tuple(sorted({one for spec in specs for one in aws_profiles(spec)}))
+    # Where the runs are kept counts too: a run saved to storage signs in to it, as a step does.
+    store = project.runs_store
+    variables = tuple(sorted({one for spec in specs for one in environment_names(spec, store)}))
+    extras = tuple(sorted({one for spec in specs for one in extras_needed(spec, runs_store=store)}))
+    profiles = {one for spec in specs for one in aws_profiles(spec)}
+    if project.runs_storage.get("aws_profile"):
+        profiles.add(project.runs_storage["aws_profile"])
+    profiles = tuple(sorted(profiles))
     requirement = _requirement(extras)
     flow_file = project.root / f"{name}{FLOW_SUFFIX}"
     deployment = _deployment(
@@ -431,6 +436,16 @@ def _deployment(
     if any(one.startswith("AWS_") for one in variables) and pool.image:
         lines += _comment(
             "On AWS, a role given to the task or the machine is better than keys: then delete the AWS_ lines."
+        )
+    if any(one in GOOGLE_VARIABLES for one in variables):
+        lines += _comment(
+            f"{GOOGLE_VARIABLES[0]} names a key file, which must be on the machine that runs the flow. On Google "
+            f"Cloud, the machine's own service account is better: then delete that line."
+        )
+    if any(one in AZURE_VARIABLES for one in variables):
+        lines += _comment(
+            f"On Azure, a managed identity is better than {AZURE_VARIABLES[0]}: then replace that line with "
+            f"AZURE_STORAGE_ACCOUNT_NAME, the storage account's name."
         )
     lines += ["", f"name: {_quoted(project.root.name)}", ""]
     lines += _build_and_push(name, pool)

@@ -72,6 +72,19 @@ docker compose down
 In PowerShell: `$env:DANTRON_TEST_POSTGRES = "postgresql://etl_test:etl_test@localhost:5434/etl_test"`.
 Never point it at a server holding real data.
 
+### The Google Cloud Storage and Azure tests
+
+The tests of `gs://` and `az://` addresses run against local emulators, never a real cloud:
+fake-gcs-server and Azurite. `docker compose up -d --wait` starts both beside Postgres. Then:
+
+```bash
+export DANTRON_TEST_GCS=http://localhost:4443
+export DANTRON_TEST_AZURITE="DefaultEndpointsProtocol=http;AccountName=etltest;AccountKey=ZXRsdGVzdGtleQ==;BlobEndpoint=http://127.0.0.1:10010/etltest;"
+```
+
+Without them, those tests skip and say why. The Azure account and key are test-only, like the
+Postgres login.
+
 ### Words that identify your clients
 
 If you use this library for clients, their names and the names of their systems must never appear

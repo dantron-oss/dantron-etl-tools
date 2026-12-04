@@ -1,8 +1,8 @@
 """Storage that lasts, named by an address such as 's3://bucket/folder/file.csv'.
 
 The part before '://' says which service, and each service is a backend. The file tools read and
-write through it, and so do saved runs when a project keeps them in storage. Amazon S3 ('s3://') is
-built in. A backend is added by writing a class that does what :class:`Backend` asks and passing one
+write through it, and so do saved runs when a project keeps them in storage. Amazon S3 ('s3://'),
+Google Cloud Storage ('gs://') and Azure Blob Storage ('az://') are built in. A backend is added by writing a class that does what :class:`Backend` asks and passing one
 to :func:`register_backend`; every file tool and the runs folder then take its addresses.
 
 Nothing here imports a service's own library. A backend imports it inside the method that needs it.
@@ -15,7 +15,9 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from .azure_blob import AzureBlob
 from .backend import Address, Backend, StoredObject
+from .gcs import GoogleCloudStorage
 from .s3 import S3
 
 __all__ = [
@@ -63,3 +65,5 @@ def is_remote(path: object) -> bool:
 
 
 register_backend(S3())
+register_backend(GoogleCloudStorage())
+register_backend(AzureBlob())

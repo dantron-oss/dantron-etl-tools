@@ -6,7 +6,8 @@ place:
 
 - a folder in the project, such as `output_files/runs` (the default);
 - a full path, such as a mounted drive or a network share;
-- an address in storage that lasts, such as `s3://bucket/etl-runs`.
+- an address in storage that lasts: Amazon S3 (`s3://bucket/etl-runs`), Google Cloud Storage
+  (`gs://bucket/etl-runs`) or Azure Blob Storage (`az://container/etl-runs`).
 
 A folder is fine when runs happen on your own computer. When they happen on a machine that goes away
 when it stops, such as a short-lived cloud worker that Prefect starts, the runs go with it. Keep them
@@ -71,6 +72,46 @@ language. Write the address as `s3://bucket/folder`, and set `AWS_ENDPOINT_URL_S
 Its keys go where AWS keys go: in a profile in `~/.aws/credentials`, named in `aws_profile`. A store
 that needs path-style addresses takes `addressing_style = path` under `s3 =` in that profile.
 
+## Google Cloud Storage
+
+```yaml project
+runs_folder: gs://example-bucket/etl-runs
+```
+
+A run is saved and uploaded exactly as for S3: a folder of its own,
+`gs://example-bucket/etl-runs/<pipeline>/<run id>/`, with `complete.json` last.
+
+**Signing in.** Google Cloud Storage signs in as Google's own tools do. On your own computer, run
+`gcloud auth application-default login` once. On a machine without gcloud, set
+`GOOGLE_APPLICATION_CREDENTIALS` to the path of a service account's key file. On Google Cloud, such
+as a Cloud Run job, the machine's own service account is used, and nothing needs setting. The
+project, which few requests need, comes from `GOOGLE_CLOUD_PROJECT` or from the sign-in. A project
+file never holds a key, and `runs_storage` takes nothing for Google: it is refused.
+
+Install the `gcs` extra (`uv add "dantron-etl-tools[gcs]"`). For a local emulator such as
+fake-gcs-server, set `STORAGE_EMULATOR_HOST` to its address.
+
+## Azure Blob Storage, and Data Lake Gen2
+
+```yaml project
+runs_folder: az://example-container/etl-runs
+```
+
+The address names the container, not the storage account. A Data Lake Storage Gen2 account works the
+same way: its folders are not shown as files.
+
+**Which account, and signing in.** These are read from the environment, in this order:
+
+1. `AZURE_STORAGE_CONNECTION_STRING`, when it is set: the account and its key or shared access
+   signature, as the storage account's "Access keys" page gives it. It is a secret, so it lives in
+   the environment or a secret store, never in a file.
+2. Otherwise `AZURE_STORAGE_ACCOUNT_URL`, such as `https://<account>.blob.core.windows.net`, or
+   `AZURE_STORAGE_ACCOUNT_NAME`, the account's name. The sign-in is Azure's usual one: the machine's
+   managed identity on Azure, or `az login` on your own computer.
+
+With none of them set, the save stops, naming them. `runs_storage` takes nothing for Azure: it is
+refused. Install the `azure` extra (`uv add "dantron-etl-tools[azure]"`).
+
 ## Looking at runs kept in storage
 
 `dantron-etl view` in the project lists the runs from storage: the last good run of each pipeline
@@ -93,7 +134,8 @@ changes, so a file in the cache is never out of date.
 A run in storage is never written again and never deleted by the library. Each run has a folder of
 its own, so they add up. Let the storage expire them: an S3 lifecycle rule on the `etl-runs/` prefix,
 such as "delete objects 90 days after they were made", keeps the bucket to the last three months.
-The same rule clears any upload that stopped half way.
+The same rule clears any upload that stopped half way. Google Cloud Storage has lifecycle rules of
+its own, and Azure has lifecycle management policies, that do the same.
 
 ## What stays on this computer
 
@@ -115,6 +157,7 @@ so it needs no `complete.json`.
 ## Rows in storage
 
 A saved run holds the rows at every port, and those can be personal or financial data. In storage,
-who may open them is the bucket's own policy, not the library's. Keep the bucket private.
+who may open them is the bucket's (or the container's) own policy, not the library's. Keep it
+private.
 `save_rows: false` in `etl-project.yaml` keeps no rows at all, in storage as in a folder: the run
 keeps its steps, row counts, columns and types.
