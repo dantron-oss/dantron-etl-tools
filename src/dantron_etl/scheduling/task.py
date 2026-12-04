@@ -214,7 +214,7 @@ def _told(
     saved = None
     if record is not None:
         # Where the run is saved: a folder here, or an address in storage when the project keeps runs there.
-        saved = getattr(record, "saved_to", None) or str(record.directory)
+        saved = record.saved_to or str(record.directory)
     headline = _headline(pipeline, outcome, message, record)
     lines = [f"### {pipeline}: {outcome}", ""]
     about = [f"Chain **{chain}**." if chain else "Run on its own."]
