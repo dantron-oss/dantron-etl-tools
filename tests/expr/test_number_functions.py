@@ -224,7 +224,7 @@ class TestLeastAndGreatest:
             pl.col("b").dt.replace_time_zone("UTC")
         )
         said = _refusal(frame, f"{function}([a], [b])")
-        assert f"{function}()" in said and "UTC" in said and "cast_columns" in said
+        assert f"{function}()" in said and "UTC" in said and "with_zone(" in said
         assert _values(frame, f"{function}([b], [b])") == frame["b"].to_list()
 
 
