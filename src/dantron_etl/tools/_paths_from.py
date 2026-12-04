@@ -44,16 +44,37 @@ PATHS_FROM_FIELD_HELP: Final[str] = (
 )
 
 
-def paths_from_notes(what: str) -> tuple[str, ...]:
-    """The help notes on 'paths_from', for a reader whose files are ``what``, such as 'file' or 'workbook'."""
+def paths_from_notes(what: str, *, allow_empty: bool = False) -> tuple[str, ...]:
+    """The help notes on 'paths_from', for a reader whose files are ``what``, such as 'file' or 'workbook'.
+
+    ``allow_empty`` says the reader has that setting, so a port with no rows may read no file.
+    """
+    no_rows = (
+        (
+            "A port with no rows is refused unless allow_empty: true. Then no file is read, and the table has no "
+            "rows: the columns column_types lists, then file_column, typed as an empty file gives them. A note on "
+            "the step says no file was read, as on a first run with nothing saved yet.",
+        )
+        if allow_empty
+        else ()
+    )
     return (
         f"paths_from reads the {what} each row of a port names, such as list_files' rows after a filter that "
         f"picks them by name. Each row holds one path, never a pattern: a {what} here, an s3:// address, or a "
         f"{what} inside a zip archive, as list_files writes them. They are read in the rows' order, each exactly "
         f"as naming it in 'path' would, and stacked as paths_matching stacks them.",
         f"With paths_from, file_column holds each path as the row wrote it. A path is read from the folder the run "
-        f"started in, as list_files lists it. No rows, a blank path, a path given twice and a {what} that is not "
-        f"there are refused, naming them.",
+        f"started in, as list_files lists it. {'A' if allow_empty else 'No rows, a'} blank path, a path given twice "
+        f"and a {what} that is not there are refused, naming them.",
+        *no_rows,
+    )
+
+
+def no_files_note(config: Mapping[str, Any]) -> str:
+    """The note on a step whose 'paths_from' port had no rows under allow_empty, so it read no file."""
+    return (
+        f"read no file: port {config[PATHS_FROM]['port']!r}, named in '{PATHS_FROM}', has no rows, and allow_empty: "
+        "true gives a table with no rows"
     )
 
 
@@ -64,8 +85,14 @@ def paths_from_port(config: Mapping[str, Any]) -> tuple[str, ...]:
     return (port,) if isinstance(port, str) and port else ()
 
 
-def listed_paths(tool: str, inputs: Ports, config: Mapping[str, Any], endings: Sequence[str]) -> list[str]:
+def listed_paths(
+    tool: str, inputs: Ports, config: Mapping[str, Any], endings: Sequence[str], *, allow_empty: bool | None = None
+) -> list[str]:
     """The paths in the port 'paths_from' names, in row order, refusing any that cannot name one file to read.
+
+    ``allow_empty`` is the reader's 'allow_empty' setting, or None for a reader without one. With it
+    true, a port with no rows gives no paths; otherwise no rows is refused, and the refusal names
+    allow_empty when the reader has it.
 
     Refused: a column that is missing or not text; no rows; a null or blank path; a path given twice;
     a pattern; a path that does not end as this tool's files do; a spreadsheet's lock file; a path
@@ -84,9 +111,17 @@ def listed_paths(tool: str, inputs: Ports, config: Mapping[str, Any], endings: S
             f"text; each row must hold a path, such as 'in/sales.xlsx'"
         )
     if frame.height == 0:
+        if allow_empty:
+            return []
+        advice = (
+            ", or set allow_empty: true where no file to read is a correct answer, such as a first run with nothing "
+            "saved yet"
+            if allow_empty is not None
+            else ""
+        )
         raise ConfigError(
             f"{tool} config field '{PATHS_FROM}' names port {port!r}, which has no rows, so there is no file to read. "
-            f"A reader that reads nothing is refused, never read as no rows; check the step before it"
+            f"A reader that reads nothing is refused, never read as no rows; check the step before it{advice}"
         )
     values = pl.col(column)
     blank = frame.filter(values.is_null() | (values.str.strip_chars() == ""))
