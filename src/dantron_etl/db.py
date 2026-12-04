@@ -878,6 +878,13 @@ _POSTGRES_VALUE_TYPES: Final[dict[str, str]] = {
 }
 
 
+# Whether each Postgres timestamp type holds a time zone, by its spelling without a precision.
+_TIMESTAMP_ZONES: Final[dict[str, bool]] = {
+    "timestamp with time zone": True,
+    "timestamp without time zone": False,
+}
+
+
 def _bare_type_name(spelling: str) -> str:
     """Drop a type's width or precision: ``timestamp(3) without time zone`` becomes ``timestamp without time zone``."""
     return re.sub(r"\(\s*\d+(\s*,\s*\d+)?\s*\)", "", spelling).strip().lower()
@@ -1060,6 +1067,16 @@ class RowLoader:
         The default, and SQLite, which keeps JSON as text already, answer with no columns.
         """
         return frozenset()
+
+    def zone_columns(self, connection: Any, schema: str | None, table: str) -> dict[str, bool]:
+        """Return each column declared as a timestamp: True where it holds a time zone, False where not.
+
+        A writer checks a frame's timestamps against these before it writes. The default, and SQLite,
+        which has no zone types, answer with no columns.
+
+        Why: docs/design/database.md#timestamps-and-zones
+        """
+        return {}
 
     def numeric_declarations(
         self, connection: Any, schema: str | None, table: str
@@ -1411,6 +1428,29 @@ class _PostgresLoader(RowLoader):
             cursor.close()
             if idle:
                 connection.rollback()
+
+    def zone_columns(self, connection: Any, schema: str | None, table: str) -> dict[str, bool]:
+        """Each ``timestamp with time zone`` (True) and ``timestamp without time zone`` (False) column.
+
+        Read with ``format_type`` over ``pg_attribute``, at any precision. A domain over either, or an
+        array of either, is not counted. An idle connection's transaction is ended after the read, as
+        numeric_declarations does.
+        """
+        qualified = qualified_name(schema, table)
+        idle = not connection.autocommit and connection.info.transaction_status.name == "IDLE"
+        cursor = connection.cursor()
+        try:
+            cursor.execute(
+                "select attname, format_type(atttypid, atttypmod) from pg_attribute "
+                "where attrelid = %s::regclass and attnum > 0 and not attisdropped",
+                (qualified,),
+            )
+            found = {name: _bare_type_name(spelling) for name, spelling in cursor.fetchall()}
+        finally:
+            cursor.close()
+            if idle:
+                connection.rollback()
+        return {name: _TIMESTAMP_ZONES[bare] for name, bare in found.items() if bare in _TIMESTAMP_ZONES}
 
     def numeric_declarations(
         self, connection: Any, schema: str | None, table: str

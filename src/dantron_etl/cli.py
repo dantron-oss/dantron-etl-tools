@@ -482,6 +482,12 @@ def _run(arguments: argparse.Namespace) -> int:
         print(f"Running {entry.name} will write:")
         for write in found:
             print(f"  {write.step} ({write.tool}): {write.target}  [{write.detail}]")
+        # Why: docs/design/loading-and-running.md#writers-wait-for-the-checks
+        for step_id in dict.fromkeys(write.step for write in found):
+            if spec.checks_before(step_id):
+                print(f"  {step_id} waits for the checks: {', '.join(spec.checks_before(step_id))}")
+            elif spec.step(step_id).before_checks:
+                print(f"  {step_id} writes before the checks run (before_checks is set)")
     else:
         print(f"{entry.name} writes nothing.")
     if not arguments.yes:

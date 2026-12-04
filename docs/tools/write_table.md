@@ -38,6 +38,7 @@ More on some settings:
 - A number goes into a numeric(p,s) column only when every value fits s places and p digits; the database would round the rest without a word. A Float64 is read to 15 significant digits first, as round reads it, and that reading is what is written: 10.25 fits numeric(12,2), 10.255 is refused. Round first with a formula step.
 - A Decimal column is never written to a double precision, real or float column. Convert it with cast_columns to Float64 first. A Float64 into a float column is written as it is.
 - SQLite has no exact type: a Decimal is sent as its digits, and SQLite stores them by its own rule. A numeric(p,s) column is checked the same way on both.
+- On Postgres, a timestamp's zone must match its column. A timestamp with no zone into a timestamp with time zone column is refused: the database would read it in the login's own zone. Say the zone first with with_zone([col], 'UTC'). A zoned timestamp into a plain timestamp column is refused too: store a wall-clock time with local_time([col], 'America/New_York'). SQLite has no zone types, so nothing changes there.
 - If the database refuses rows during the load (a missing required value, a repeated key), the step stops, names the table and shows the rows that were refused.
 - The same rows pass on through `rows`, so the flow can continue after the write.
 

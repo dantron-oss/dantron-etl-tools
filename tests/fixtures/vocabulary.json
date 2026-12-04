@@ -65,6 +65,7 @@
     "right": 2,
     "round": 2,
     "run_started": 0,
+    "run_started_utc": 0,
     "sign": 1,
     "split_part": 3,
     "starts_with": 2,
@@ -73,6 +74,7 @@
     "trim": 1,
     "upper": 1,
     "uuid5": 2,
+    "with_zone": 2,
     "year": 1
   },
   "pipeline_file_keys": {
@@ -83,6 +85,7 @@
       "steps"
     ],
     "entry": [
+      "before_checks",
       "config",
       "container",
       "id",
@@ -1083,6 +1086,18 @@
           "required": false,
           "type": "string"
         },
+        "on_error": {
+          "default": "stop",
+          "enum": [
+            "stop",
+            "record"
+          ],
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "string"
+        },
         "overwrite": {
           "default": false,
           "enum": null,
@@ -1096,6 +1111,33 @@
           "default": null,
           "enum": null,
           "fields": {
+            "after_from": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": true,
+              "required": false,
+              "type": "string"
+            },
+            "after_param": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": true,
+              "required": false,
+              "type": "string"
+            },
+            "after_start": {
+              "default": null,
+              "enum": null,
+              "fields": null,
+              "items": null,
+              "non_empty": true,
+              "required": false,
+              "type": "string"
+            },
             "cursor_at": {
               "default": null,
               "enum": null,
@@ -1199,6 +1241,15 @@
                 "non_empty": true,
                 "required": true,
                 "type": "string"
+              },
+              "omit_when_blank": {
+                "default": null,
+                "enum": null,
+                "fields": null,
+                "items": null,
+                "non_empty": false,
+                "required": false,
+                "type": "boolean"
               },
               "value": {
                 "default": null,
@@ -1313,6 +1364,15 @@
                     "non_empty": true,
                     "required": true,
                     "type": "string"
+                  },
+                  "omit_when_blank": {
+                    "default": null,
+                    "enum": null,
+                    "fields": null,
+                    "items": null,
+                    "non_empty": false,
+                    "required": false,
+                    "type": "boolean"
                   }
                 },
                 "items": null,
@@ -1356,6 +1416,15 @@
           "non_empty": false,
           "required": false,
           "type": "integer"
+        },
+        "retry_on_connection_error": {
+          "default": false,
+          "enum": null,
+          "fields": null,
+          "items": null,
+          "non_empty": false,
+          "required": false,
+          "type": "boolean"
         },
         "retry_on_timeout": {
           "default": false,
@@ -1435,7 +1504,8 @@
       },
       "input_ports": "from config",
       "output_ports": [
-        "rows"
+        "rows",
+        "failures"
       ]
     },
     "group_by": {

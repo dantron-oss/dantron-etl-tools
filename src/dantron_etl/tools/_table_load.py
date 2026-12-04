@@ -1,8 +1,8 @@
 """The checks a frame passes before it is loaded into a table, shared by write_table and publish_tables.
 
 Columns that do not match the table's, an empty frame not allowed, values that will not fit the
-declared column type or a numeric column's places and digits, and, for a merge, a key that does not
-pick out one row.
+declared column type or a numeric column's places and digits, a timestamp whose zone does not match
+its column's, and, for a merge, a key that does not pick out one row.
 
 Why: docs/design/database.md#numbers-into-a-numeric-column
 """
@@ -84,6 +84,40 @@ def require_landable_columns(
             raise DataError(
                 _numeric_refusal(frame[column].filter(misfits), digits, places, qualified),
                 offending=frame.filter(misfits),
+                total=frame.height,
+            )
+
+
+def require_matching_zones(frame: pl.DataFrame, zones: Mapping[str, bool], qualified: str) -> None:
+    """Refuse a timestamp whose zone does not match the column the table declares, naming the fix.
+
+    ``zones`` says, for each timestamp column of the table, whether it holds a zone. A timestamp with
+    no zone into a zoned column would be read in the login's time zone; a zoned one into a plain
+    column would lose its zone, or be moved to the login's. Checked on the frame's types alone, so an
+    empty frame is refused the same way.
+
+    Why: docs/design/database.md#timestamps-and-zones
+    """
+    for column, dtype in frame.schema.items():
+        if column not in zones or not isinstance(dtype, pl.Datetime):
+            continue
+        if zones[column] and dtype.time_zone is None:
+            raise DataError(
+                f"column {column!r} is a timestamp with no time zone, and table {qualified!r} declares its "
+                f"column as timestamp with time zone. The database would read each time in its login's own "
+                f"zone, so the stored moments could move by hours without a word. Say which zone its times "
+                f"were written in with with_zone([{column}], 'UTC') in a formula step; nothing is written",
+                offending=frame,
+                total=frame.height,
+            )
+        if not zones[column] and dtype.time_zone is not None:
+            raise DataError(
+                f"column {column!r} is a timestamp in time zone {dtype.time_zone!r}, and table {qualified!r} "
+                f"declares its column as timestamp without time zone. The database would drop the zone, or "
+                f"move each time to its login's own zone, depending on how the rows are sent. Give the "
+                f"wall-clock time to store with local_time([{column}], 'America/New_York') in a formula "
+                f"step, naming the zone you mean; nothing is written",
+                offending=frame,
                 total=frame.height,
             )
 

@@ -372,6 +372,9 @@ class _Compiler:
                 f"a comparison needs both sides in the same type family, but {self._describe(left)} and "
                 f"{self._describe(right)}",
             )
+        if isinstance(left.dtype, pl.Datetime) and isinstance(right.dtype, pl.Datetime):
+            # Two timestamps only: a date beside one is the next check's business, as it always was.
+            self._refuse_two_clocks(f"'{OPERATOR_SYMBOLS[type(operation)]}'", [left, right], called=False)
         self._refuse_timestamp_against_date(left, right, operation)
         exact_pair = self._exact_operands([left, right])
         if exact_pair is not None:
@@ -638,7 +641,8 @@ class _Compiler:
         elif function.result_dtype is None or isinstance(function.result_dtype, pl.DataType):
             dtype = function.result_dtype
         else:
-            dtype = function.result_dtype(operands[0].dtype)
+            written = [argument for argument in arguments if not isinstance(argument, Typed)]
+            dtype = function.result_dtype(operands[0].dtype, *written)
         holds = f"gives {family.value}" if family not in WILDCARD_FAMILIES else "holds an unknown type"
         return Typed(built, family, node, holds, dtype)
 
@@ -664,8 +668,12 @@ class _Compiler:
             self._refuse_timestamp_against_date(operands[0], operands[1], None)
         return arguments
 
-    def _refuse_two_clocks(self, name: str, operands: Sequence[Typed]) -> None:
-        """Refuse timestamps in different time zones, or one in a zone beside a date: no one order fits both."""
+    def _refuse_two_clocks(self, name: str, operands: Sequence[Typed], *, called: bool = True) -> None:
+        """Refuse timestamps in different time zones, or one in a zone beside a date: no one order fits both.
+
+        A timestamp with no zone beside one with a zone is refused too: which instant the plain one means
+        is not written anywhere. ``called`` says whether ``name`` is a function or an operator.
+        """
 
         def zone(typed: Typed) -> str | None:
             return typed.dtype.time_zone if isinstance(typed.dtype, pl.Datetime) else None
@@ -675,8 +683,10 @@ class _Compiler:
             if zone(other) != zone(clocked[0]):
                 raise error(
                     self._text,
-                    f"{self._describe(clocked[0])} and {self._describe(other)}, but {name}() compares timestamps "
-                    f"only on one clock; cast them to the same time zone first, with the cast_columns tool",
+                    f"{self._describe(clocked[0])} and {self._describe(other)}, but {name}{'()' if called else ''} "
+                    f"compares timestamps only on one clock. Give them the same time zone first: with_zone([t], 'UTC') "
+                    f"says which zone a timestamp with no zone was written in, and local_time([t], 'UTC') moves one "
+                    f"with a zone onto that zone's clock",
                 )
 
     def _argument(self, name: str, param: Param, node: ast.expr, position: int) -> Any:

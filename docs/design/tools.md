@@ -1411,8 +1411,8 @@ and braces, and a nested object or a quoted comma splits it in the wrong place.
 **One reader of records.** Each item is read as read_json reads a record, by the same code in
 `tools/_json_records.py`: dotted column names, lists kept as text, types worked out from every value,
 an exact `Decimal` from the digits as written, `fields` and `missing_columns` with the same rules.
-One difference: with `fields`, a field holding a list of objects is kept as text instead of refused,
-because a second json_to_rows step is exactly how it is read.
+With `fields`, a field holding a list of objects is kept as text, in json_to_rows and in read_json and
+get_api alike (it was refused there before 0.27.0), because a json_to_rows step is how it is read.
 
 **Parents with no items are not dropped.** SQL's lateral join over a JSON array drops a parent whose
 list is empty or null. Here that parent goes, whole, to `no_items`, so a total over the parents can

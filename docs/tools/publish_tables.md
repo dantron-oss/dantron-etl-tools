@@ -38,7 +38,7 @@ More on some settings:
 
 - For Postgres, 'connection' may be the address's parts instead of one variable: host or host_from, port or port_from (optional), database or database_from, user_from, and password_from (optional). The user and the password are only ever named by a variable, never written in the file. A variable that is not set, or is blank, stops the step, naming the variable. Each part is quoted when the address is built, so an @ or / in a password needs no care.
 - All the tables are saved together or none are. That is why this tool exists instead of several write_table steps, which are one transaction each.
-- The stamp time is read once and written identically onto every table, so the tables of one publish can be picked out together later. It is in UTC, without a zone.
+- The stamp time is read once and written identically onto every table, so the tables of one publish can be picked out together later. It is the time in UTC: a timestamp with time zone column gets that moment, a plain timestamp column the UTC clock time. The receipt shows it in UTC, without a zone.
 - A merge entry must set 'when_incoming_is_null'. 'keep_published' writes coalesce(incoming, published): a value overwrites, a gap is filled, and a null leaves the published value standing.
 - 'overwrite' writes the null, as SQL's MERGE does. There is no default, because the two publish different figures.
 - A merge needs one row per key. A null in a key column, or the same key twice, is refused before anything is written, naming the key and the rows.
@@ -49,6 +49,7 @@ More on some settings:
 - A number goes into a numeric(p,s) column only when every value fits s places and p digits; the database would round the rest without a word. A Float64 is read to 15 significant digits first, as round reads it, and that reading is what is written: 10.25 fits numeric(12,2), 10.255 is refused. Round first with a formula step.
 - A Decimal column is never written to a double precision, real or float column. Convert it with cast_columns to Float64 first. A Float64 into a float column is written as it is.
 - SQLite has no exact type: a Decimal is sent as its digits, and SQLite stores them by its own rule. A numeric(p,s) column is checked the same way on both.
+- On Postgres, a timestamp's zone must match its column. A timestamp with no zone into a timestamp with time zone column is refused: the database would read it in the login's own zone. Say the zone first with with_zone([col], 'UTC'). A zoned timestamp into a plain timestamp column is refused too: store a wall-clock time with local_time([col], 'America/New_York'). SQLite has no zone types, so nothing changes there.
 - A port or table named by two entries is refused, and so is a 'stamp_column' named like one of the tables.
 - A merge loads its rows into a temporary table named _etl_merge_staging first. A permanent table of that name is hidden while a merge runs.
 
