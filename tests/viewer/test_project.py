@@ -520,20 +520,29 @@ def test_a_real_project_lists_its_large_pipelines_read_only() -> None:
 
 
 class TestRunsFolder:
-    """runs_folder is a folder: one in the project, or a full path such as a mounted drive.
+    """runs_folder is a folder in the project, a full path such as a mounted drive, or an address in storage.
 
-    An address such as 's3://bucket/runs' is refused by name. Joined to the project folder it would
-    quietly have become a local folder named 's3:'. Mirror: a full path is used as written.
+    An address no backend serves, such as 'ftp://' or 'https://', is refused by name, naming what is
+    built. Joined to the project folder it would quietly have become a local folder named 'ftp:'.
+    Mirror: an 's3://' address is kept, and a full path is used as written.
     """
 
-    @pytest.mark.parametrize("address", ["s3://bucket/etl-runs", "gs://bucket/runs", "https://example.com/runs"])
-    def test_an_address_is_refused_by_name(self, tmp_path: Path, address: str) -> None:
+    @pytest.mark.parametrize("address", ["abfss://bucket/runs", "https://example.com/runs", "ftp://host/runs"])
+    def test_an_address_no_backend_serves_is_refused_by_name(self, tmp_path: Path, address: str) -> None:
         (tmp_path / "pipelines").mkdir()
         (tmp_path / "etl-project.yaml").write_text(f"runs_folder: '{address}'\n", encoding="utf8")
         with pytest.raises(ProjectError) as caught:
             load_project(tmp_path)
         said = str(caught.value)
         assert address in said and "runs_folder" in said and "full path" in said
+        assert "'s3://' (Amazon S3)" in said
+
+    def test_mirror_an_s3_address_is_kept_and_runs_stay_out_of_the_project_folder(self, tmp_path: Path) -> None:
+        (tmp_path / "pipelines").mkdir()
+        (tmp_path / "etl-project.yaml").write_text("runs_folder: 's3://bucket/etl-runs/'\n", encoding="utf8")
+        project = load_project(tmp_path)
+        assert project.runs_store == "s3://bucket/etl-runs"
+        assert project.runs_folder == tmp_path.resolve() / ".dantron" / "runs"
 
     def test_mirror_a_full_path_is_used_as_written(self, tmp_path: Path) -> None:
         elsewhere = tmp_path / "mounted" / "etl-runs"

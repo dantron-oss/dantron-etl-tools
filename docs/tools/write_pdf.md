@@ -159,7 +159,11 @@ More on some settings:
 - Writing to an 's3://' address builds the same file a local write makes, byte for byte, then uploads it. Every check comes first: an object already there needs 'overwrite', 'clear_matching_files' removes the matching objects, and nothing is uploaded until every check has passed.
 - No ACL is set on an upload: the bucket's own policy decides who may open the file. 'permissions: owner_only' is refused with an 's3://' address for that reason.
 - 's3_encryption' sets how S3 encrypts each file: 'aws:kms', with 's3_kms_key_id' to name a key, or 'AES256'. Left out, the bucket's own default applies. A bucket that insists on KMS refuses AES256.
-- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
+- A path can be an address in Google Cloud Storage too, such as 'gs://bucket/folder/file', and a pattern such as 'gs://bucket/in/*.csv'. It signs in as Google's own tools do: the key file named in GOOGLE_APPLICATION_CREDENTIALS, else 'gcloud auth application-default login', else the Google Cloud machine's own identity. The 'gcs' extra must be installed. A missing sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address.
+- Writing to a 'gs://' address works as for 's3://': the same file is built, every check comes first, and the bucket's own policy decides who may open it, so 'permissions: owner_only' is refused.
+- A path can be an address in Azure Blob Storage too, Data Lake Gen2 accounts included, such as 'az://container/folder/file', and a pattern such as 'az://container/in/*.csv'. The storage account comes from AZURE_STORAGE_CONNECTION_STRING when it is set; otherwise from AZURE_STORAGE_ACCOUNT_URL or AZURE_STORAGE_ACCOUNT_NAME, signed in as the machine's managed identity or 'az login'. The 'azure' extra must be installed. A missing sign-in, a refused access, a missing container or a missing file stops the run, naming the address.
+- Writing to an 'az://' address works as for 's3://': the same file is built, every check comes first, and the container's own access rules decide who may open it, so 'permissions: owner_only' is refused.
+- Any other address, such as 'ftp://', is refused, naming the addresses that are supported.
 - The logo is read from this computer only; a 'logo' in storage, such as an 's3://' address, is refused. Keep the logo in the project.
 
 ## Example 1

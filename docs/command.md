@@ -11,11 +11,13 @@ Run it from anywhere inside a project. A project is a folder with an `etl-projec
 | `dantron-etl new <folder>` | Makes a new project with a working example, and launchers you can double-click. |
 | `dantron-etl init [folder]` | Adds the settings file, the launchers, a `viewer` target in the Makefile and a `.gitignore` line for saved runs to a repo you already have. Writes only what is missing and never overwrites a file. |
 | `dantron-etl view` | Starts the viewer on this computer only, opens your browser, and prints the address. Runs until ctrl-c. A second `view` for the same project opens the one already running. |
+| `dantron-etl view --run <folder or address>` | Opens one saved run, wherever it is kept: its folder, a full path, or its address in storage, such as `s3://bucket/etl-runs/orders/<run id>`, as the run printed when it was saved. Needs no project. See [Where runs are kept](where-runs-are-kept.md). |
 | `dantron-etl run <pipeline>` | Runs a preview: every step except the writers and the steps after them. Prints each step and saves the run for the viewer. |
 | `dantron-etl run <pipeline> --write` | A real run. Lists every file and table it will write and asks you to type the pipeline's name first. `--yes` skips the question, for scheduled jobs. |
 | `dantron-etl run <chain>` | Checks a chain and prints its plan: the order, the values, what passes between its pipelines. Runs nothing. |
 | `dantron-etl run <chain> --write` | Runs every pipeline of the chain for real, side by side where the order allows. `--set name=value` changes a parameter, `--from` and `--until` run part of it. See [Chains](chains.md). |
 | `dantron-etl chain suggest <name> [pipelines]` | Writes a first chain file, `chains/<name>.yaml`, from what the pipelines read and write. |
+| `dantron-etl prefect <chain or pipeline>` | Writes a Prefect flow, `<name>_flow.py`, and its deployment, `prefect.yaml`, into the project. `--pool` names the kind of work pool, `--repository` the git address to clone. Never replaces a file without `--overwrite`. See [Running under Prefect](prefect.md). |
 | `dantron-etl check <file>` | Loads a pipeline or a chain without running it and prints every problem it finds, or `ok`. |
 | `dantron-etl tools` | Every tool, grouped by what it does. |
 | `dantron-etl help <tool>` | One tool in full: what it does, its ports, its settings, its notes, and a worked example you can paste. |
@@ -94,6 +96,7 @@ commands:
     view           Open the viewer for the project you are in.
     run            Run a pipeline, or a chain of pipelines.
     chain          Write a first chain file from what your pipelines read and write.
+    prefect        Write a Prefect flow and deployment for a chain or a pipeline.
     check          Check a pipeline file without running it.
     tools          List every tool, grouped by what it does.
     help           Show everything about one tool.
@@ -152,7 +155,7 @@ Example:
 ### `dantron-etl view`
 
 ```text
-usage: dantron-etl view [-h] [--port PORT] [--host HOST] [--no-browser]
+usage: dantron-etl view [-h] [--port PORT] [--host HOST] [--no-browser] [--run FOLDER_OR_ADDRESS]
 
 Open the viewer for the project you are in.
 
@@ -161,11 +164,17 @@ The viewer lists every pipeline. From there you can run a preview and look at ev
 It keeps running until you press ctrl-c. If it is already running for this project, it is
 opened again instead of starting a second one.
 
+With --run, it opens one saved run, wherever it is kept: its folder, or its address in storage
+such as s3://bucket/etl-runs/orders/<run id>, as the run reported when it was saved. That needs
+no project: only a sign-in to the storage, when the run is kept there.
+
 options:
-  -h, --help    show this help message and exit
-  --port PORT   the port to use (default 8899)
-  --host HOST   the address to listen on (default 127.0.0.1, this computer only)
-  --no-browser  do not open the browser; just print the address
+  -h, --help            show this help message and exit
+  --port PORT           the port to use (default 8899)
+  --host HOST           the address to listen on (default 127.0.0.1, this computer only)
+  --no-browser          do not open the browser; just print the address
+  --run FOLDER_OR_ADDRESS
+                        open this one saved run: its folder, or its address in storage
 
 Example:
   dantron-etl view
@@ -268,6 +277,37 @@ options:
   -h, --help        show this help message and exit
   --set NAME=VALUE  a parameter of the chain, handed to every pipeline that uses ${rules.NAME}
   --print           print the file instead of writing it
+```
+
+### `dantron-etl prefect`
+
+```text
+usage: dantron-etl prefect [-h] [--pool {process,docker,kubernetes,managed,ecs,cloud-run,aci}]
+                           [--repository GIT_URL] [--overwrite]
+                           name
+
+Write a Prefect flow and deployment for a chain or a pipeline.
+
+Writes NAME_flow.py and prefect.yaml into the project folder. The flow runs the chain, one task
+per pipeline, or the one pipeline, for real, and each task posts a short report to Prefect with
+the command that opens its run in the viewer. prefect.yaml deploys it to a work pool of the kind
+--pool names, and lists, by name only, the environment variables the pipelines read. Both files
+are yours to change. A file already there is never replaced unless you give --overwrite.
+The library itself never needs Prefect: install it where the flow runs.
+
+positional arguments:
+  name                  the chain's or pipeline's name
+
+options:
+  -h, --help            show this help message and exit
+  --pool {process,docker,kubernetes,managed,ecs,cloud-run,aci}
+                        the kind of work pool it runs on (default process: a worker on a machine
+                        of your own)
+  --repository GIT_URL  the git address the flow's code is cloned from
+  --overwrite           replace NAME_flow.py and prefect.yaml if they are there
+
+Example:
+  dantron-etl prefect weekly_report --pool docker --repository https://github.com/team/reports.git
 ```
 
 ### `dantron-etl tools`

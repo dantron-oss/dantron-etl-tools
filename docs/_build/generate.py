@@ -89,7 +89,9 @@ KEY_MEANINGS: dict[str, dict[str, str]] = {
 PROJECT_MEANINGS: dict[str, str] = {
     "pipeline_folders": "Folders holding pipeline files. Default `[pipelines]`.",
     "chain_folders": "Folders holding chain files, which run several pipelines in order. Default `[chains]`.",
-    "runs_folder": "Where runs are saved for the viewer. Default `output_files/runs`.",
+    "runs_folder": "Where runs are saved for the viewer: a folder in the project, a full path, or an address in "
+    "storage such as `s3://bucket/etl-runs`. Default `output_files/runs`. See [Where runs are kept](where-runs-are-kept.md).",
+    "runs_storage": "With `runs_folder` in storage: how to sign in, such as `{aws_profile: reporting}`. Never a key.",
     "save_rows": "At the top, or under a pipeline to override the top: `false` saves no rows of a run, only its "
     "steps, counts and columns. Default `true`.",
     "time_zone": "The time zone `today()` reads the date in, such as `America/New_York`. The date is read once "
@@ -164,7 +166,7 @@ CHAIN_MEANINGS: dict[str, dict[str, str]] = {
 
 # The order commands appear in on the command page: the order a newcomer meets them.
 COMMANDS = (
-    "new", "init", "view", "run", "check", "chain", "chain suggest", "tools", "help", "functions", "catalog", "migrate",
+    "new", "init", "view", "run", "check", "chain", "chain suggest", "prefect", "tools", "help", "functions", "catalog", "migrate",
     "repair-pivots",
 )
 HELP_WIDTH = "100"

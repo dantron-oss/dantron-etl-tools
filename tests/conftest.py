@@ -2,6 +2,8 @@
 
 - ``seeded_sqlite``: a SQLite file built once per session, copied for each test.
 - ``postgres_dsn`` and ``postgres_scratch``: the test Postgres server, or a skip when there is none.
+- ``gcs_store``, ``azure_store`` and ``cloud_store`` (each in turn): an empty bucket in the Google Cloud
+  Storage emulator or a container in Azurite, or a skip when there is none (``compose.yaml`` starts both).
 - ``environment_restored``: puts ``os.environ`` back the way it was after a test.
 - ``fixture_flow_sandbox``: a folder to run ``pipelines/fixture.yaml`` in, so its sinks never
   write into the checkout.
@@ -23,11 +25,14 @@ import socket
 import struct
 import threading
 import time
+import urllib.request
+import uuid
 from collections.abc import Callable, Iterator
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -37,6 +42,10 @@ PROJECT_ROOT = project_root(__file__)
 
 #: Where a Postgres server for the tests is. Unset, every Postgres test skips.
 POSTGRES_VARIABLE = "DANTRON_TEST_POSTGRES"
+#: Where a Google Cloud Storage emulator (fake-gcs-server) answers, such as http://localhost:4443. Unset, those tests skip.
+GCS_VARIABLE = "DANTRON_TEST_GCS"
+#: The connection string of an Azurite blob service. Unset, the Azure tests skip.
+AZURITE_VARIABLE = "DANTRON_TEST_AZURITE"
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +158,159 @@ def _runs_a_two_engine_fixture_on_postgres(item: pytest.Item) -> bool:
         if declared and declared[-1].params is not None and "postgres" in declared[-1].params:
             return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Google Cloud Storage and Azure Blob Storage, through their local emulators
+# ---------------------------------------------------------------------------
+
+
+@cache
+def _gcs_reachable() -> bool:
+    """Whether the emulator named by ``GCS_VARIABLE`` answers. Asked once."""
+    host = os.environ.get(GCS_VARIABLE, "").rstrip("/")
+    if not host:
+        return False
+    try:
+        with urllib.request.urlopen(f"{host}/storage/v1/b", timeout=3) as answer:  # noqa: S310 - a local emulator
+            return answer.status == 200
+    except Exception:
+        return False
+
+
+def _azurite_endpoint(connection: str) -> tuple[str, int] | None:
+    """The host and port of the blob endpoint a connection string names."""
+    parts = dict(part.split("=", 1) for part in connection.split(";") if "=" in part)
+    found = urlsplit(parts.get("BlobEndpoint", ""))
+    if not found.hostname:
+        return None
+    return found.hostname, found.port or (443 if found.scheme == "https" else 80)
+
+
+@cache
+def _azurite_reachable() -> bool:
+    """Whether the Azurite named by ``AZURITE_VARIABLE`` accepts a connection. Asked once."""
+    endpoint = _azurite_endpoint(os.environ.get(AZURITE_VARIABLE, ""))
+    if endpoint is None:
+        return False
+    try:
+        with socket.create_connection(endpoint, timeout=3):
+            return True
+    except OSError:
+        return False
+
+
+class CloudStore:
+    """One empty bucket (Google) or container (Azure) in an emulator, for one test.
+
+    ``address(key)`` is the address a pipeline writes, such as 'gs://<bucket>/out/a.csv'. ``keys``,
+    ``got``, ``put`` and ``remove`` reach the emulator directly through the service's own library,
+    never through this library's code, so a test checks what is really there.
+    """
+
+    def __init__(self, scheme: str, bucket: str, client: Any) -> None:
+        self.scheme = scheme
+        self.bucket = bucket
+        self._client = client
+
+    @property
+    def root(self) -> str:
+        return f"{self.scheme}://{self.bucket}"
+
+    def address(self, key: str) -> str:
+        return f"{self.root}/{key}"
+
+    def key_of(self, address: str) -> str:
+        return address[len(self.root) + 1:]
+
+    def keys(self, prefix: str = "") -> list[str]:
+        if self.scheme == "gs":
+            return sorted(blob.name for blob in self._client.list_blobs(self.bucket, prefix=prefix))
+        return sorted(blob.name for blob in self._client.list_blobs(name_starts_with=prefix or None))
+
+    def got(self, key: str) -> bytes:
+        if self.scheme == "gs":
+            return self._client.bucket(self.bucket).blob(key).download_as_bytes()
+        return self._client.get_blob_client(key).download_blob().readall()
+
+    def put(self, key: str, data: bytes, **metadata: str) -> None:
+        if self.scheme == "gs":
+            blob = self._client.bucket(self.bucket).blob(key)
+            blob.metadata = metadata or None
+            blob.upload_from_string(data)
+        else:
+            self._client.get_blob_client(key).upload_blob(data, overwrite=True, metadata=metadata or None)
+
+    def remove(self, key: str) -> None:
+        if self.scheme == "gs":
+            self._client.bucket(self.bucket).delete_blob(key)
+        else:
+            self._client.delete_blob(key)
+
+    def empty(self) -> None:
+        for key in self.keys():
+            self.remove(key)
+
+
+def _forget_cloud_clients() -> None:
+    """Forget the clients the backends made, so the next one reads the environment the test set."""
+    from dantron_etl.storage import azure_blob, gcs
+
+    gcs._CLIENTS.clear()
+    azure_blob._CLIENTS.clear()
+
+
+def _unique(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+
+@pytest.fixture
+def gcs_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[CloudStore]:
+    """An empty bucket in the Google Cloud Storage emulator, reached as a pipeline reaches it. Skips without one."""
+    storage = pytest.importorskip("google.cloud.storage", reason="the Google Cloud tests need the dev extra")
+    if not _gcs_reachable():
+        pytest.skip(f"no Google Cloud Storage emulator to test against: set {GCS_VARIABLE}")
+    for name in ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "API_ENDPOINT_OVERRIDE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("STORAGE_EMULATOR_HOST", os.environ[GCS_VARIABLE].rstrip("/"))
+    _forget_cloud_clients()
+    client = storage.Client()
+    bucket = _unique("etl-test")
+    client.create_bucket(bucket)
+    store = CloudStore("gs", bucket, client)
+    try:
+        yield store
+    finally:
+        store.empty()
+        client.bucket(bucket).delete()
+        _forget_cloud_clients()
+
+
+@pytest.fixture
+def azure_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[CloudStore]:
+    """An empty container in Azurite, reached as a pipeline reaches it. Skips without one."""
+    blob = pytest.importorskip("azure.storage.blob", reason="the Azure tests need the dev extra")
+    if not _azurite_reachable():
+        pytest.skip(f"no Azurite to test against: set {AZURITE_VARIABLE}")
+    for name in ("AZURE_STORAGE_ACCOUNT_URL", "AZURE_STORAGE_ACCOUNT_NAME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AZURE_STORAGE_CONNECTION_STRING", os.environ[AZURITE_VARIABLE])
+    _forget_cloud_clients()
+    service = blob.BlobServiceClient.from_connection_string(os.environ[AZURITE_VARIABLE])
+    container = _unique("etl-test")
+    client = service.create_container(container)
+    store = CloudStore("az", container, client)
+    try:
+        yield store
+    finally:
+        client.delete_container()
+        _forget_cloud_clients()
+
+
+@pytest.fixture(params=["gs", "az"])
+def cloud_store(request: pytest.FixtureRequest) -> CloudStore:
+    """An empty bucket in each emulator in turn: Google's ('gs'), then Azure's ('az')."""
+    return request.getfixturevalue("gcs_store" if request.param == "gs" else "azure_store")
 
 
 # ---------------------------------------------------------------------------

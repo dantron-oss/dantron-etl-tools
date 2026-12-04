@@ -26,7 +26,7 @@ from .assets import escape as _e
 from .assets import page, page_data
 from .chain_web import Field, action_for, action_sentence, fields
 from .project import Project
-from .runs import last_runs, latest
+from .runs import latest, project_runs
 
 __all__ = ["chain_page"]
 
@@ -55,7 +55,7 @@ def chain_page(project: Project, name: str, running: bool = False) -> str:
     except ChainError as error:
         refusal = str(error)
     boxes, order = _boxes(project, name, plan)
-    runs = chain_runs(project, name)
+    runs = chain_runs(project, name, limit=1)
     last = runs[0] if runs else None
     title = plan.title if plan else entry.title
     return page(
@@ -290,7 +290,7 @@ def _last(project: Project, last: ChainRun | None) -> str:
     for result in last.members:
         note = ""
         if result.started:
-            good, failed = last_runs(project.runs_folder, result.pipeline)
+            good, failed = project_runs(project, result.pipeline)
             now = latest(good, failed)
             if now is None or now.started != result.started:
                 note = '<p class="note">Run again since, on its own or in another chain: its page shows the later run.</p>'

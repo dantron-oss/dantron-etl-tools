@@ -86,7 +86,9 @@ More on some settings:
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
 - S3 signs in as the AWS command line does. Run 'aws sso login --profile <name>', and name the profile in 'aws_profile'. Left out, AWS_PROFILE or AWS's usual sign-in is used. The region comes from the profile or AWS_REGION. A pipeline file never holds a key.
 - An expired sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address and what to do.
-- Other storage, such as 'az://' or 'gs://', is refused for now, naming the addresses that are supported.
+- A path can be an address in Google Cloud Storage too, such as 'gs://bucket/folder/file', and a pattern such as 'gs://bucket/in/*.csv'. It signs in as Google's own tools do: the key file named in GOOGLE_APPLICATION_CREDENTIALS, else 'gcloud auth application-default login', else the Google Cloud machine's own identity. The 'gcs' extra must be installed. A missing sign-in, a refused access, a missing bucket or a missing file stops the run, naming the address.
+- A path can be an address in Azure Blob Storage too, Data Lake Gen2 accounts included, such as 'az://container/folder/file', and a pattern such as 'az://container/in/*.csv'. The storage account comes from AZURE_STORAGE_CONNECTION_STRING when it is set; otherwise from AZURE_STORAGE_ACCOUNT_URL or AZURE_STORAGE_ACCOUNT_NAME, signed in as the machine's managed identity or 'az login'. The 'azure' extra must be installed. A missing sign-in, a refused access, a missing container or a missing file stops the run, naming the address.
+- Any other address, such as 'ftp://', is refused, naming the addresses that are supported.
 
 ## Example 1
 

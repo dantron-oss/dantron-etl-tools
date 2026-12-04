@@ -5,8 +5,8 @@ points the AWS settings at empty files, so no profile or key of the machine is r
 
 The rules pinned here, each with its mirror:
 
-- An address is told from a local path by its scheme; a one-letter scheme is a Windows drive. Only
-  's3://' is served: 'gs://' and 'az://' are refused, naming the supported addresses. An address
+- An address is told from a local path by its scheme; a one-letter scheme is a Windows drive. A
+  scheme no backend serves, such as 'ftp://', is refused, naming the supported addresses. An address
   with no bucket, no file name, or a wildcard in the bucket is refused.
 - Checking a step's settings never reaches the network, and never needs boto3.
 - 'aws_profile', 's3_encryption' and 's3_kms_key_id' are refused when no path in the step is an
@@ -114,7 +114,7 @@ class TestAddresses:
         assert is_remote("s3://b/k.csv") and is_remote("S3://b/k.csv") and is_remote("gs://b/k.csv")
         assert not is_remote("C://data/k.csv") and not is_remote("data/k.csv") and not is_remote(None)
 
-    @pytest.mark.parametrize("scheme", ["gs", "az", "abfss"])
+    @pytest.mark.parametrize("scheme", ["ftp", "abfss", "wasbs"])
     def test_storage_not_built_yet_is_refused_naming_what_is(self, scheme: str) -> None:
         message = refused(ConfigError, "read_csv", {}, {"path": f"{scheme}://container/in/a.csv"})
         assert f"'{scheme}://' storage, which is not supported yet" in message and "'s3://' (Amazon S3)" in message

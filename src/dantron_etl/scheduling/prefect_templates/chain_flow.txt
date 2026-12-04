@@ -1,0 +1,59 @@
+"""Run the chain @@name@@ under Prefect: one flow for the chain, one task for each pipeline.
+
+Written by `@@command@@ prefect @@name@@`. It is yours to change. The flow reads the chain file each
+time it runs, so a change to the chain needs no change here.
+
+Each task runs one pipeline for real and saves its run, as `@@command@@ run @@name@@ --write` does. It
+then posts a short report to Prefect, as an artifact: how the run ended, what each writer wrote, and
+the command that opens the run in the viewer. A pipeline that fails posts its report, then fails, and
+the pipelines that run after it do not start.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+from prefect import flow, get_run_logger, task
+from prefect.artifacts import create_markdown_artifact
+from prefect.task_runners import ThreadPoolTaskRunner
+
+from @@package@@.chains import @@chain_imports@@
+from @@package@@.scheduling import run_date, run_task
+
+ROOT = Path(__file__).resolve().parent  # the project folder
+CHAIN = "@@name@@"
+
+
+@task
+def run_pipeline(pipeline: str, parameters: dict[str, Any], as_of: date | None, run_started: datetime) -> str | None:
+    """Run one pipeline of the chain for real, post its report, and fail when it did not finish."""
+    result = run_task(
+        ROOT, pipeline, chain=CHAIN, parameters=parameters, logger=get_run_logger(), as_of=as_of,
+        run_started=run_started,
+    )
+    create_markdown_artifact(key=result.artifact_key, markdown=result.summary, description=result.headline)
+    if not result.finished:
+        raise RuntimeError(result.headline)
+    return result.saved_to
+
+
+@flow(name=CHAIN, task_runner=ThreadPoolTaskRunner(max_workers=@@max_parallel@@))
+def run_chain(@@signature@@) -> list[Any]:
+    """Check the whole chain, then run each pipeline once the pipelines it runs after have finished."""
+    parameters: dict[str, Any] = @@parameters@@
+    # The moment and the date are read once, here, and every pipeline is given the same ones.
+    run_started = datetime.now().astimezone().replace(microsecond=0)
+    plan = load_chain(ROOT, CHAIN, parameters, as_of=as_of, run_started=run_started)  # the whole check
+    day = run_date(plan, as_of)
+    started: dict[str, Any] = {}
+    for name in plan.order:
+@@take_values@@        started[name] = run_pipeline.with_options(task_run_name=name).submit(
+            name, dict(parameters), day, run_started, wait_for=[started[before] for before in plan.after(name)]
+        )
+    return list(started.values())
+
+
+if __name__ == "__main__":
+    run_chain()
