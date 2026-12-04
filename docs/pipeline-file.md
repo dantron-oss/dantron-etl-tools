@@ -103,6 +103,7 @@ run, and the message shows the first one.
 | `stage` | optional | A short word shown in the step's detail. Free text: a misspelling is not caught. |
 | `container` | optional | The container the step is drawn in. Must be declared under `containers`. |
 | `why` | optional | A plain sentence for the reader, shown beside the step. |
+| `before_checks` | optional | `true` on a step that writes: run it without waiting for the checks, for a file that shows what a check found. Refused on any other step. |
 
 **Each entry under `lanes`**
 

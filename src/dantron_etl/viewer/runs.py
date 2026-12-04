@@ -700,6 +700,17 @@ def _failure_text(failure: StepFailedError, rows: bool) -> str:
     return text
 
 
+def _left_out(spec: Pipeline, until: tuple[str, ...]) -> list[str]:
+    """The steps a run cut short by ``until`` did not run, in run order. Nothing when it ran whole.
+
+    A step that ran to reach a named one is not left out, nor is a check a writer waited for.
+    """
+    if not until:
+        return []
+    ran = spec.run_closure(until)
+    return [step for step in spec.order() if step not in ran]
+
+
 def save_run(
     project: Project,
     name: str,
@@ -733,7 +744,7 @@ def save_run(
         "finished": None,
         "steps_total": len(spec.steps),
         "steps_ran": 0,
-        "held_back": [step for step in spec.order() if step not in trace.until] if trace.until else [],
+        "held_back": _left_out(spec, trace.until),
         "failed_step": None,
         "message": None,
         "focus": None,
