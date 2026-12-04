@@ -32,7 +32,7 @@ from .runner import run_pipeline
 from .spec import Pipeline, PortRef, Step
 from .trace import CachedFrame, ColumnCheckError, PipelineTrace, StepEvent, StepFailedError
 
-__version__ = "0.25.1"
+__version__ = "0.26.0"
 
 __all__ = [
     "__version__",
