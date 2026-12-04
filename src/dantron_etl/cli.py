@@ -1,9 +1,9 @@
 """The command: one name, and a word after it saying what to do.
 
 ``view`` opens the viewer, ``run`` runs a pipeline or a chain, ``check`` loads one without running
-it, ``chain suggest`` writes a first chain file, ``new`` writes a starter project, ``init`` adds the
-viewer's launchers to a repo that already exists, ``repair-pivots`` mends workbooks whose pivot
-caches link to another cache's rows. The rest print the catalog.
+it, ``chain suggest`` writes a first chain file, ``prefect`` writes a Prefect flow and deployment,
+``new`` writes a starter project, ``init`` adds the viewer's launchers to a repo that already
+exists, ``repair-pivots`` mends workbooks whose pivot caches link to another cache's rows. The rest print the catalog.
 
 This module imports only the standard library at the top, so ``--help`` answers quickly. Each
 command imports what it needs when it runs.
@@ -45,6 +45,9 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8899
 SPARE_PORTS = range(8900, 8920)
 LOOPBACK = ("127.0.0.1", "localhost", "::1", "[::1]")
+#: The kinds of Prefect work pool ``prefect --pool`` writes for: the names of scheduling.prefect_files.POOLS,
+#: written here so ``--help`` need not import it. A test keeps the two the same.
+PREFECT_POOLS = ("process", "docker", "kubernetes", "managed", "ecs", "cloud-run", "aci")
 ANY_ADDRESS = ("0.0.0.0", "::", "")
 
 
@@ -157,6 +160,26 @@ def _parser() -> argparse.ArgumentParser:
     suggest.add_argument("--print", action="store_true", help="print the file instead of writing it")
     suggest.set_defaults(action=_suggest)
     chain.set_defaults(action=lambda arguments: _refuse(f"Say what to do: {COMMAND} chain suggest NAME"))
+
+    prefect = command(
+        "prefect",
+        "Write a Prefect flow and deployment for a chain or a pipeline.",
+        "Writes NAME_flow.py and prefect.yaml into the project folder. The flow runs the chain, one task\n"
+        "per pipeline, or the one pipeline, for real, and each task posts a short report to Prefect with\n"
+        "the command that opens its run in the viewer. prefect.yaml deploys it to a work pool of the kind\n"
+        "--pool names, and lists, by name only, the environment variables the pipelines read. Both files\n"
+        "are yours to change. A file already there is never replaced unless you give --overwrite.\n"
+        "The library itself never needs Prefect: install it where the flow runs.",
+        f"{COMMAND} prefect weekly_report --pool docker --repository https://github.com/team/reports.git",
+    )
+    prefect.add_argument("name", help="the chain's or pipeline's name")
+    prefect.add_argument(
+        "--pool", default="process", choices=PREFECT_POOLS,
+        help="the kind of work pool it runs on (default process: a worker on a machine of your own)",
+    )
+    prefect.add_argument("--repository", metavar="GIT_URL", help="the git address the flow's code is cloned from")
+    prefect.add_argument("--overwrite", action="store_true", help="replace NAME_flow.py and prefect.yaml if they are there")
+    prefect.set_defaults(action=_prefect)
 
     check = command(
         "check",
@@ -689,6 +712,31 @@ def _suggest(arguments: argparse.Namespace) -> int:
     folder.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf8")
     print(f"Wrote {target}. Read it, then: {COMMAND} run {arguments.name}")
+    return 0
+
+
+def _prefect(arguments: argparse.Namespace) -> int:
+    """Write a Prefect flow and deployment for a chain or a pipeline, then say what to run next."""
+    from .scheduling import write_prefect
+    from .viewer.project import ProjectError, find_project
+
+    try:
+        project = find_project(Path.cwd())
+        files = write_prefect(
+            project, arguments.name, pool=arguments.pool, repository=arguments.repository, overwrite=arguments.overwrite
+        )
+    except (ProjectRootNotFound, ProjectError) as error:
+        return _refuse(error)
+    print(f"Wrote a Prefect flow for the {files.kind} {files.name}, for a '{files.pool.name}' work pool:")
+    for path in files.written:
+        print(f"  {path.relative_to(project.root).as_posix()}")
+    if files.variables:
+        print("The pipelines read these environment variables. Make a Prefect Secret block for each, as prefect.yaml says:")
+        print(f"  {', '.join(files.variables)}")
+    print(f"Where the flow runs, install: {files.requirement}")
+    print("Read both files, then:")
+    for line in files.next_commands:
+        print(f"  {line}")
     return 0
 
 

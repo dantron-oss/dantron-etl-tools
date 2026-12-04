@@ -16,6 +16,7 @@ Run it from anywhere inside a project. A project is a folder with an `etl-projec
 | `dantron-etl run <chain>` | Checks a chain and prints its plan: the order, the values, what passes between its pipelines. Runs nothing. |
 | `dantron-etl run <chain> --write` | Runs every pipeline of the chain for real, side by side where the order allows. `--set name=value` changes a parameter, `--from` and `--until` run part of it. See [Chains](chains.md). |
 | `dantron-etl chain suggest <name> [pipelines]` | Writes a first chain file, `chains/<name>.yaml`, from what the pipelines read and write. |
+| `dantron-etl prefect <chain or pipeline>` | Writes a Prefect flow, `<name>_flow.py`, and its deployment, `prefect.yaml`, into the project. `--pool` names the kind of work pool, `--repository` the git address to clone. Never replaces a file without `--overwrite`. See [Running under Prefect](prefect.md). |
 | `dantron-etl check <file>` | Loads a pipeline or a chain without running it and prints every problem it finds, or `ok`. |
 | `dantron-etl tools` | Every tool, grouped by what it does. |
 | `dantron-etl help <tool>` | One tool in full: what it does, its ports, its settings, its notes, and a worked example you can paste. |
@@ -94,6 +95,7 @@ commands:
     view           Open the viewer for the project you are in.
     run            Run a pipeline, or a chain of pipelines.
     chain          Write a first chain file from what your pipelines read and write.
+    prefect        Write a Prefect flow and deployment for a chain or a pipeline.
     check          Check a pipeline file without running it.
     tools          List every tool, grouped by what it does.
     help           Show everything about one tool.
@@ -268,6 +270,37 @@ options:
   -h, --help        show this help message and exit
   --set NAME=VALUE  a parameter of the chain, handed to every pipeline that uses ${rules.NAME}
   --print           print the file instead of writing it
+```
+
+### `dantron-etl prefect`
+
+```text
+usage: dantron-etl prefect [-h] [--pool {process,docker,kubernetes,managed,ecs,cloud-run,aci}]
+                           [--repository GIT_URL] [--overwrite]
+                           name
+
+Write a Prefect flow and deployment for a chain or a pipeline.
+
+Writes NAME_flow.py and prefect.yaml into the project folder. The flow runs the chain, one task
+per pipeline, or the one pipeline, for real, and each task posts a short report to Prefect with
+the command that opens its run in the viewer. prefect.yaml deploys it to a work pool of the kind
+--pool names, and lists, by name only, the environment variables the pipelines read. Both files
+are yours to change. A file already there is never replaced unless you give --overwrite.
+The library itself never needs Prefect: install it where the flow runs.
+
+positional arguments:
+  name                  the chain's or pipeline's name
+
+options:
+  -h, --help            show this help message and exit
+  --pool {process,docker,kubernetes,managed,ecs,cloud-run,aci}
+                        the kind of work pool it runs on (default process: a worker on a machine
+                        of your own)
+  --repository GIT_URL  the git address the flow's code is cloned from
+  --overwrite           replace NAME_flow.py and prefect.yaml if they are there
+
+Example:
+  dantron-etl prefect weekly_report --pool docker --repository https://github.com/team/reports.git
 ```
 
 ### `dantron-etl tools`

@@ -1592,9 +1592,12 @@ pipelines:
   run after the one that lands.
 - **`max_parallel`** (default 2) is how many pipelines run at the same moment. It never changes a
   figure, only memory and time. Lower it to 1 for a large pipeline.
-- **Under Prefect**, use the recipe in the docs page `docs/chains.md`: `load_chain` once for the check,
-  then one task per pipeline calling `run_member`, with `after` as `wait_for`. The library never
-  imports Prefect.
+- **Under Prefect**, run `dantron-etl prefect <chain or pipeline> --pool <kind>`. It writes
+  `<name>_flow.py` and `prefect.yaml`: one task per pipeline, `after` as `wait_for`, the date and
+  the moment read once, and a report per task with the line that opens its run in the viewer. The
+  deployment lists, by name only, every environment variable the pipelines read. Both files are the
+  project's to change, and are never overwritten without `--overwrite`. Never hand-write a flow
+  that reshapes data. The library never imports Prefect. See the docs page `docs/prefect.md`.
 - **From the viewer**, a chain's page has a form for its parameters, **Check**, and **Real run**,
   which asks for the chain's name. It is the same run as `--write`.
 

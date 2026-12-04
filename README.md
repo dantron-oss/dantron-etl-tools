@@ -149,7 +149,8 @@ tables. A real run writes, and tells you exactly what before it starts.
 **Several pipelines run as a chain.** A short file in `chains/` names the pipelines and what each
 runs after. The order is checked against the files and tables they pass on, shared values such as
 the period are set once, and the viewer draws the chain as a graph. It runs from the viewer, from the
-command line or under Prefect. See [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md).
+command line or under Prefect. See [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md)
+and [Running under Prefect](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/prefect.md).
 
 **Your own scripts start from the viewer too.** When a run needs checks before or after its chain
 (where it reads from, a record of what each run produced), keep them in your script and list
@@ -186,6 +187,7 @@ in the terminal. Every tool's worked examples are run by the test suite.
 | [Expressions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/expressions.md) | The formula language and every function. |
 | [Tools](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tools/README.md) | Every tool's ports, settings, rules and worked examples. |
 | [Chains](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/chains.md) | Several pipelines run in order, from the command line or under Prefect. |
+| [Running under Prefect](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/prefect.md) | One command writes a Prefect flow and deployment for a chain or a pipeline: on your own server, Docker, Kubernetes, Prefect's own machines, AWS, Google Cloud or Azure. |
 | [Actions](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/actions.md) | Your project's own scripts, started from the viewer with a form. |
 | [Cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md) | Common shapes, ready to copy. |
 | [Checking your pipeline](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/checking-your-pipeline.md) | How to know the figures are right. |
