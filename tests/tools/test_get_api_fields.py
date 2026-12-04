@@ -7,8 +7,8 @@ Every request goes to a server on this computer. The rules pinned here, each wit
   same words as before.
 - With a list of records, 'fields' picks those keys, in the order of 'fields'; without it every key
   is a column. A dotted field reads a nested key.
-- A field holding an object, or a list with an object in it, is refused naming the page; a list of
-  plain values is kept as JSON text. A field missing from a record is refused, naming the record and
+- A field holding an object is refused naming the page; a field holding a list is kept as its JSON
+  text, whatever it holds, for json_to_rows to read. A field missing from a record is refused, naming the record and
   the page.
 - The same fields apply to every page of paging and every request of requests_from; a field missing
   on a later page is refused naming that page. column_types types a field by its name.
@@ -70,11 +70,10 @@ class TestOneObject:
         frame = run(api_server, "/card/7", records_at="card", fields=["database_id", "owner.name"])
         assert frame.to_dicts() == [{"database_id": 2, "owner.name": "Partner A"}]
 
-    def test_a_list_of_objects_named_in_fields_is_refused_naming_its_path(self, api_server: Any) -> None:
+    def test_a_list_of_objects_named_in_fields_is_kept_as_its_json_text(self, api_server: Any) -> None:
         api_server.answer("/card/7", {"card": REPORT})
-        message = refused(api_server, "/card/7", records_at="card", fields=["id", "result_metadata"])
-        assert "found a list holding objects in field 'result_metadata' of record 1" in message
-        assert "page 1" in message and "records_at: card.result_metadata" in message
+        frame = run(api_server, "/card/7", records_at="card", fields=["id", "result_metadata"])
+        assert frame.schema["result_metadata"] == pl.String and frame["result_metadata"][0].startswith("[{")
 
     def test_an_object_named_in_fields_is_refused(self, api_server: Any) -> None:
         api_server.answer("/card/7", REPORT)
@@ -101,10 +100,10 @@ class TestListOfRecords:
         api_server.answer("/inv", {"data": INVOICES})
         assert run(api_server, "/inv", records_at="data", fields=["tags"])["tags"].to_list() == ['["a"]', "[]"]
 
-    def test_a_list_of_objects_in_a_record_is_refused(self, api_server: Any) -> None:
+    def test_a_list_of_objects_in_a_record_is_kept_as_its_json_text(self, api_server: Any) -> None:
         api_server.answer("/inv", {"data": INVOICES})
-        message = refused(api_server, "/inv", records_at="data", fields=["lines"])
-        assert "found a list holding objects in field 'lines' of record 1 at records_at 'data' on page 1" in message
+        frame = run(api_server, "/inv", records_at="data", fields=["lines"])
+        assert frame.schema["lines"] == pl.String and frame["lines"][0].startswith("[{")
 
     def test_a_missing_field_is_refused_naming_the_record(self, api_server: Any) -> None:
         api_server.answer("/inv", {"data": [{"invoice": "INV-1", "amount": 1}, {"invoice": "INV-2"}]})

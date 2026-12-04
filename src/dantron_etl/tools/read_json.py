@@ -561,9 +561,7 @@ def _records(
     if isinstance(found, dict) and key_column is not None:
         return _keyed_records(found, key_column, place)
     if isinstance(found, dict) and fields is not None:
-        return picked_fields(
-            [found], fields, place, _refusal, one_object_at=records_at or "", fill_blank=fill_blank, found=seen
-        )
+        return picked_fields([found], fields, place, _refusal, fill_blank=fill_blank, found=seen)
     if isinstance(found, dict):
         problem = not_one_record(found, records_at=records_at)
         if problem is None:
