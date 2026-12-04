@@ -1,9 +1,9 @@
 """The command: one name, and a word after it saying what to do.
 
 ``view`` opens the viewer, ``run`` runs a pipeline or a chain, ``check`` loads one without running
-it, ``chain suggest`` writes a first chain file, ``new`` writes a starter project, ``init`` adds the
-viewer's launchers to a repo that already exists, ``repair-pivots`` mends workbooks whose pivot
-caches link to another cache's rows. The rest print the catalog.
+it, ``chain suggest`` writes a first chain file, ``prefect`` writes a Prefect flow and deployment,
+``new`` writes a starter project, ``init`` adds the viewer's launchers to a repo that already
+exists, ``repair-pivots`` mends workbooks whose pivot caches link to another cache's rows. The rest print the catalog.
 
 This module imports only the standard library at the top, so ``--help`` answers quickly. Each
 command imports what it needs when it runs.
@@ -45,6 +45,9 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8899
 SPARE_PORTS = range(8900, 8920)
 LOOPBACK = ("127.0.0.1", "localhost", "::1", "[::1]")
+#: The kinds of Prefect work pool ``prefect --pool`` writes for: the names of scheduling.prefect_files.POOLS,
+#: written here so ``--help`` need not import it. A test keeps the two the same.
+PREFECT_POOLS = ("process", "docker", "kubernetes", "managed", "ecs", "cloud-run", "aci")
 ANY_ADDRESS = ("0.0.0.0", "::", "")
 
 
@@ -94,7 +97,10 @@ def _parser() -> argparse.ArgumentParser:
         "Finds the project from the folder you are in, starts the viewer and opens it in your browser.\n"
         "The viewer lists every pipeline. From there you can run a preview and look at every step's rows.\n"
         "It keeps running until you press ctrl-c. If it is already running for this project, it is\n"
-        "opened again instead of starting a second one.",
+        "opened again instead of starting a second one.\n\n"
+        "With --run, it opens one saved run, wherever it is kept: its folder, or its address in storage\n"
+        "such as s3://bucket/etl-runs/orders/<run id>, as the run reported when it was saved. That needs\n"
+        "no project: only a sign-in to the storage, when the run is kept there.",
         f"{COMMAND} view",
     )
     view.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"the port to use (default {DEFAULT_PORT})")
@@ -104,6 +110,9 @@ def _parser() -> argparse.ArgumentParser:
         help=f"the address to listen on (default {DEFAULT_HOST}, this computer only)",
     )
     view.add_argument("--no-browser", action="store_true", help="do not open the browser; just print the address")
+    view.add_argument(
+        "--run", metavar="FOLDER_OR_ADDRESS", help="open this one saved run: its folder, or its address in storage"
+    )
     view.set_defaults(action=_view)
 
     run = command(
@@ -157,6 +166,26 @@ def _parser() -> argparse.ArgumentParser:
     suggest.add_argument("--print", action="store_true", help="print the file instead of writing it")
     suggest.set_defaults(action=_suggest)
     chain.set_defaults(action=lambda arguments: _refuse(f"Say what to do: {COMMAND} chain suggest NAME"))
+
+    prefect = command(
+        "prefect",
+        "Write a Prefect flow and deployment for a chain or a pipeline.",
+        "Writes NAME_flow.py and prefect.yaml into the project folder. The flow runs the chain, one task\n"
+        "per pipeline, or the one pipeline, for real, and each task posts a short report to Prefect with\n"
+        "the command that opens its run in the viewer. prefect.yaml deploys it to a work pool of the kind\n"
+        "--pool names, and lists, by name only, the environment variables the pipelines read. Both files\n"
+        "are yours to change. A file already there is never replaced unless you give --overwrite.\n"
+        "The library itself never needs Prefect: install it where the flow runs.",
+        f"{COMMAND} prefect weekly_report --pool docker --repository https://github.com/team/reports.git",
+    )
+    prefect.add_argument("name", help="the chain's or pipeline's name")
+    prefect.add_argument(
+        "--pool", default="process", choices=PREFECT_POOLS,
+        help="the kind of work pool it runs on (default process: a worker on a machine of your own)",
+    )
+    prefect.add_argument("--repository", metavar="GIT_URL", help="the git address the flow's code is cloned from")
+    prefect.add_argument("--overwrite", action="store_true", help="replace NAME_flow.py and prefect.yaml if they are there")
+    prefect.set_defaults(action=_prefect)
 
     check = command(
         "check",
@@ -307,6 +336,8 @@ def _refuse(message: object) -> int:
 def _view(arguments: argparse.Namespace) -> int:
     from .viewer.project import ProjectError, find_project
 
+    if arguments.run is not None:
+        return _view_run(arguments)
     try:
         project = find_project(Path.cwd())
     except (ProjectRootNotFound, ProjectError) as error:
@@ -340,6 +371,44 @@ def _view(arguments: argparse.Namespace) -> int:
     if not arguments.no_browser:
         _open_browser(url)
     print(f"Viewer for {project.root} is running at {url}")
+    print("Press ctrl-c to stop it.", flush=True)
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
+    print("The viewer has stopped.")
+    return 0
+
+
+def _view_run(arguments: argparse.Namespace) -> int:
+    """Open one saved run, wherever it is kept. A project's runs_storage signs in, when the folder you are in has one."""
+    from .viewer.project import ProjectError, find_project
+    from .viewer.server import start_run_server
+
+    settings: Mapping[str, object] = {}
+    with contextlib.suppress(ProjectRootNotFound, ProjectError):
+        settings = find_project(Path.cwd()).runs_storage
+    host = arguments.host
+    if host not in LOOPBACK:
+        print(
+            f"Warning: the viewer is listening on {host or 'every address'}. Anyone who can reach this "
+            f"computer on the network can open it and read every row of this run."
+        )
+    reached_locally = host in ANY_ADDRESS or host in LOOPBACK
+    port = arguments.port if _can_bind(DEFAULT_HOST if reached_locally else host, arguments.port) else 0
+    try:
+        server = start_run_server(arguments.run, settings=settings, host=host, port=port)
+    except ProjectError as error:
+        return _refuse(error)
+    except OSError as error:
+        return _refuse(f"The viewer could not start on port {port}: {error}")
+    url = f"http://{DEFAULT_HOST}:{server.port}/" if reached_locally else server.url
+    if not arguments.no_browser:
+        _open_browser(url)
+    print(f"The run kept in {arguments.run} is open at {url}")
     print("Press ctrl-c to stop it.", flush=True)
     try:
         while True:
@@ -470,7 +539,10 @@ def _run(arguments: argparse.Namespace) -> int:
 
     if not arguments.write:
         print(f"Preview of {entry.name}: the steps that write are held back.")
-        record = execute(project, entry, "preview", sink=_print_event, as_of=arguments.as_of)
+        try:
+            record = execute(project, entry, "preview", sink=_print_event, as_of=arguments.as_of)
+        except ProjectError as error:
+            return _refuse(error)
         return _report(record)
 
     try:
@@ -651,7 +723,7 @@ def _chain_report(run: ChainRun) -> int:
     print(f"Chain {run.chain} {run.outcome}: {'; '.join(parts)}.", file=stream)
     if run.message:
         print(run.message, file=stream)
-    print(f"The chain's run is saved in {run.saved}. To look at it: {COMMAND} view")
+    print(f"The chain's run is saved in {run.saved_to or run.saved}. To look at it: {COMMAND} view")
     from .viewer.messages import messages_text
 
     # Only a pipeline that finished has messages. Each shows them, in the chain's order, even when another failed.
@@ -692,6 +764,31 @@ def _suggest(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _prefect(arguments: argparse.Namespace) -> int:
+    """Write a Prefect flow and deployment for a chain or a pipeline, then say what to run next."""
+    from .scheduling import write_prefect
+    from .viewer.project import ProjectError, find_project
+
+    try:
+        project = find_project(Path.cwd())
+        files = write_prefect(
+            project, arguments.name, pool=arguments.pool, repository=arguments.repository, overwrite=arguments.overwrite
+        )
+    except (ProjectRootNotFound, ProjectError) as error:
+        return _refuse(error)
+    print(f"Wrote a Prefect flow for the {files.kind} {files.name}, for a '{files.pool.name}' work pool:")
+    for path in files.written:
+        print(f"  {path.relative_to(project.root).as_posix()}")
+    if files.variables:
+        print("The pipelines read these environment variables. Make a Prefect Secret block for each, as prefect.yaml says:")
+        print(f"  {', '.join(files.variables)}")
+    print(f"Where the flow runs, install: {files.requirement}")
+    print("Read both files, then:")
+    for line in files.next_commands:
+        print(f"  {line}")
+    return 0
+
+
 def _print_event(event: StepEvent) -> None:
     """One line for a step that ended: its rows out and how long it took."""
     shapes = event.outputs
@@ -712,7 +809,12 @@ def _report(record: RunRecord) -> int:
         print(f"The pipeline did not run: {record.message}", file=sys.stderr)
     else:
         print(f"Finished: {record.steps_ran} of {record.steps_total} steps ran.")
-    print(f"The run is saved in {record.directory}. To look at it: {COMMAND} view")
+    from .storage import is_remote
+
+    if is_remote(record.saved_to):
+        print(f"The run is saved in {record.saved_to}. To look at it: {COMMAND} view --run {record.saved_to}")
+    else:
+        print(f"The run is saved in {record.directory}. To look at it: {COMMAND} view")
     if record.messages:  # only a run that finished has them
         from .viewer.messages import messages_text
 

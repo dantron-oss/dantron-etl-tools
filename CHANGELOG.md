@@ -7,6 +7,43 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-04
+
+Pipelines can run fully in the cloud, under Prefect or any scheduler, and keep the viewer: runs are
+kept in storage that lasts, and one command writes a Prefect flow and deployment.
+
+### Added
+
+- **Runs can be kept in storage that lasts.** `runs_folder` takes a full path, such as a mounted drive,
+  or an address: `s3://bucket/etl-runs` (S3-compatible stores through `AWS_ENDPOINT_URL_S3`),
+  `gs://bucket/etl-runs` or `az://container/etl-runs`. Each run is saved here first, then uploaded to a
+  folder of its own with `complete.json` last. A run whose upload did not finish is never shown, and a
+  failed upload stops naming the copy kept here. `runs_storage: {aws_profile: <name>}` signs in to S3.
+  See "Where runs are kept" in the docs.
+- **The viewer opens runs kept in storage.** It lists them from there and fetches a port's rows the
+  first time the page asks, into a cache outside the project. The page says where the run is kept.
+- **`dantron-etl view --run <folder or address>` opens one saved run wherever it is**, with no project.
+  Every saved run reports this address as `saved_to`.
+- **Files in Google Cloud Storage and Azure.** Any file tool's path, a landing folder, and `runs_folder`
+  can be a `gs://bucket/key` or `az://container/key` address, as `s3://` already could. Google signs in
+  as its own tools do. Azure reads its account from `AZURE_STORAGE_CONNECTION_STRING`, or from
+  `AZURE_STORAGE_ACCOUNT_NAME` with a managed identity or `az login`. Install the `gcs` or `azure` extra.
+- **Run a chain or a pipeline under Prefect with one command.** `dantron-etl prefect <name> --pool <kind>`
+  writes `<name>_flow.py` and `prefect.yaml` for your own server, Docker, Kubernetes, Prefect's managed
+  machines, AWS ECS, Google Cloud Run or Azure Container Instances. Each task runs one pipeline for real,
+  saves the run, and posts a report to Prefect ending with the line that opens the run in the viewer.
+  The deployment lists every environment variable the pipelines and the runs folder read, by name only,
+  and the extras they need. The library still never imports Prefect. See `docs/prefect.md`.
+- **A scheduler's task can run one pipeline and say how it went.** `dantron_etl.scheduling.run_task`
+  runs a pipeline for real, alone or in a chain, saves the run and returns a short markdown report.
+
+### Changed
+
+- **A runs folder written as an unsupported address is refused by name**, listing the addresses
+  served. Before, `runs_folder: s3://...` quietly became a local folder named `s3:`.
+- **Chain run locks and action records stay on the machine, in `.dantron/`**, so they work when runs
+  are kept in storage. A chain's lock stops two runs on the same machine only.
+
 ## [0.28.1] - 2026-12-04
 
 A preview never changes anything outside the viewer.
@@ -1658,7 +1695,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.1...v0.28.0
 [0.27.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.0...v0.27.1

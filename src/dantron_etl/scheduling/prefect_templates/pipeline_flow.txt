@@ -1,0 +1,43 @@
+"""Run the pipeline @@name@@ under Prefect: one flow, one task.
+
+Written by `@@command@@ prefect @@name@@`. It is yours to change. The flow reads the pipeline file each
+time it runs, so a change to the pipeline needs no change here.
+
+The task runs the pipeline for real and saves its run, as `@@command@@ run @@name@@ --write` does. It
+then posts a short report to Prefect, as an artifact: how the run ended, what each writer wrote, and
+the command that opens the run in the viewer. A pipeline that fails posts its report, then fails.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from pathlib import Path
+
+from prefect import flow, get_run_logger, task
+from prefect.artifacts import create_markdown_artifact
+
+from @@package@@.scheduling import run_task
+
+ROOT = Path(__file__).resolve().parent  # the project folder
+PIPELINE = "@@name@@"
+
+
+@task
+def run_pipeline(pipeline: str, as_of: date | None, run_started: datetime) -> str | None:
+    """Run the pipeline for real, post its report, and fail when it did not finish."""
+    result = run_task(ROOT, pipeline, logger=get_run_logger(), as_of=as_of, run_started=run_started)
+    create_markdown_artifact(key=result.artifact_key, markdown=result.summary, description=result.headline)
+    if not result.finished:
+        raise RuntimeError(result.headline)
+    return result.saved_to
+
+
+@flow(name=PIPELINE)
+def run_flow(as_of: date | None = None) -> str | None:
+    """Run the pipeline. ``as_of`` is the date today() gives; left out, today in the project's time zone."""
+    run_started = datetime.now().astimezone().replace(microsecond=0)
+    return run_pipeline.with_options(task_run_name=PIPELINE)(PIPELINE, as_of, run_started)
+
+
+if __name__ == "__main__":
+    run_flow()

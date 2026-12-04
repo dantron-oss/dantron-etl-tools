@@ -84,6 +84,10 @@ export DANTRON_TEST_POSTGRES=postgresql://etl_test:etl_test@localhost:5434/etl_t
 Never point `DANTRON_TEST_POSTGRES` at a server holding real data. The tests stay inside schemas of
 their own, but a test server is the place to find out they do not.
 
+The `gs://` and `az://` tests work the same way against the two emulators the same `compose.yaml`
+starts (fake-gcs-server and Azurite), and skip without `DANTRON_TEST_GCS` and `DANTRON_TEST_AZURITE`.
+CONTRIBUTING.md gives the values. If you change `storage/`, set them and run those tests.
+
 `ruff format` is not applied across the repo. Do not reformat files you are not otherwise changing.
 
 **Check which copy you are importing.** A consumer may have this checkout installed in editable
@@ -126,6 +130,8 @@ than the one you are editing. If anything looks impossible, run
 | `catalog.py` | The tool catalog as data (`catalog()`), and as text for a terminal (`describe`, `tools_text`, `functions_text`). |
 | `cli.py`, `__main__.py` | The `dantron-etl` command. Standard-library `argparse`; each subcommand imports what it needs when it runs. |
 | `chains/` | Not imported by `import dantron_etl`. Several pipelines run in order. `chain_file.py` reads a chain file; `handoffs.py` works out the files and tables a loaded pipeline reads and writes; `plan.py` (`load_chain`) loads every pipeline with the chain's parameters and refuses an order that disagrees with those hand-offs; `running.py` runs a checked chain (each pipeline in its own process, at most `max_parallel` at once) and saves the chain's run; `run_lock.py` lets one real run per chain and values go at a time; `suggest.py` writes a first chain file. It never imports an orchestrator: docs/chains.md has the Prefect recipe. |
+| `storage/` | Where files and saved runs live when they are not on this computer: an address such as `s3://bucket/key`. `backend.py` holds the `Backend` protocol every service meets; each service is one module (`s3.py`, `gcs.py`, `azure_blob.py`), registered in `storage/__init__.py`. The file tools and the saved runs both go through it, so a new service serves both. Each service's own library is imported only inside it. |
+| `scheduling/` | Not imported by `import dantron_etl`, and never imports a scheduler. `task.py` runs one pipeline for real as a scheduler's task (`run_task`, `run_alone`) and tells how it went in markdown, ending with the `view --run` line; `needs.py` lists the environment variables and extras a loaded pipeline needs; `prefect_files.py` is `dantron-etl prefect`, writing `<name>_flow.py` and `prefect.yaml` from `prefect_templates/` (text, never `.py`, so the package's name and Prefect's imports stay out of its source). |
 | `viewer/` | Not imported by `import dantron_etl`. `project.py` finds a project and its pipelines and chains (`etl-project.yaml`); `runs.py` runs one as a preview or for real and saves it safely (`save_run` saves a run a project's own script made); `server.py` is the local viewer; `render.py`, `layout.py` and `assets.py` draw a run's page from `templates/` and `static/`; `chain_page.py` draws a chain as a graph with its parameter form, and `chain_web.py` checks and runs it from the page; `actions.py` reads a project's `actions:` and runs one (a project's own script, never through a shell), and `action_web.py` is its page and its run in progress; `catalog_page.py` draws the catalog; `scaffold.py`, `scaffold/` and `init_files/` are `dantron-etl new` and `dantron-etl init`. They render and run; they never transform data. |
 | `pipelines/fixture.yaml` | A small neutral flow used to prove load, run, focus and render end to end. |
 

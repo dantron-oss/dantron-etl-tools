@@ -245,7 +245,8 @@ def _settings_folders(path: Path) -> tuple[tuple[str, ...], str]:
 
     A settings file that is missing or cannot be read gives the defaults: init never fails on it.
     """
-    from .project import DEFAULT_PIPELINE_FOLDERS, DEFAULT_RUNS_FOLDER
+    from ..storage import STORAGE_SCHEME
+    from .project import DEFAULT_PIPELINE_FOLDERS, DEFAULT_RUNS_FOLDER, LOCAL_WORK_FOLDER
 
     document: object = None
     if path.is_file():
@@ -258,6 +259,9 @@ def _settings_folders(path: Path) -> tuple[tuple[str, ...], str]:
     runs = document.get("runs_folder")
     if not isinstance(runs, str) or not runs:
         runs = DEFAULT_RUNS_FOLDER
+    elif STORAGE_SCHEME.match(runs):
+        # Runs kept in storage leave only the project's own work folder on this computer.
+        runs = LOCAL_WORK_FOLDER
     folders = document.get("pipeline_folders")
     if isinstance(folders, str):
         folders = [folders]

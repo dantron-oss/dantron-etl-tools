@@ -22,7 +22,7 @@ import secrets
 import socket
 import threading
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -48,15 +48,20 @@ from .runs import (
     KINDS,
     RunRecord,
     execute,
-    last_runs,
     latest,
+    open_run,
     preview_plan,
+    project_runs,
+    run_files,
     run_folder,
     writes,
     writes_digest,
 )
 
-__all__ = ["MAX_BODY", "ViewerServer", "start_server"]
+__all__ = ["MAX_BODY", "ViewerServer", "start_run_server", "start_server"]
+
+#: Fetches one of a stored run's files into its folder here and says whether the run has it; None for a run here.
+Fetch = Callable[[str], bool] | None
 
 #: The largest request body a POST may send. A run request is a few short fields.
 MAX_BODY = 64 * 1024
@@ -336,20 +341,22 @@ def _listing(state: _State, project: Project) -> dict[str, Any]:
                 "problem": entry.problem,
                 "rules_needed": list(entry.rules_needed),
                 "rules_source": entry.rules_source,
-                "last": _last(*last_runs(project.runs_folder, name)),
+                "last": _last(*project_runs(project, name)),
                 "running": state.running(name),
             }
         )
     return {"project": str(project.root), "pipelines": pipelines, "problems": list(project.problems)}
 
 
-def _entities(directory: Path, query: Mapping[str, list[str]]) -> dict[str, Any]:
+def _entities(directory: Path, query: Mapping[str, list[str]], fetch: Fetch = None) -> dict[str, Any]:
     """Search a run's saved entity list: a case-insensitive substring, at most ``limit`` values back."""
     asked = _one(query, "q").casefold()
     limit = _whole(query, "limit", DEFAULT_ENTITY_LIMIT)
     if not 1 <= limit <= MAX_ENTITY_LIMIT:
         raise PreviewError(f"limit must be between 1 and {MAX_ENTITY_LIMIT}; got {limit}")
     saved = directory / ENTITIES_FILE
+    if fetch is not None:
+        fetch(ENTITIES_FILE)
     if not saved.is_file():
         return {"label": None, "total": 0, "matched": 0, "values": [], "reason": "this run follows no entity"}
     listed = json.loads(saved.read_text(encoding="utf8"))
@@ -386,9 +393,8 @@ def _narrowing(
     return port, {"filters": filters, "level": level, "match": match}, no_grain
 
 
-def _rows(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> dict[str, Any]:
+def _rows(store: PortStore, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> dict[str, Any]:
     """One window of a saved port, narrowed by the column filters, a level and one entity."""
-    store = PortStore(directory)
     port, narrowing, no_grain = _narrowing(store, name, focus, query)
     window = store.window(
         port, offset=_whole(query, "offset", 0), limit=_whole(query, "limit", 100), **narrowing
@@ -405,18 +411,71 @@ def _rows(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[st
     }
 
 
-def _csv(directory: Path, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> tuple[bytes, str]:
+def _csv(store: PortStore, name: str, focus: FocusSpec | None, query: Mapping[str, list[str]]) -> tuple[bytes, str]:
     """Every row of a saved port left by the same narrowing as the rows on the page, as CSV, and a file name.
 
     The whole port, not the window on screen: a reader downloads to look further than the page shows.
     """
-    store = PortStore(directory)
     port, narrowing, _ = _narrowing(store, name, focus, query)
     body = store.csv(port, **narrowing)
     # The port's name made safe for a file name: step and port names are identifiers, but the name is
     # still the reader's text, and a header is no place for a quote or a line break.
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{name}-{port}").strip("._") or "rows"
     return body, f"{stem}.csv"
+
+
+#: What a run's page asks of it: (status, body, content type, headers).
+Answer = tuple[int, bytes, str, Mapping[str, str]]
+
+
+def _as_json(status: int, payload: Any) -> Answer:
+    return status, json.dumps(payload, default=str).encode("utf8"), "application/json; charset=utf-8", {}
+
+
+def _run_api(what: str, record: RunRecord, focus: FocusSpec | None, query: Mapping[str, list[str]], fetch: Fetch) -> Answer:
+    """One of a saved run's answers: its ports, a window of rows, the rows as CSV, a step's panel, its entities.
+
+    ``focus`` is the one to follow when the run was saved with none of its own. ``fetch`` fetches the run's
+    files from storage as they are asked for.
+    """
+    directory = record.directory
+    name = record.pipeline
+    if what == "entities" and not record.rows_saved:
+        return _as_json(200, {"label": None, "total": 0, "matched": 0, "values": [], "reason": ROWS_NOT_SAVED})
+    if what in ("rows", "csv") and not record.rows_saved:
+        raise _Refused(409, ROWS_NOT_SAVED)
+    if what == "entities":
+        return _as_json(200, _entities(directory, query, fetch))
+    try:
+        store = PortStore(directory, fetch)
+    except PreviewError as missing:
+        raise _Refused(404, str(missing)) from missing
+    if what == "ports":
+        return _as_json(200, {"ports": store.ports()})
+    if what in ("rows", "csv"):
+        follow = record.focus if record.kind != "unknown" else focus
+        if what == "rows":
+            return _as_json(200, _rows(store, name, follow, query))
+        body, filename = _csv(store, name, follow, query)
+        return 200, body, "text/csv; charset=utf-8", {"Content-Disposition": f'attachment; filename="{filename}"'}
+    return 200, store.panel(_one(query, "step")).encode("utf-8"), "text/html; charset=utf-8", {}
+
+
+def _saved_page(record: RunRecord, fetch: Fetch) -> str | None:
+    """The run's saved page, fetched first when it is kept in storage, or None when it has none."""
+    if fetch is not None and not fetch(PAGE_NAME):
+        return None
+    saved = record.directory / PAGE_NAME
+    return saved.read_text(encoding="utf-8") if saved.is_file() else None
+
+
+def _stored_line(record: RunRecord | None) -> str:
+    """The line a page of a run kept in storage carries, saying where it is kept. Nothing for a run here."""
+    from ..storage import is_remote
+
+    if record is None or not is_remote(record.saved_to):
+        return ""
+    return f'<p class="banner kept stored">This run is kept in <code>{_e(record.saved_to)}</code>.</p>'
 
 
 def _one(query: Mapping[str, list[str]], key: str) -> str:
@@ -498,7 +557,7 @@ def _chains(project: Project | None) -> str:
         return ""
     rows = []
     for name, entry in project.chains.items():
-        runs = chain_runs(project, name)
+        runs = chain_runs(project, name, limit=1)
         last = runs[0] if runs else None
         note = f'<p class="note">{_e(entry.problem)}</p>' if entry.problem else ""
         outcome = last.outcome if last else "never"
@@ -567,15 +626,18 @@ def _home(state: _State) -> str:
     )
 
 
-def _has_page_or_kept(good: RunRecord | None, failed: RunRecord | None) -> bool:
+def _has_page_or_kept(good: RunRecord | None, failed: RunRecord | None, project: Project | None = None) -> bool:
     """Whether ``/<name>/`` moves to a slot: some run has a page, or a bad attempt kept a good run."""
     if good is not None and failed is not None:
         return True
     only = good or failed
-    return only is not None and (only.directory / PAGE_NAME).is_file()
+    if only is None:
+        return False
+    fetch = run_files(only, project.runs_storage) if project is not None else None
+    return fetch(PAGE_NAME) if fetch is not None else (only.directory / PAGE_NAME).is_file()
 
 
-def _runbar(name: str, running: bool, kept: RunRecord | None = None) -> str:
+def _runbar(name: str, running: bool, kept: RunRecord | None = None, stored: str = "") -> str:
     """The run buttons and the progress line, with a link to the last good run when it was kept."""
     kept_line = (
         f'<p class="banner kept">The last good run, from {_e(_when(kept.started))}, is kept. '
@@ -588,7 +650,7 @@ def _runbar(name: str, running: bool, kept: RunRecord | None = None) -> str:
         f'<button type="button" class="real" data-run="real" data-pipeline="{_e(name)}">Real run&hellip;</button>'
         f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f"{_progress_line(name, running, f'/{name}/')}"
-        f'<ol class="steps" data-steps="{_e(name)}"></ol>{kept_line}</div>'
+        f'<ol class="steps" data-steps="{_e(name)}"></ol>{kept_line}{stored}</div>'
     )
 
 
@@ -772,9 +834,9 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 if not rest:
                     self._redirect(f"/{name}/{slot}/")
                     return
-            good, failed = last_runs(project.runs_folder, name)
+            good, failed = project_runs(project, name)
             record = {"good": good, "failed": failed, None: latest(good, failed)}[slot]
-            if rest == [""] and slot is None and _has_page_or_kept(good, failed):
+            if rest == [""] and slot is None and _has_page_or_kept(good, failed, project):
                 # A page's api/ requests are relative, so serving it from its slot keeps them on its run.
                 self._redirect(f"/{name}/{'failed' if record is failed else 'good'}/", 303)
             elif rest == [""]:
@@ -825,12 +887,12 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
             if record is None and slot is not None:
                 raise _Refused(404, f"pipeline '{entry.name}' has no {slot} run saved")
             running = state.running(entry.name)
-            saved = record.directory / PAGE_NAME if record is not None else None
-            if saved is None or not saved.is_file():
+            saved = _saved_page(record, run_files(record, project.runs_storage)) if record is not None else None
+            if saved is None:
                 self._html(_served(_pipeline_page(project, entry, record, running, kept), state.token))
                 return
-            runbar = _runbar(entry.name, running, kept)
-            self._html(_served(saved.read_text(encoding="utf-8"), state.token, runbar))
+            runbar = _runbar(entry.name, running, kept, _stored_line(record))
+            self._html(_served(saved, state.token, runbar))
 
         def _file_api(self, what: str, project: Project, entry: PipelineEntry, query: Mapping[str, list[str]]) -> None:
             """A file's facts, or its first rows. The query names a step and a setting, never a path."""
@@ -845,35 +907,8 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 raise _Refused(404, str(refusal)) from refusal
 
         def _slot_api(self, what: str, record: RunRecord, entry: PipelineEntry, query: Mapping[str, list[str]]) -> None:
-            directory = record.directory
-            if what == "entities" and not record.rows_saved:
-                self._json(200, {"label": None, "total": 0, "matched": 0, "values": [], "reason": ROWS_NOT_SAVED})
-                return
-            if what in ("rows", "csv") and not record.rows_saved:
-                raise _Refused(409, ROWS_NOT_SAVED)
-            if what == "entities":
-                self._json(200, _entities(directory, query))
-                return
-            try:
-                store = PortStore(directory)
-            except PreviewError as missing:
-                raise _Refused(404, str(missing)) from missing
-            if what == "ports":
-                self._json(200, {"ports": store.ports()})
-            elif what in ("rows", "csv"):
-                focus = record.focus if record.kind != "unknown" else entry.focus
-                if what == "rows":
-                    self._json(200, _rows(directory, entry.name, focus, query))
-                else:
-                    body, filename = _csv(directory, entry.name, focus, query)
-                    self._send(
-                        200,
-                        body,
-                        "text/csv; charset=utf-8",
-                        {"Content-Disposition": f'attachment; filename="{filename}"'},
-                    )
-            else:
-                self._html(store.panel(_one(query, "step")).encode("utf-8"))
+            fetch = run_files(record, state.project().runs_storage)
+            self._send(*_run_api(what, replace(record, pipeline=entry.name), entry.focus, query, fetch))
 
         # -- POST ------------------------------------------------------------------------------
 
@@ -1008,3 +1043,110 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
             )
 
     return Handler
+
+
+# ---------------------------------------------------------------------------
+# One saved run, wherever it is kept: the command's `view --run`
+# ---------------------------------------------------------------------------
+
+
+def _one_run_page(record: RunRecord, fetch: Fetch) -> bytes:
+    """The run's own page with the line saying where it is kept, or a short page when it was saved without one."""
+    stored = f'<p class="banner kept stored">This run is kept in <code>{_e(record.saved_to)}</code>.</p>'
+    saved = _saved_page(record, fetch)
+    if saved is not None:
+        return _served(saved, "", f'<div class="runbar">{stored}</div>')
+    if record.outcome == "refused":
+        happened = "This run was refused before any step ran."
+    else:
+        happened = "This run was saved without a page to show."
+    told = f'<pre class="message">{_e(record.message)}</pre>' if record.message else ""
+    data = {"pipeline": record.pipeline, "title": record.pipeline, "last": None}
+    markup = page(
+        "pipeline", scripts=(), name=_e(record.pipeline), title=_e(record.pipeline), happened=_e(happened),
+        messages=told, runbar=stored, pagedata=page_data(data),
+    )
+    return markup.encode("utf-8")
+
+
+def _one_run_handler(record: RunRecord, fetch: Fetch, loopback: bool) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_: Any) -> None:
+            """Quiet: a line per request is noise for one reader."""
+
+        def end_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            super().end_headers()
+
+        def _send(self, status: int, body: bytes, kind: str, headers: Mapping[str, str] | None = None) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802 -- the name the base class dispatches on
+            if loopback and _hostname(self.headers.get("Host")) not in LOOPBACK_NAMES:
+                self._send(*_as_json(403, {"error": "this viewer answers only this computer, at 127.0.0.1 or localhost"}))
+                return
+            try:
+                self._send(*self._answer())
+            except _Refused as refusal:
+                status, body, kind, _ = _as_json(refusal.status, refusal.payload)
+                self._send(status, body, kind, refusal.headers)
+            except (PreviewError, FocusError) as refusal:
+                self._send(*_as_json(400, {"error": str(refusal)}))
+            except ToolError as refusal:
+                self._send(*_as_json(500, {"error": str(refusal)}))
+            except Exception as error:  # noqa: BLE001 -- a sentence beats a dropped connection
+                self._send(*_as_json(500, {"error": f"the viewer could not answer: {error}"}))
+
+        def _answer(self) -> Answer:
+            parts = urlsplit(self.path)
+            path, query = parts.path, parse_qs(parts.query)
+            if path in ("/", "/index.html"):
+                return 200, _one_run_page(record, fetch), "text/html; charset=utf-8", {}
+            if path == "/api/whoami":
+                return _as_json(200, {"app": VIEWER_APP, "run": record.saved_to})
+            what = path[len("/api/"):] if path.startswith("/api/") else ""
+            if what in SLOT_APIS:
+                return _run_api(what, record, None, query, fetch)
+            raise _Refused(
+                404,
+                f"no page {path!r}: this viewer shows the one run kept in {record.saved_to}. Open the project's "
+                f"viewer to run pipelines or look at the files a step names.",
+            )
+
+    return Handler
+
+
+def start_run_server(
+    where: str, *, settings: Mapping[str, Any] | None = None, host: str = "127.0.0.1", port: int = 0
+) -> ViewerServer:
+    """Serve one saved run, read only, from a background thread, and return at once.
+
+    ``where`` is the run's own folder on this computer, or its folder's address in storage, as a save
+    reports it in ``saved_to``. ``settings`` are the storage's sign-in settings, such as a project's
+    runs_storage. Refused with a ProjectError, before anything listens, when no saved run is there.
+    A run in storage is opened from its complete.json; each other file is fetched when the page asks.
+    """
+    record = open_run(where, settings)
+    try:
+        fetch = run_files(record, settings)
+    except ToolError as refusal:
+        raise ProjectError(str(refusal)) from refusal
+
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        daemon_threads = True
+
+    httpd = Server((host, port), _one_run_handler(record, fetch, _is_loopback(host)))
+    thread = threading.Thread(target=httpd.serve_forever, name="etl-run-viewer", daemon=True)
+    thread.start()
+    return ViewerServer(httpd, thread, "", host)

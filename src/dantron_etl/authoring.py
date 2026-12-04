@@ -54,6 +54,7 @@ from .frame_checks import (
 from .ports import FileRead, Ports
 from .preview_landing import preview_landing_folder
 from .registry import REGISTRY, ToolRegistry
+from .storage import STORAGE_SCHEME, Address, Backend, StoredObject, is_remote, storage_backends
 from .status import (
     STATUS_LEVELS,
     STATUS_REASON,
@@ -132,6 +133,13 @@ __all__ = [
     "temporary_environment",
     # where a step lands what it read during a preview
     "preview_landing_folder",
+    # storage that lasts, such as Amazon S3: the backends a file tool reads and writes through
+    "STORAGE_SCHEME",
+    "Address",
+    "Backend",
+    "StoredObject",
+    "is_remote",
+    "storage_backends",
     # registering, running and checking a tool
     "REGISTRY",
     "YAML_UNSAFE_VALUES",
