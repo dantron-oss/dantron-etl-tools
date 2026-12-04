@@ -548,7 +548,7 @@ fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 
 Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `day_of_week`,
 `add_months`, `add_days`, `months_between`, `days_between`, `make_date`, `month_end`, `month_start`,
-`parse_date`, `format_date`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
+`parse_date`, `format_date`, `from_epoch`, `local_time`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
 `format_number`, `uuid5`, `fill`, `today`, `run_started`.
@@ -608,6 +608,23 @@ and `%%`. Any other part is refused when the file loads: `%c` and `%p` follow th
 language settings, and `%-d` is read by some computers and not others. So is a time of day (`%H`,
 `%M`, `%S`) on a `Date`, which has none. A null stays null; a timestamp in a time zone is written
 in its own zone.
+
+**Moments and time zones.** `from_epoch(count, unit)` turns a count since 1970-01-01 UTC into a
+moment in UTC. The unit is `'s'`, `'ms'` or `'us'`, written in the file:
+`from_epoch([created_ms], 'ms')` turns `1767225600000` into 2026-01-01 00:00 UTC. The count must be
+a whole number; read text holding one as `Int64` first with `cast_columns` (the cookbook has the
+recipe for `/Date(1767225600000)/`). A null stays null. A count that lands outside the years 1 to
+9999 stops the step and names the values; it usually means the unit is wrong.
+
+`local_time(moment, zone)` gives the time a clock in `zone` showed at that moment, clock changes
+included: `local_time([paid_at], 'America/New_York')`. The answer is a timestamp with no zone. That
+is on purpose: a report shows a local time, a spreadsheet cell cannot hold a zone, and `month_end`
+and `days_between` take a timestamp only without one. Keep the moment in its own column for
+anything that needs the instant. A timestamp with no zone is refused, unless a third argument says
+the zone its times were written in: `local_time([paid_at], 'America/New_York', 'UTC')`. A time the
+clocks in that zone skip, or show twice, then stops the step; it is never guessed. Both zones are
+names such as `UTC` or `Europe/London`, written in the file and checked when it loads. A date, text,
+and a third argument beside a timestamp that already has a zone are refused.
 
 **Numbers.** `floor` and `ceil` go down or up to a whole number and keep the number's type, so a
 `Decimal` stays a `Decimal`. `sign` gives -1, 0 or 1. `mod(a, b)` is the remainder with the sign of

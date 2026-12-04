@@ -635,8 +635,10 @@ class _Compiler:
             dtype = combined_dtype([operand.dtype for operand in operands])
         elif function.result_dtype == "subject":
             dtype = operands[0].dtype
-        else:
+        elif function.result_dtype is None or isinstance(function.result_dtype, pl.DataType):
             dtype = function.result_dtype
+        else:
+            dtype = function.result_dtype(operands[0].dtype)
         holds = f"gives {family.value}" if family not in WILDCARD_FAMILIES else "holds an unknown type"
         return Typed(built, family, node, holds, dtype)
 

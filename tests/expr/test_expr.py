@@ -739,6 +739,9 @@ class TestSecurity:
 
         ``format_date`` is parse_date's counterpart: a date written as text, for a month's name in a
         report or a date in a folder's name. No mix of the names above can write 'November'.
+
+        ``from_epoch`` and ``local_time`` came for API answers: a count of milliseconds since 1970
+        becomes a moment in UTC, and a moment becomes the wall-clock time a report shows in a zone.
         """
         assert isinstance(ALLOWED_FUNCTIONS, frozenset)
         assert ALLOWED_FUNCTIONS == {
@@ -760,6 +763,8 @@ class TestSecurity:
             "month_start",
             "parse_date",
             "format_date",
+            "from_epoch",
+            "local_time",
             "abs",
             "floor",
             "ceil",
