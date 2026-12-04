@@ -215,6 +215,38 @@ def refuse_landed_folder(tool: str, folder: str, overwrite: bool, config: Mappin
         )
 
 
+def refuse_names_taken(tool: str, folder: str, names: Sequence[str], config: Mapping[str, Any]) -> None:
+    """Refuse a landed name already in the folder that this step's own manifest does not list.
+
+    A file the old manifest lists may be replaced only with 'overwrite'. Reads the folder; writes nothing.
+    """
+    own = set(_listed_before(tool, "land_to", folder, MANIFEST, config)) if config.get("overwrite") else set()
+    taken = [name for name in names if name not in own and holds(tool, "land_to", folder, name, config)]
+    if taken:
+        raise ConfigError(
+            f"{tool} refuses to land '{taken[0]}' in '{folder}': a file of that name is already there, and this "
+            f"step's own record does not list it, so another step or a person put it there. Name another folder "
+            f"in 'land_to', or another landed name"
+        )
+
+
+def what_a_real_landing_would_refuse(
+    tool: str, folder: str, names: Sequence[str], config: Mapping[str, Any]
+) -> str | None:
+    """Why a real run would refuse to land ``names`` in the local ``folder``, or None when it would not.
+
+    The same checks a real landing makes before it writes, made without writing: nothing is made,
+    written or removed. Only for a folder on this computer; a folder in storage is never asked.
+    """
+    try:
+        refuse_landed_folder(tool, folder, bool(config.get("overwrite")), config)
+        if Path(folder).is_dir():
+            refuse_names_taken(tool, folder, names, config)
+    except ConfigError as refusal:
+        return str(refusal)
+    return None
+
+
 def land(
     tool: str,
     folder: str,
@@ -237,14 +269,7 @@ def land(
     where nothing failed has the same keys as one where something did.
     """
     remote = is_remote(folder)
-    own = set(_listed_before(tool, "land_to", folder, MANIFEST, config)) if config.get("overwrite") else set()
-    taken = [name for name in names if name not in own and holds(tool, "land_to", folder, name, config)]
-    if taken:
-        raise ConfigError(
-            f"{tool} refuses to land '{taken[0]}' in '{folder}': a file of that name is already there, and this "
-            f"step's own record does not list it, so another step or a person put it there. Name another folder "
-            f"in 'land_to', or another landed name"
-        )
+    refuse_names_taken(tool, folder, names, config)
     bodies = dict(zip(names, (answer.body for answer in answers)))
     entries = {
         name: {
