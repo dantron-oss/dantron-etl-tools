@@ -70,8 +70,8 @@ More on some settings:
 - fields: [id, owner.name] reads only those keys of each record: one column each, in that order, named as written. A dotted name reaches into a nested object; a key holding dots is read whole when the record has it. The other keys are not read at all, so one object that holds lists of objects, such as {"id": 7, "database_id": 2, "result_metadata": [{"name": "a"}]}, is one record with fields: [id, database_id]. A field missing from a record is refused, naming the record and the keys it has, never read as null. A field holding an object is refused (name its keys instead), and so is one holding a list with an object in it. A list of plain values is kept as its JSON text. 'column_types' may name only fields, and with allow_empty must name every field. 'fields' with column_names_at is refused.
 - fields is read_json's way to keep only some columns from every file; read_csv and read_excel call it 'columns'. With missing_columns: fill_blank, a field a record lacks is null in its row instead of refused. A field no record of any file has is still refused, as a typo, unless missing_everywhere: fill_blank.
 - missing_everywhere: fill_blank, with missing_columns: fill_blank, reads a column of 'fields' that no file has as blank on every row, such as a new column older files all predate. It takes the type column_types declares for it, or is text when column_types does not name it. It is allowed only with missing_columns: fill_blank.
-- 'fields' with 'key_column' is refused: an object of objects gives each inner object's keys. Keep the columns you need with select_columns after this step.
-- 'key_column' with a list of records is refused, because a list has no keys. A 'key_column' that is also a field of a record is refused, naming the record.
+- fields works with key_column as well: the key column comes first, then only those keys of each inner object. With missing_columns: fill_blank, a key an inner object lacks is null in its row, as for a list of records. So objects of objects whose entries carry different keys, such as manifests from several runs stacked by paths_matching, read as one table. 'fields' naming the key_column is refused.
+- 'key_column' with a list of records is refused, because a list has no keys. Without 'fields', a 'key_column' that is also a field of a record is refused, naming the record.
 - Types are worked out from every record: whole numbers, decimals (Float64), true/false or text. A column holding numbers in some records and text in others is refused; say what it is in 'column_types'. A list is kept as its JSON text, such as '["a", "b"]'; json_to_rows turns it into rows, one per item.
 - 'column_types' corrects a column's type, as in read_csv. Text such as '2026-01-31' converts to a date. A Decimal is built from the number exactly as the file wrote it, never through a float. A value with more places than declared is refused, never rounded.
 - A key missing from a record is null in that row. A column named in 'column_types' that no record has is refused.
@@ -79,7 +79,8 @@ More on some settings:
 - paths_matching reads every file a pattern matches, such as 'in/orders_*.json', in name order, each with the same settings. A pattern that matches no file is refused. Every file must give the same columns; a file that differs is refused, naming it.
 - file_column holds each file's name from the pattern's folder. The saved run records each file read: its name, its rows and the SHA-256 of its bytes.
 - paths_from reads the file each row of a port names, such as list_files' rows after a filter that picks them by name. Each row holds one path, never a pattern: a file here, an s3:// address, or a file inside a zip archive, as list_files writes them. They are read in the rows' order, each exactly as naming it in 'path' would, and stacked as paths_matching stacks them.
-- With paths_from, file_column holds each path as the row wrote it. A path is read from the folder the run started in, as list_files lists it. No rows, a blank path, a path given twice and a file that is not there are refused, naming them.
+- With paths_from, file_column holds each path as the row wrote it. A path is read from the folder the run started in, as list_files lists it. A blank path, a path given twice and a file that is not there are refused, naming them.
+- A port with no rows is refused unless allow_empty: true. Then no file is read, and the table has no rows: the columns column_types lists, then file_column, typed as an empty file gives them. A note on the step says no file was read, as on a first run with nothing saved yet.
 - reads_under: [inbox/] says where the paths in 'paths_from' may point. Every one must lie under one of the folders, or the run stops before anything is read, naming the row. A folder here is read from the folder the run started in, like the paths. '..' that climbs out of a folder, a folder whose name only starts the same ('inbox2/' is not under 'inbox/'), and a pattern with no folder, such as '*.csv', are outside. For a file inside a zip archive, the archive is what must lie under a folder. In a chain, the step counts as reading every file under those folders, so it waits only for the pipelines writing there.
 - A file inside a zip archive is read where it sits, never unpacked: 'sent/2026-03.zip!reports/ledger.json'. A pattern may match archives and files: 'sent/*.zip!*.json'. A missing archive or file, a damaged or encrypted one, and a zip inside a zip are refused, naming them.
 - A path can be an address in Amazon S3, such as 's3://bucket/folder/file'. A pattern can be too, such as 's3://bucket/in/*.csv'. The file is fetched and read exactly as a file on this computer would be.
@@ -163,6 +164,36 @@ Rows out:
 | 7 | 2 |
 
 The file is one object describing a saved report. Its lists of objects would stop it being read as one record, but fields names only 'id' and 'database_id', so it is one row with those two columns, in that order.
+
+## Example 4
+
+read chosen keys of an object of objects whose entries differ
+
+```yaml fragment
+tool: read_json
+config:
+  path: '{scratch}/landed.json'
+  key_column: file
+  fields:
+  - request
+  - status
+  - rows
+  - error
+  missing_columns: fill_blank
+```
+
+Rows in:
+
+Rows out:
+
+`rows`
+
+| file | request | status | rows | error |
+|---|---|---|---|---|
+| page-0001.json | 4000 | 200 | 3 | null |
+| failed: 1000 | 1000 | 404 | null | HTTP 404 Not Found |
+
+The first entry has no 'error' and the second no 'rows'. fields picks the same four keys from each, after the key column, and fill_blank makes a key an entry lacks null in its row.
 
 ---
 

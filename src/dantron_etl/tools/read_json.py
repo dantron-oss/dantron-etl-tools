@@ -45,6 +45,7 @@ from ._paths_from import (
     PATHS_FROM_FIELD_HELP,
     check_listed_files,
     listed_paths,
+    no_files_note,
     path_bytes,
     paths_from_field,
     paths_from_notes,
@@ -98,6 +99,7 @@ _ACCEPTED_EXTENSIONS: Final[tuple[str, ...]] = (".json",)
 _EXAMPLE_LIST_PATH: Final[str] = f"{SCRATCH_TOKEN}/invoices.json"
 _EXAMPLE_MANIFEST_PATH: Final[str] = f"{SCRATCH_TOKEN}/manifest.json"
 _EXAMPLE_REPORT_PATH: Final[str] = f"{SCRATCH_TOKEN}/report.json"
+_EXAMPLE_LANDED_PATH: Final[str] = f"{SCRATCH_TOKEN}/landed.json"
 
 
 class ReadJson:
@@ -221,7 +223,7 @@ class ReadJson:
                 "which is one row, or, with 'key_column', an object of objects, each key kept in that "
                 "column. The rows go to `rows`."
             ),
-            examples=(_list_example(), _manifest_example(), _fields_example()),
+            examples=(_list_example(), _manifest_example(), _fields_example(), _keyed_fields_example()),
             notes=(
                 "The file must end in .json and hold UTF-8 text. A byte order mark is accepted and dropped.",
                 "Text that is not valid JSON stops the run, naming the file, the line and the column. So "
@@ -256,9 +258,12 @@ class ReadJson:
                 "of refused. A field no record of any file has is still refused, as a typo, unless missing_everywhere: "
                 "fill_blank.",
                 missing_everywhere_note("file", "fields"),
-                "'fields' with 'key_column' is refused: an object of objects gives each inner object's keys. "
-                "Keep the columns you need with select_columns after this step.",
-                "'key_column' with a list of records is refused, because a list has no keys. A "
+                "fields works with key_column as well: the key column comes first, then only those keys of each "
+                "inner object. With missing_columns: fill_blank, a key an inner object lacks is null in its row, as "
+                "for a list of records. So objects of objects whose entries carry different keys, such as manifests "
+                "from several runs stacked by paths_matching, read as one table. 'fields' naming the key_column is "
+                "refused.",
+                "'key_column' with a list of records is refused, because a list has no keys. Without 'fields', a "
                 "'key_column' that is also a field of a record is refused, naming the record.",
                 "Types are worked out from every record: whole numbers, decimals (Float64), true/false or "
                 "text. A column holding numbers in some records and text in others is refused; say what "
@@ -277,7 +282,7 @@ class ReadJson:
                 "must give the same columns; a file that differs is refused, naming it.",
                 "file_column holds each file's name from the pattern's folder. The saved run records each "
                 "file read: its name, its rows and the SHA-256 of its bytes.",
-                *paths_from_notes("file"),
+                *paths_from_notes("file", allow_empty=True),
                 reads_under_note(PATHS_FROM, "paths"),
                 archive_note(".json"),
                 *STORAGE_NOTES,
@@ -323,10 +328,10 @@ class ReadJson:
                 f"{_TOOL} takes 'key_column' or 'column_names_at', not both: key_column reads an object of objects, "
                 "column_names_at a list of rows that are lists"
             )
-        if key_column is not None and config["fields"] is not None:
+        if key_column is not None and key_column in (config["fields"] or []):
             raise ConfigError(
-                f"{_TOOL} takes 'key_column' or 'fields', not both: an object of objects read with key_column gives "
-                "each inner object's keys. Keep the columns you need with select_columns after this step"
+                f"config field 'fields' names {key_column!r}, which config field 'key_column' also names; one "
+                "column cannot hold both. Rename one of them"
             )
         if key_column is not None:
             check_output_column(pl.DataFrame(), key_column, "key_column", replace=None)
@@ -349,7 +354,8 @@ class ReadJson:
     def validate_inputs(self, inputs: Ports, config: Mapping[str, Any]) -> None:
         """Refuse a file that is missing or empty, or a pattern matching none, before the run starts."""
         if config.get(PATHS_FROM) is not None:
-            check_listed_files(_TOOL, listed_paths(_TOOL, inputs, config, _ACCEPTED_EXTENSIONS), config, refuse_empty=True)
+            paths = listed_paths(_TOOL, inputs, config, _ACCEPTED_EXTENSIONS, allow_empty=config["allow_empty"])
+            check_listed_files(_TOOL, paths, config, refuse_empty=True)
             return
         pattern = config.get("paths_matching")
         if in_archive(pattern):
@@ -398,8 +404,18 @@ class ReadJson:
             check_output_column(frame, config["file_column"], "file_column", replace=None)
             frames.append((name, frame))
             files.append(file_read(name, data, frame.height))
+        if not frames:
+            # Only 'paths_from' under allow_empty reads no file: its port had no rows.
+            return Ports({"rows": _no_files(config)}, notes=[no_files_note(config)])
         _refuse_fields_no_file_has(config, found, frames)
         return Ports({"rows": stacked_files(_TOOL, frames, config["file_column"])}, files_read=files)
+
+
+def _no_files(config: Mapping[str, Any]) -> pl.DataFrame:
+    """The table when no file is read: no rows, with the columns and types an empty file gives, then file_column."""
+    frame = _frame([], config)
+    check_output_column(frame, config["file_column"], "file_column", replace=None)
+    return frame.with_columns(pl.lit(None, dtype=pl.String).alias(config["file_column"]))
 
 
 def _refuse_fields_no_file_has(config: Mapping[str, Any], found: set[str], frames: Sequence[tuple[str, pl.DataFrame]]) -> None:
@@ -434,7 +450,7 @@ def _sources(inputs: Ports, config: Mapping[str, Any]) -> list[tuple[str, Callab
     if config.get(PATHS_FROM) is not None:
         return [
             (path, lambda path=path: path_bytes(_TOOL, path, config))
-            for path in listed_paths(_TOOL, inputs, config, _ACCEPTED_EXTENSIONS)
+            for path in listed_paths(_TOOL, inputs, config, _ACCEPTED_EXTENSIONS, allow_empty=config["allow_empty"])
         ]
     pattern = config["paths_matching"]
     if in_archive(pattern):
@@ -478,7 +494,12 @@ def _read_file(data: bytes, name: str, config: Mapping[str, Any], found: set[str
             f"{_TOOL} found no records in '{name}'. If none is a correct answer, set allow_empty: true and list "
             "every column in column_types"
         )
-    return records_frame(
+    return _frame(records, config, names)
+
+
+def _frame(records: Sequence[Mapping[str, Any]], config: Mapping[str, Any], names: Sequence[str] | None = None) -> pl.DataFrame:
+    """The records as a table, typed as the settings say. With 'fields' and 'key_column', the key column is first, as text."""
+    frame = records_frame(
         _TOOL,
         records,
         config["column_types"] or [],
@@ -487,6 +508,10 @@ def _read_file(data: bytes, name: str, config: Mapping[str, Any], found: set[str
         names=names,
         fields=config["fields"],
     )
+    key_column = config["key_column"]
+    if config["fields"] is None or key_column is None:
+        return frame
+    return frame.insert_column(0, pl.Series(key_column, [record[key_column] for record in records], dtype=pl.String))
 
 
 def _refusal(text: str) -> ConfigError:
@@ -559,7 +584,7 @@ def _records(
             return found
         return picked_fields(found, fields, place, _refusal, fill_blank=fill_blank, found=seen)
     if isinstance(found, dict) and key_column is not None:
-        return _keyed_records(found, key_column, place)
+        return _keyed_records(found, key_column, place, fields, fill_blank=fill_blank, seen=seen)
     if isinstance(found, dict) and fields is not None:
         return picked_fields([found], fields, place, _refusal, fill_blank=fill_blank, found=seen)
     if isinstance(found, dict):
@@ -583,15 +608,28 @@ def _records(
     raise ConfigError(f"{_TOOL} found {kind_of(found)} at {place}, not a list of records or one record")
 
 
-def _keyed_records(found: Mapping[str, Any], key_column: str, place: str) -> list[dict[str, Any]]:
-    """Each inner object as a record, with its key first under ``key_column``, in the file's order."""
+def _keyed_records(
+    found: Mapping[str, Any],
+    key_column: str,
+    place: str,
+    fields: Sequence[str] | None = None,
+    *,
+    fill_blank: bool = False,
+    seen: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Each inner object as a record, with its key first under ``key_column``, in the file's order.
+
+    With ``fields``, each inner object keeps only those keys, as for a list of records; its other keys
+    are not read, so they cannot clash with the key column.
+    """
+    if fields is not None:
+        for key, inner in found.items():
+            _refuse_not_an_object(key, inner, place)
+        picked = picked_fields(list(found.values()), fields, place, _refusal, fill_blank=fill_blank, found=seen)
+        return [{key_column: key, **row} for key, row in zip(found, picked)]
     records: list[dict[str, Any]] = []
     for number, (key, inner) in enumerate(found.items(), start=1):
-        if not isinstance(inner, dict):
-            raise ConfigError(
-                f"{_TOOL} found {kind_of(inner)} under key {key!r} at {place}; with key_column each value must "
-                "be an object, one record"
-            )
+        _refuse_not_an_object(key, inner, place)
         for field in flattened(_TOOL, inner, number):
             if field == key_column or field.startswith(key_column + ".") or key_column.startswith(field + "."):
                 raise ConfigError(
@@ -600,6 +638,15 @@ def _keyed_records(found: Mapping[str, Any], key_column: str, place: str) -> lis
                 )
         records.append({key_column: key, **inner})
     return records
+
+
+def _refuse_not_an_object(key: str, inner: Any, place: str) -> None:
+    """Refuse a value of an object of objects that is not itself an object, one record."""
+    if not isinstance(inner, dict):
+        raise ConfigError(
+            f"{_TOOL} found {kind_of(inner)} under key {key!r} at {place}; with key_column each value must "
+            "be an object, one record"
+        )
 
 
 @contextmanager
@@ -691,6 +738,44 @@ def _fields_example() -> WorkedExample:
         outputs=Ports({"rows": pl.DataFrame({"id": [7], "database_id": [2]})}),
         check_row_order=True,
         setup=lambda: _write_example(_EXAMPLE_REPORT_PATH, _REPORT),
+    )
+
+
+_LANDED: Final[bytes] = (
+    b"{\n"
+    b'  "page-0001.json": {"request": "4000", "status": 200, "rows": 3},\n'
+    b'  "failed: 1000": {"request": "1000", "status": 404, "error": "HTTP 404 Not Found"}\n'
+    b"}\n"
+)
+
+
+def _keyed_fields_example() -> WorkedExample:
+    return WorkedExample(
+        scenario="read chosen keys of an object of objects whose entries differ",
+        configuration={
+            "path": _EXAMPLE_LANDED_PATH,
+            "key_column": "file",
+            "fields": ["request", "status", "rows", "error"],
+            "missing_columns": "fill_blank",
+        },
+        explanation="The first entry has no 'error' and the second no 'rows'. fields picks the same four keys from "
+        "each, after the key column, and fill_blank makes a key an entry lacks null in its row.",
+        inputs=Ports({}),
+        outputs=Ports(
+            {
+                "rows": pl.DataFrame(
+                    {
+                        "file": ["page-0001.json", "failed: 1000"],
+                        "request": ["4000", "1000"],
+                        "status": [200, 404],
+                        "rows": [3, None],
+                        "error": [None, "HTTP 404 Not Found"],
+                    }
+                )
+            }
+        ),
+        check_row_order=True,
+        setup=lambda: _write_example(_EXAMPLE_LANDED_PATH, _LANDED),
     )
 
 

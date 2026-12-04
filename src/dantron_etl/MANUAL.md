@@ -336,8 +336,10 @@ Capabilities that each replace a shape you would otherwise build badly:
   it holds a list that is empty or holds objects: that list is most likely the records, and the
   refusal names its path for `records_at`. Rows written as lists, with the names elsewhere, read
   with `column_names_at` and `column_name_key`, as in get_api. `fields: [id, owner.name]` reads only
-  those keys, as in get_api; then one object is one row whatever lists its other keys hold. Not
-  `read_csv`, which refuses `.json`.
+  those keys, as in get_api; then one object is one row whatever lists its other keys hold. With
+  `key_column` too, `fields` picks those keys from each inner object, and `missing_columns: fill_blank`
+  makes a key an entry lacks null, so manifests from many runs stack with `paths_matching` even when
+  their entries differ. Not `read_csv`, which refuses `.json`.
 - **A list kept as JSON text in a column** (an order's lines, a payment's allocations, as read_json
   and get_api keep a nested list) — `json_to_rows`, Alteryx's JSON Parse for a list. One row per
   item, beside the parent's `keep` columns, numbered by `position_column`; the item's keys become
@@ -366,8 +368,11 @@ Capabilities that each replace a shape you would otherwise build badly:
   — `list_files`, then `filter` on `name` or `path`, then a reader with
   `paths_from: {port: paths, column: path}`. Each row is one path as list_files writes it, a file
   inside a zip archive included; the files are read in the rows' order and stacked as
-  `paths_matching` stacks them. No rows, a blank path and a path given twice are refused. Not a
-  pattern stretched to fit, nor a script that copies the chosen files to a folder.
+  `paths_matching` stacks them. No rows, a blank path and a path given twice are refused. On a first
+  run, with nothing saved yet, `read_json` with `allow_empty: true` reads no file from a port with no
+  rows and gives an empty table typed by `column_types`, with a note saying so; `list_files` with
+  `allow_empty: true` gives no rows for a folder that is not there yet. Not a pattern stretched to
+  fit, nor a script that copies the chosen files to a folder.
 - **One file per region, or per any value** — `write_excel` or `write_csv` with
   `file_name_from: file_name` and a `*` in `path` (`output/regions/*.xlsx`). Each value of the
   column is a whole file name; make it in a `formula` step first. Every file is checked before any

@@ -223,12 +223,18 @@ def land(
     settings: Mapping[str, Any],
     config: Mapping[str, Any],
     failures: Sequence[Failure] = (),
+    *,
+    record_failures: bool = False,
 ) -> None:
     """Write each answer as it came, then the settings, then the manifest, so a failure leaves no manifest.
 
     A file already in the folder is replaced only when 'overwrite' is set and this step's own manifest
     listed it, so another step's landed file, such as one from land_files, is never written over.
     Each of ``failures`` is listed in the manifest as 'failed: <request name>', with no file.
+
+    Every entry carries the same keys, null where one does not apply, so manifests from several runs
+    stack into one table. ``record_failures`` (on_error: record) gives every entry 'error', so a run
+    where nothing failed has the same keys as one where something did.
     """
     remote = is_remote(folder)
     own = set(_listed_before(tool, "land_to", folder, MANIFEST, config)) if config.get("overwrite") else set()
@@ -279,10 +285,25 @@ def land(
         folder,
         list(names),
         lambda name, path: _write(tool, path, bodies[name], remote, config),
-        entries,
+        # Failures come only under on_error: record; 'or failures' keeps their error should that change.
+        same_keys(entries, error=record_failures or bool(failures)),
         config,
         settings=_json_bytes(settings),
     )
+
+
+def same_keys(entries: Mapping[str, Mapping[str, Any]], *, error: bool) -> dict[str, dict[str, Any]]:
+    """The entries with the same keys each, in the same order: null where an entry lacks one another has.
+
+    The order is ENTRY_FIELDS, then the other keys as they first appear, then 'error' last when
+    ``error`` says every entry carries it.
+    """
+    keys = list(ENTRY_FIELDS)
+    for entry in entries.values():
+        keys += [key for key in entry if key not in keys and key != ERROR]
+    if error:
+        keys.append(ERROR)
+    return {name: {key: entry.get(key) for key in keys} for name, entry in entries.items()}
 
 
 def manifest_entry(
