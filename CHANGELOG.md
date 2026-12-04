@@ -7,6 +7,44 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-03
+
+API answers saved as JSON can now be taken apart in a pipeline: a list held in a column becomes
+rows, a count of milliseconds becomes a moment, and a moment is shown on a named zone's clock.
+
+### Added
+
+- **Turn a JSON list held in a column into rows with `json_to_rows`.** Each item becomes a row beside
+  the parent's `keep` columns, numbered by `position_column`. Its keys become columns as read_json
+  makes them: nested keys dotted, a list kept as text for a second json_to_rows step, a decimal kept
+  exact. A parent whose list is empty or null goes whole to `no_items`, so nothing disappears unseen.
+  `records_at` reads a list inside each row's JSON, `key_column` reads an object keyed "0", "1", and
+  `value_column` reads a list of plain values. `fields`, `missing_columns` and `column_types` follow
+  read_json. A row that cannot be read stops the run, named by its place and its `keep` values.
+- **A count since 1970 becomes a moment: `from_epoch([created_ms], 'ms')`.** It reads a count of
+  seconds (`'s'`), milliseconds (`'ms'`) or microseconds (`'us'`) since 1970-01-01 UTC as a moment in
+  UTC. A count outside the years 1 to 9999 stops the step rather than give a wrong date. The cookbook
+  shows how to read text such as `/Date(1767225600000)/`.
+- **A moment shown on a zone's clock: `local_time([paid_at], 'America/New_York')`.** It gives the time
+  a clock in that zone showed, clock changes included, as a timestamp with no zone, ready for a report
+  or a spreadsheet. A timestamp with no zone needs a third argument saying where it was written:
+  `local_time([t], 'America/New_York', 'UTC')`. A time that zone's clocks skip or show twice stops the
+  step; it is never guessed.
+
+### Changed
+
+- **read_table reads a Postgres json or jsonb column as its JSON text.** It arrives as String, the
+  numbers inside keeping their digits as the database holds them, in a full, empty or narrowed read
+  alike, ready for json_to_rows. Before, rows of different shapes stopped the read with an engine
+  error. SQLite keeps JSON as text already and reads as before.
+- **read_json's and get_api's help point to `json_to_rows`** for a list kept as JSON text.
+
+### Fixed
+
+- **A blank time zone name is refused.** A blank `in_zone` was accepted, and the engine then read the
+  timestamp in its own zone, so a rule that came out empty gave a date with no refusal. It is now
+  refused by the field that holds it, like an unknown zone.
+
 ## [0.25.1] - 2026-12-03
 
 A check can now guard a derived value, the plan prints each hand-off once, and `check` can check a
@@ -1512,7 +1550,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.1...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.1...v0.26.0
 [0.25.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.25.0...v0.25.1
 [0.25.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.1...v0.25.0
 [0.24.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.24.0...v0.24.1

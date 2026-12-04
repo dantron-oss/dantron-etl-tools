@@ -10,11 +10,13 @@ The rules pinned here, each with its mirror case:
   Mirror: a column of another type that is null everywhere in a narrow read is typed as before.
 - A column left out by 'columns' is not read at all.
 - SQLite keeps JSON as text already, so its read is unchanged.
+- The text read from a jsonb column goes straight into json_to_rows.
 
 They run where DANTRON_TEST_POSTGRES names a server, except the SQLite one.
 """
 
 import json
+from decimal import Decimal
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -89,3 +91,14 @@ def test_sqlite_json_is_read_as_before(tmp_path: Path, monkeypatch: pytest.Monke
     frame = run_tool(ReadTable(), Ports({}), {"connection": _VARIABLE, "table": "orders"})["rows"]
     assert frame.schema == {"id": pl.Int64, "info": pl.String}
     assert frame["info"].to_list() == ['{"items": [1]}', '{"other": 1}']
+
+
+def test_a_jsonb_list_read_from_postgres_becomes_rows(documents: Any) -> None:
+    """The read's text goes straight into json_to_rows: an object keyed "0" is read by key_column."""
+    from dantron_etl.tools.json_to_rows import JsonToRows
+
+    frame = _read(table="orders", columns=["id", "info"]).sort("id")
+    config = {"column": "info", "keep": ["id"], "records_at": "items", "key_column": "item_key"}
+    out = run_tool(JsonToRows(), Ports({"rows": frame}), config)
+    assert out["rows"].rows() == [(7, "0", "P1", Decimal("10.50"))]
+    assert out["no_items"]["id"].to_list() == [8, 9]
