@@ -29,6 +29,7 @@ More on some settings:
 - A row whose condition is null fails. There is no setting to change that: a check that could not tell has not passed. (filter has a 'nulls' setting because choosing rows is different.)
 - A table with no rows fails unless 'allow_empty' is true, because an empty table meets every condition, and an upstream filter that matched nothing would otherwise pass in silence.
 - To keep the failing rows as data instead of stopping, use filter.
+- A step that writes waits for every check that can run before it, so a failing check stops the run before anything is written. A check of what a writer wrote cannot hold writers back. A writer marked 'before_checks: true' does not wait.
 
 ## Example 1
 

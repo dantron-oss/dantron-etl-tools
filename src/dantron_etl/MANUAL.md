@@ -1383,6 +1383,12 @@ until something independent agrees with it.
   differ in the last bit, and a test that fails on that is a test about nothing.
 - **Put `assert_rows` in the flow** for the invariants that must hold. It stops the run where the
   step that broke it can still be named, rather than three stages later.
+- **A writer waits for every check.** A step of category `output` runs after every `assert` step
+  that no writer feeds, so a failing check stops the run before anything is written, wherever it
+  sits in the file. A check on what a writer wrote (on its `rows` or a receipt) holds no writer
+  back. A writer whose job is to show what a check found (an exceptions file) says
+  `before_checks: true` and runs without waiting; the key is refused on any other step. The
+  viewer's step panel lists the checks each writer waits for.
 - An assertion over an empty frame passes vacuously — every row of nothing satisfies everything. If
   a branch is legitimately sometimes empty, say so in writing with `allow_empty`.
 
@@ -1426,8 +1432,9 @@ trace = run_pipeline(spec, until="clients_joined")
 ```
 
 What runs is the *ancestor closure* -- every step the named one depends on, however far back, and no
-step that merely happens to be written earlier in the file. Naming a step the pipeline does not have
-is refused before anything runs.
+step that merely happens to be written earlier in the file. When the named step writes, the checks
+it waits for run too, with the steps that feed them (§7, "A writer waits for every check"). Naming a
+step the pipeline does not have is refused before anything runs.
 
 **`cached`** hands a port back to a later run so the steps behind it do not run at all:
 

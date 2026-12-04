@@ -72,6 +72,9 @@ class AssertRows:
                 "meets every condition, and an upstream filter that matched nothing would otherwise "
                 "pass in silence.",
                 "To keep the failing rows as data instead of stopping, use filter.",
+                "A step that writes waits for every check that can run before it, so a failing check stops "
+                "the run before anything is written. A check of what a writer wrote cannot hold writers back. "
+                "A writer marked 'before_checks: true' does not wait.",
             ),
             field_help={
                 "label": "For example 'no negative amounts'. The condition itself is always shown too.",

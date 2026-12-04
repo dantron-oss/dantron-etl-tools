@@ -3,7 +3,8 @@
 ``read_pipeline(path)`` reads a YAML file. ``load_pipeline(mapping)`` takes a document already in
 memory. Both refuse, by name: an unknown or missing key, a duplicate id, an unknown tool, an
 undefined rule, a bad lane or container, an edge to a port that does not exist, a cycle, settings
-the tool refuses, and a step whose output nothing reads. Loading reads no data; checks that need
+the tool refuses, a step whose output nothing reads, and ``before_checks`` on a step that does not
+write. Loading reads no data; checks that need
 the frames happen when the step runs.
 """
 
@@ -111,6 +112,7 @@ def _load_pipeline(
 
     # Tools first: a tool's template says how a rule value is written into each field.
     tools_by_step = {raw["id"]: _resolve_tool(active_registry, raw) for raw in raw_steps}
+    _refuse_before_checks_off_a_writer(raw_steps, tools_by_step)
 
     resolved_steps = [
         {
@@ -153,6 +155,7 @@ def _load_pipeline(
             stage=raw.get("stage"),
             why=raw.get("why"),
             container=raw.get("container"),
+            before_checks=raw.get("before_checks") is True,
         )
         for raw in resolved_steps
     )
@@ -318,7 +321,7 @@ def yaml_loader() -> Any:
 
 # The keys each part of a pipeline file may hold. Any other key is refused, so a misspelling is caught.
 _DOCUMENT_KEYS: tuple[str, ...] = ("name", "steps", "lanes", "containers")
-_STEP_KEYS: tuple[str, ...] = ("id", "tool", "config", "inputs", "lane", "stage", "container", "why")
+_STEP_KEYS: tuple[str, ...] = ("id", "tool", "config", "inputs", "lane", "stage", "container", "why", "before_checks")
 _LANE_KEYS: tuple[str, ...] = ("id", "title", "order")
 _CONTAINER_KEYS: tuple[str, ...] = ("id", "title")
 
@@ -389,12 +392,15 @@ _VALUE_TYPES: dict[str, dict[str, tuple[type, ...]]] = {
         "stage": _TEXT_OR_NONE,
         "why": _TEXT_OR_NONE,
         "container": _TEXT_OR_NONE,
+        "before_checks": (bool,),
     },
     "lanes": {"id": (str,), "title": (str,), "order": (int,)},
     "containers": {"id": (str,)},
 }
 
-_TYPE_WORDS: dict[type, str] = {str: "text", int: "a whole number", Mapping: "a mapping of keys", type(None): "empty"}
+_TYPE_WORDS: dict[type, str] = {
+    str: "text", int: "a whole number", bool: "true or false", Mapping: "a mapping of keys", type(None): "empty"
+}
 
 
 def _refuse_wrong_types(entry: Mapping[str, Any], expected: Mapping[str, tuple[type, ...]], where: str) -> None:
@@ -403,7 +409,8 @@ def _refuse_wrong_types(entry: Mapping[str, Any], expected: Mapping[str, tuple[t
         if key not in entry:
             continue
         value = entry[key]
-        if isinstance(value, bool) or not isinstance(value, types):
+        # A bool is an int to Python, so true is refused where a number is asked for unless bool is named.
+        if (isinstance(value, bool) and bool not in types) or not isinstance(value, types):
             wanted = " or ".join(_TYPE_WORDS[kind] for kind in types)
             raise PipelineError(f"{where}: {key!r} must be {wanted}; it holds {type(value).__name__} {value!r}")
     inputs = entry.get("inputs") if "tool" in expected else None
@@ -479,6 +486,29 @@ def _resolve_tool(registry: ToolRegistry, raw: Mapping[str, Any]) -> Any:
         return registry.get(raw["tool"])
     except RegistryError as error:
         raise PipelineError(f"step {raw['id']!r}: {error}") from error
+
+
+# ---------------------------------------------------------------------------
+# A writer that runs before the checks
+# ---------------------------------------------------------------------------
+
+
+def _refuse_before_checks_off_a_writer(raw_steps: list[Mapping[str, Any]], tools_by_step: Mapping[str, Any]) -> None:
+    """Refuse ``before_checks`` on a step whose tool does not write (category ``output``).
+
+    Only a writer waits for the checks, so on any other step the key would do nothing.
+    Why: docs/design/loading-and-running.md#writers-wait-for-the-checks
+    """
+    for raw in raw_steps:
+        if "before_checks" not in raw:
+            continue
+        tool = tools_by_step[raw["id"]]
+        if tool.category != "output":
+            raise PipelineError(
+                f"step {raw['id']!r} sets 'before_checks', but its tool {tool.name!r} does not write anything "
+                f"(its category is {tool.category!r}, not 'output'). Only a step that writes waits for the "
+                f"flow's checks, so the key would do nothing here. Remove it"
+            )
 
 
 # ---------------------------------------------------------------------------

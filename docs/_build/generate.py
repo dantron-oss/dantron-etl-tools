@@ -70,6 +70,10 @@ KEY_MEANINGS: dict[str, dict[str, str]] = {
         "stage": "A short word shown in the step's detail. Free text: a misspelling is not caught.",
         "container": "The container the step is drawn in. Must be declared under `containers`.",
         "why": "A plain sentence for the reader, shown beside the step.",
+        "before_checks": (
+            "`true` on a step that writes: run it without waiting for the checks, for a file that shows what "
+            "a check found. Refused on any other step."
+        ),
     },
     "a lane": {
         "id": "The lane's name, as steps write it.",

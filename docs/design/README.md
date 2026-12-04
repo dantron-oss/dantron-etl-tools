@@ -92,6 +92,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [The migration edits text](loading-and-running.md#the-migration-edits-text)
 - [Fingerprints](loading-and-running.md#fingerprints)
 - [Cycles](loading-and-running.md#cycles)
+- [Writers wait for the checks](loading-and-running.md#writers-wait-for-the-checks)
 - [Planning a run before it starts](loading-and-running.md#planning-a-run-before-it-starts)
 - [The runner](loading-and-running.md#the-runner)
 - [The trace](loading-and-running.md#the-trace)

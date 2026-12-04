@@ -71,6 +71,33 @@ A port that must be empty gets an assertion no row can pass, and permission to b
 An assertion on a port with no rows fails unless the step says `allow_empty: true`. "No rows" is
 more often a mistake upstream than a quiet day, so you have to say when it is fine.
 
+### A step that writes waits for the checks
+
+Every step that writes (`write_csv`, `write_table`, `publish_tables` and the other `output` tools)
+runs after every check in the pipeline. So a check that fails stops the run before anything is
+written, wherever the check sits in the file and whichever port it reads. A check on a join's
+`left_only` holds back the step that writes `joined`.
+
+The one exception is a check of something a writer made, such as an `assert_rows` on the rows a
+`write_csv` passed on. It runs after that writer, so it cannot hold writers back.
+
+The viewer's step panel lists the checks a writer waits for, and `dantron-etl run --write` lists
+them under what it will write. Running only a writer (`until=` a writer) runs its checks too.
+
+Sometimes a writer's job is to show what a check found, for example a file of the rows a check is
+about to stop on. Mark that step `before_checks: true`. It then runs where the file and its inputs
+put it, without waiting for the checks:
+
+```yaml fragment
+- id: negatives_file
+  tool: write_csv
+  before_checks: true
+  config: {path: output_files/negative_amounts.csv, allow_empty: true}
+  inputs: {rows: negatives.true}
+```
+
+`before_checks` is refused on a step that does not write.
+
 The [cookbook](cookbook.md#a-check-that-stops-the-run) has a whole example.
 
 ## Run part of a pipeline
@@ -78,7 +105,8 @@ The [cookbook](cookbook.md#a-check-that-stops-the-run) has a whole example.
 A large pipeline is slow to run whole while you work on one corner of it. From Python,
 `run_pipeline` can stop early and start again from where it stopped.
 
-`until` runs one step and every step it depends on, and nothing else:
+`until` runs one step and every step it depends on, and nothing else. If that step writes, the
+checks it waits for run too:
 
 ```python
 from dantron_etl import read_pipeline, run_pipeline

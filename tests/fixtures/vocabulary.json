@@ -84,6 +84,7 @@
       "steps"
     ],
     "entry": [
+      "before_checks",
       "config",
       "container",
       "id",

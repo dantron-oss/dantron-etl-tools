@@ -243,6 +243,26 @@ def _files_read(event: Any) -> str:
     )
 
 
+def _waits(spec: Pipeline, step_id: str) -> str:
+    """For a step that writes: the checks it waits for, each a link, or that it is set to run before them.
+
+    Why: docs/design/loading-and-running.md#writers-wait-for-the-checks
+    """
+    checks = spec.checks_before(step_id)
+    if checks:
+        links = "".join(
+            f'<span class="feed"><a href="#step-{_e(check)}" data-goto="{_e(check)}">{_e(check)}</a></span>'
+            for check in checks
+        )
+        return f'<div class="cfg feeds waits"><span class="ck">waits for the checks</span><span>{links}</span></div>'
+    if spec.step(step_id).before_checks:
+        return (
+            '<div class="cfg feeds waits"><span class="ck">waits for the checks</span>'
+            "<span>no: before_checks is set, so it writes without waiting for them</span></div>"
+        )
+    return ""
+
+
 def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str) -> str:
     """What this step is: why it exists, how it is configured, what feeds it, what it cost."""
     step = spec.step(step_id)
@@ -264,6 +284,7 @@ def _step_detail(spec: Pipeline, trace: PipelineTrace, step_id: str, number: str
         for name, ref in step.inputs.items()
     )
     fed_by = f'<div class="cfg feeds"><span class="ck">fed by</span><span>{feeds}</span></div>' if feeds else ""
+    fed_by += _waits(spec, step_id)
     return (
         f'<section class="detail {level}{kind}" data-step="{_e(step_id)}" hidden>'
         f'<header><span class="chip dchip">{icon(step.tool, category, 20)}</span>'
