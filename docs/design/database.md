@@ -150,6 +150,23 @@ registers an adapter that sends the digits as text. A column declared `numeric` 
 SQLite's own rule (a REAL or an INTEGER). The declared `numeric(p,s)` is still checked, because
 the declaration is what the table promises whoever reads it.
 
+## Timestamps and zones
+
+**Decided.** On Postgres, `write_table` and `publish_tables` refuse a timestamp with no zone bound
+for a `timestamp with time zone` column, and a timestamp with a zone bound for a `timestamp without
+time zone` column, before anything is written, whatever the row count. A zoned timestamp into a
+zoned column and a plain one into a plain column are written as before. `publish_tables` writes its
+stamp as a moment in UTC into a zoned column, and as the UTC wall-clock time into a plain one.
+
+**Why.** A time with no zone sent to a zoned column is read in the session's `TimeZone`, which comes
+from the login's defaults. The same flow stores 23:59 UTC on one login and 04:59 the next day on
+another, and nothing says so. The mirror is worse: a zoned time sent to a plain column has its zone
+dropped when the rows are bulk-loaded, but moved to the session's zone when a row is inserted on its
+own, as the search for refused rows does. Neither can be settled from the rows, so the flow says
+which it means: `with_zone([col], 'UTC')` for the first, `local_time([col], 'zone')` for the second.
+
+**SQLite** has no zone types and stores a timestamp as text, so nothing changes there.
+
 ## Reading a table's rules
 
 **Decided.** `TableRules` records what a table demands of a row, as far as the catalog can be read

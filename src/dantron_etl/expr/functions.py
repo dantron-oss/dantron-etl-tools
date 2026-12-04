@@ -40,7 +40,7 @@ from .dates import MAX_YEAR, MIN_YEAR, count_between, date_or_null, days_in_mont
 from .errors import Refusal
 from .families import Family
 from .formatting import rounded_half_away, written_as_text
-from .today import RUN_STARTED, TODAY, date_for_today, moment_for_run_started
+from .today import RUN_STARTED, RUN_STARTED_UTC, TODAY, date_for_today, instant_for_run_started_utc, moment_for_run_started
 
 
 @dataclass(frozen=True)
@@ -72,8 +72,8 @@ class Function:
     least two. `repeats`, where set, makes the last `repeats` arguments a group that may be written
     again and again, at least once: fill()'s name and value. `result` is the family returned ("common": the
     family the arguments agree on). `result_dtype` is the exact type where known ("subject": the first
-    argument's; "common": worked out from all; a function: given the first argument's type, it gives
-    the answer's). `to_polars` builds the column from a polars expression
+    argument's; "common": worked out from all; a function: given the first argument's type, then each
+    argument written in the file, it gives the answer's). `to_polars` builds the column from a polars expression
     per value argument and the Python value per literal argument. `typed` passes the first argument's
     dtype as `dtype=` (None without a schema): round() and format_number() need it, and every function
     that meets a typeless null (pl.Null) with it, to answer null instead of an engine error. `no_answer`
@@ -91,7 +91,7 @@ class Function:
     variadic: bool = False
     optional: int = 0
     result_dtype: (
-        pl.DataType | Literal["subject", "common"] | Callable[[pl.DataType | None], pl.DataType | None] | None
+        pl.DataType | Literal["subject", "common"] | Callable[..., pl.DataType | None] | None
     ) = None
     typed: bool = False
     no_answer: NoAnswer | None = None
@@ -117,6 +117,14 @@ def _today() -> pl.Expr:
 def _run_started() -> pl.Expr:
     """The moment the run started, the same on every row and in every step. Why: docs/design/expressions.md#run_started"""
     return pl.lit(moment_for_run_started(), dtype=pl.Datetime("us"))
+
+
+def _run_started_utc() -> pl.Expr:
+    """The moment the run started as a UTC instant, the same on every row and in every step.
+
+    Why: docs/design/expressions.md#run_started_utc
+    """
+    return pl.lit(instant_for_run_started_utc(), dtype=pl.Datetime("us", "UTC"))
 
 
 def _coalesce(*parts: pl.Expr) -> pl.Expr:
@@ -447,11 +455,54 @@ def _clock_change(
     return moment.is_not_null() & _read_in_zone(moment, written_in).is_null()
 
 
-def _local_dtype(dtype: pl.DataType | None) -> pl.DataType | None:
+def _local_dtype(dtype: pl.DataType | None, *written: str) -> pl.DataType | None:
     """local_time()'s answer: a timestamp with no zone, in its moment's time unit."""
     if isinstance(dtype, pl.Datetime):
         return pl.Datetime(dtype.time_unit)
     return pl.Datetime("us") if dtype == pl.Null else None
+
+
+def _with_zone(moment: pl.Expr, zone: str, *, dtype: pl.DataType | None = None) -> pl.Expr:
+    """Wall-clock times read as written in `zone`, as the same moments in that zone. Null stays null.
+
+    A time the zone's clocks skip, or show twice, gives null here, and the step stops on it (see
+    _zone_unclear).
+    """
+    if dtype == pl.Null:
+        return moment.cast(pl.Datetime("us")).dt.replace_time_zone(zone)
+    if dtype is not None:
+        _check_plain_moment(dtype, zone)
+    return _read_in_zone(moment, zone)
+
+
+def _check_plain_moment(dtype: pl.DataType, zone: str) -> None:
+    """Refuse a first argument with_zone() cannot read as a wall-clock time, by its type alone."""
+    if dtype == pl.Date:
+        raise Refusal(
+            "with_zone() reads a timestamp, but its first argument holds Date, and a date has no time of day. "
+            "Read it as a Datetime first with the cast_columns tool"
+        )
+    if not isinstance(dtype, pl.Datetime):
+        raise Refusal(f"with_zone() reads a timestamp with no time zone, but its first argument holds {dtype}")
+    if dtype.time_zone is not None:
+        raise Refusal(
+            f"with_zone() says which zone a timestamp's times were written in, but its first argument is a "
+            f"timestamp in time zone {dtype.time_zone!r}, which already says so. To show it on another zone's "
+            f"clock, use local_time(..., {zone!r})"
+        )
+
+
+def _zone_unclear(moment: pl.Expr, zone: str, *, dtype: pl.DataType | None = None) -> pl.Expr:
+    if dtype == pl.Null:
+        return pl.lit(False)
+    return moment.is_not_null() & _read_in_zone(moment, zone).is_null()
+
+
+def _zoned_dtype(dtype: pl.DataType | None, zone: str) -> pl.DataType | None:
+    """with_zone()'s answer: a timestamp in `zone`, in its moment's time unit."""
+    if isinstance(dtype, pl.Datetime):
+        return pl.Datetime(dtype.time_unit, zone)
+    return pl.Datetime("us", zone) if dtype == pl.Null else None
 
 
 def _months_between(start: pl.Expr, end: pl.Expr, counting: str) -> pl.Expr:
@@ -757,8 +808,19 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
         result_dtype=pl.Datetime("us"),
         to_polars=_run_started,
         summary="The moment the run started, by the computer's clock, to the second, the same in every row and "
-        "step: Alteryx's DateTimeNow, read once for the run. --as-of does not move it.",
+        "step: Alteryx's DateTimeNow, read once for the run. --as-of does not move it. It is local time with "
+        "no zone: to compare it with instants from the data, such as from_epoch(), use run_started_utc().",
         example="run_started()",
+    ),
+    Function(
+        RUN_STARTED_UTC,
+        params=(),
+        result=Family.DATE,
+        result_dtype=pl.Datetime("us", "UTC"),
+        to_polars=_run_started_utc,
+        summary="The same moment as run_started(), as an instant in UTC: the one to compare with instants from "
+        "the data, such as from_epoch(), whatever zone the computer is in.",
+        example="run_started_utc()",
     ),
     Function(
         "year",
@@ -1003,6 +1065,36 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
                 "A skipped time never happened there, and a time shown twice could be either of two moments, "
                 "so the step stops rather than guess. Correct those times, or keep the moments in a column "
                 "that carries its time zone"
+            ),
+        ),
+    ),
+    Function(
+        "with_zone",
+        params=(
+            Value(
+                Family.DATE,
+                "reads a timestamp; read text as a Datetime first with the cast_columns tool",
+            ),
+            TimeZone("the zone a column's times were written in"),
+        ),
+        result=Family.DATE,
+        result_dtype=_zoned_dtype,
+        to_polars=_with_zone,
+        typed=True,
+        summary="A timestamp with no zone, read as the wall-clock time in a time zone, as the same moment "
+        "with that zone: what a timestamp with time zone column in a database needs.",
+        example="with_zone([paid_at], 'UTC')",
+        no_answer=NoAnswer(
+            when=_zone_unclear,
+            problem=(
+                "reads {0} as times written in {1} with with_zone(), and on some rows {0} holds a time the "
+                "clocks in {1} skip, or show twice, when they change: {found}"
+            ),
+            shows=0,
+            remedy=(
+                "A skipped time never happened there, and a time shown twice could be either of two moments, "
+                "so the step stops rather than guess. Correct those times, or read them in the zone they "
+                "were really written in"
             ),
         ),
     ),

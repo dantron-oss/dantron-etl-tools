@@ -22,7 +22,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from ..expr import moment_now
+from ..expr import moment_now, utc_instant, wall_time
 from ..loader import AS_OF_RULE
 from ..trace import StepEvent
 from ..viewer.project import (
@@ -101,8 +101,11 @@ class ChainRun:
     taken: Mapping[str, Any] = field(default_factory=dict)
     #: Why the chain stopped, when a value could not be taken or the plan with it was refused.
     message: str | None = None
-    #: The moment the chain's run started, which run_started() gave in every pipeline and derived value.
+    #: The moment the chain's run started, which run_started() gave in every pipeline and derived value:
+    #: local wall-clock time, as ISO 8601 text with no zone.
     run_started: str | None = None
+    #: The same moment in UTC, which run_started_utc() gave. None when its UTC offset was not known.
+    run_started_utc: str | None = None
 
     def member(self, name: str) -> MemberResult:
         return next(result for result in self.members if result.pipeline == name)
@@ -436,7 +439,8 @@ def run_member(
 
     ``run_started`` is the moment run_started() gives, in the pipeline and in the chain's derived
     values; left out, the clock now. Read it once and pass it to every task, as the date, so every
-    pipeline of the chain's run sees one moment.
+    pipeline of the chain's run sees one moment. Read it with its UTC offset,
+    ``datetime.now().astimezone().replace(microsecond=0)``, so run_started_utc() can be given too.
     """
     from ..runner import logging_sink
 
@@ -493,6 +497,12 @@ def run_member(
 # ---------------------------------------------------------------------------
 
 
+def _utc_text(moment: datetime | None) -> str | None:
+    """The moment in UTC as ISO 8601 text, or None when there is no moment or its UTC offset is unknown."""
+    instant = utc_instant(moment) if moment is not None else None
+    return instant.isoformat() if instant is not None else None
+
+
 def _save(
     plan: ChainPlan,
     covered: tuple[str, ...],
@@ -529,7 +539,8 @@ def _save(
         derived=_plain(plan.derived),
         taken=_plain({name: _taken_record(plan, name, taken or {}) for name in plan.chain.from_pipelines}),
         message=message,
-        run_started=moment.isoformat() if moment is not None else None,
+        run_started=wall_time(moment).isoformat() if moment is not None else None,
+        run_started_utc=_utc_text(moment),
     )
     data = {key: value for key, value in asdict(run).items() if key != "saved"}
     data["members"] = [{key: value for key, value in member.items() if key != "messages"} for member in data["members"]]

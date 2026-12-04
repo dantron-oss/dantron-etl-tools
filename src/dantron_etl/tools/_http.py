@@ -327,11 +327,29 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise _NotFollowed(f"was redirected ({code}) from {shown(req.full_url)} to {shown(target)}")
 
 
+class RequestFailed(ConfigError):
+    """The refusal for one request that got an error status, or no answer at all.
+
+    It reads exactly as the plain refusal did, so a step that stops says the same as before. It also
+    carries the parts get_api records under on_error: record. ``status`` is the HTTP status, or None
+    when no answer came. ``url`` is the address as a message shows it, and ``reason`` what went
+    wrong. Both are cleaned of every secret.
+    """
+
+    def __init__(self, message: str, *, status: int | None, url: str, reason: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.url = url
+        self.reason = reason
+
+
 class Client:
     """Sends requests for one step: its timeout, its retries, and the secrets its messages must hide.
 
     ``retry_on_timeout`` counts a request that times out as one to ask again, under the same retries
     and waits as a 429. Only a tool that reads sets it: a send that timed out may have arrived.
+    ``retry_on_connection_error`` does the same for a lost connection, and only for a GET: a POST
+    whose connection was lost may already have been acted on.
     """
 
     def __init__(
@@ -343,6 +361,7 @@ class Client:
         max_wait: float,
         secrets: Secrets,
         retry_on_timeout: bool = False,
+        retry_on_connection_error: bool = False,
     ) -> None:
         self.tool = tool
         self.timeout = timeout
@@ -350,10 +369,18 @@ class Client:
         self.max_wait = max_wait
         self.secrets = secrets
         self.retry_on_timeout = retry_on_timeout
+        self.retry_on_connection_error = retry_on_connection_error
 
     def refusal(self, text: str) -> ConfigError:
         """A refusal of ``text``, cleaned of every secret."""
         return ConfigError(self.secrets.clean(f"{self.tool} {text}"))
+
+    def _no_answer(self, url: str, what: str, reason: str) -> RequestFailed:
+        """The refusal for a request that got no answer: 'could not get <what> from <address>: <reason>'."""
+        place, reason = self.secrets.clean(shown(url)), self.secrets.clean(reason)
+        return RequestFailed(
+            self.secrets.clean(f"{self.tool} could not get {what} from {place}: {reason}"), status=None, url=place, reason=reason
+        )
 
     def get(self, url: str, headers: Mapping[str, str], what: str) -> Response:
         """GET ``url``. ``what`` names the request in a refusal, such as 'page 2'."""
@@ -381,6 +408,7 @@ class Client:
         sent = {"Accept": "application/json", "User-Agent": _USER_AGENT, **headers}
         attempt = 0
         timeouts = 0
+        drops = 0
         while True:
             request = urllib.request.Request(url, data=data, headers=sent, method="POST" if data is not None else "GET")
             try:
@@ -402,21 +430,36 @@ class Client:
                     self._wait(error, attempt, url, what)
                     attempt += 1
                     continue
-                raise self._status_refusal(error, url, what, attempt, timeouts) from None
+                raise self._status_refusal(error, url, what, attempt, timeouts, drops) from None
             except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
-                if self.retry_on_timeout and timed_out(error):
-                    timeouts += 1
+                timeout = timed_out(error)
+                dropped = not timeout and connection_lost(error)
+                # A lost connection is asked again only for a GET: a POST may already have been acted on.
+                if (self.retry_on_timeout and timeout) or (self.retry_on_connection_error and dropped and data is None):
+                    timeouts += timeout
+                    drops += dropped
                     if attempt < self.retries:
                         sleep(min(2.0**attempt, self.max_wait))
                         attempt += 1
                         continue
-                    raise self.refusal(
-                        f"could not get {what} from {shown(url)}: it timed out {timeouts} "
-                        f"time{'' if timeouts == 1 else 's'} in {attempt + 1} "
-                        f"tr{'y' if attempt == 0 else 'ies'}, waiting {self.timeout:g} seconds each time. Raise "
-                        "'timeout' to wait longer for each answer, or 'retries' to ask more times"
-                    ) from None
-                raise self.refusal(f"could not get {what} from {shown(url)}: {_reason(error, self.timeout)}") from None
+                    raise self._no_answer(url, what, self._tries_lost(error, attempt, timeouts, drops)) from None
+                reason = _reason(error, self.timeout)
+                if timeout or dropped:
+                    raise self._no_answer(url, what, reason) from None
+                raise self.refusal(f"could not get {what} from {shown(url)}: {reason}") from None
+
+    def _tries_lost(self, error: BaseException, attempt: int, timeouts: int, drops: int) -> str:
+        """Why a request that was asked again still got no answer: how many tries timed out or lost the connection."""
+        tries = f"{attempt + 1} tr{'y' if attempt == 0 else 'ies'}"
+        if not drops:
+            return (
+                f"it timed out {timeouts} time{'' if timeouts == 1 else 's'} in {tries}, waiting {self.timeout:g} "
+                "seconds each time. Raise 'timeout' to wait longer for each answer, or 'retries' to ask more times"
+            )
+        lost = f"the connection was lost {drops} time{'' if drops == 1 else 's'}"
+        if timeouts:
+            lost += f" and it timed out {timeouts} time{'' if timeouts == 1 else 's'}"
+        return f"{lost} in {tries}, the last time: {_reason(error, self.timeout)}. Raise 'retries' to ask more times"
 
     def _wait(self, error: urllib.error.HTTPError, attempt: int, url: str, what: str) -> None:
         """Wait before asking again: as long as Retry-After says, or 1, 2, 4 ... seconds without it."""
@@ -429,17 +472,26 @@ class Client:
         sleep(asked if asked is not None else min(2.0**attempt, self.max_wait))
 
     def _status_refusal(
-        self, error: urllib.error.HTTPError, url: str, what: str, attempts: int, timeouts: int = 0
-    ) -> ConfigError:
+        self, error: urllib.error.HTTPError, url: str, what: str, attempts: int, timeouts: int = 0, drops: int = 0
+    ) -> RequestFailed:
         try:
             body = error.read()
         except Exception:  # noqa: BLE001 - a body that cannot be read is simply not quoted
             body = b""
         tries = f" after {attempts + 1} tries" if attempts else ""
-        if timeouts:
+        if timeouts and drops:
+            tries += f" ({timeouts} of them timed out, {drops} lost the connection)"
+        elif timeouts:
             tries += f" ({timeouts} of them timed out)"
-        return self.refusal(
-            f"got HTTP {error.code} {error.reason} for {what} from {shown(url)}{tries}: {excerpt(body, self.secrets) or '(no body)'}"
+        elif drops:
+            tries += f" ({drops} of them lost the connection)"
+        answer = excerpt(body, self.secrets) or "(no body)"
+        place = self.secrets.clean(shown(url))
+        return RequestFailed(
+            self.secrets.clean(f"{self.tool} got HTTP {error.code} {error.reason} for {what} from {place}{tries}: {answer}"),
+            status=error.code,
+            url=place,
+            reason=self.secrets.clean(f"HTTP {error.code} {error.reason}{tries}: {answer}"),
         )
 
 
@@ -462,6 +514,18 @@ def timed_out(error: BaseException) -> bool:
     if isinstance(error, urllib.error.URLError) and isinstance(error.reason, BaseException):
         error = error.reason
     return isinstance(error, TimeoutError)
+
+
+def connection_lost(error: BaseException) -> bool:
+    """Whether a failed request lost its connection: reset, aborted, refused, a broken pipe, or closed with no answer.
+
+    A name that does not resolve is not a lost connection: it is a wrong address, and asking again
+    will not change it.
+    """
+    if isinstance(error, urllib.error.URLError) and isinstance(error.reason, BaseException):
+        error = error.reason
+    # RemoteDisconnected, the server closing without an answer, is a ConnectionResetError too.
+    return isinstance(error, ConnectionError | http.client.IncompleteRead)
 
 
 def _reason(error: BaseException, timeout: float) -> str:

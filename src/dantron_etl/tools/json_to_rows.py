@@ -460,7 +460,6 @@ def _items_of(
             _ItemProblem,
             fill_blank=fill_blank,
             found=found,
-            lists_of_objects=True,
         )
         return picked, keys
     flat: list[dict[str, Any]] = []

@@ -7,8 +7,9 @@ The rules pinned here, each with its mirror case:
 - Two steps of one run see the same moment; two runs see different moments.
 - --as-of moves today() and never run_started(); the moment is never asked for: a run with no date and
   no time zone still has one.
-- A pipeline loaded with a moment gives that moment. A moment with a time zone, with part of a second,
-  or that is only a date is refused.
+- A pipeline loaded with a moment gives that moment. A moment with part of a second, that is only a
+  date, or whose zone gives no UTC offset is refused. A moment with its UTC offset is taken, and
+  run_started() gives its wall time (run_started_utc() and its offset: test_run_started_utc.py).
 - A step run on its own, outside a run, reads the clock once: it never gives the stand-in a file is
   checked with.
 - A step calling it is fingerprinted with the moment, so a frame from another run is refused on
@@ -20,7 +21,7 @@ The rules pinned here, each with its mirror case:
 
 import json
 import pickle
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,13 @@ from dantron_etl.viewer.runs import RUN_FILE, execute, last_runs, save_run
 MOMENT = datetime(2026, 12, 2, 13, 36, 46)
 LATER = datetime(2026, 12, 2, 13, 37, 2)
 STAMP = "format_date(run_started(), '%Y%m%d_%H%M%S')"
+
+
+class _NoOffset(tzinfo):
+    """A time zone that cannot say how far it is from UTC."""
+
+    def utcoffset(self, dt: datetime | None) -> None:
+        return None
 
 
 def _document(source: Path | str) -> dict[str, Any]:
@@ -125,9 +133,9 @@ class TestTheFunction:
         assert calls_run_started(text) is calls
 
     @pytest.mark.parametrize(
-        "moment", [datetime(2026, 12, 2, 13, 36, 46, 500), datetime(2026, 12, 2, 13, 36, 46, tzinfo=timezone.utc), date(2026, 12, 2)]
+        "moment", [datetime(2026, 12, 2, 13, 36, 46, 500), datetime(2026, 12, 2, 13, 36, 46, tzinfo=_NoOffset()), date(2026, 12, 2)]
     )
-    def test_a_moment_that_is_not_local_whole_seconds_is_refused(self, moment: Any) -> None:
+    def test_a_moment_that_is_not_whole_seconds_with_a_known_offset_is_refused(self, moment: Any) -> None:
         with pytest.raises((TypeError, ValueError)):
             with run_moment(moment):
                 pass
@@ -187,9 +195,9 @@ class TestARun:
         assert set(trace.frame("first.rows")["first"].to_list()) == {MOMENT}
 
     @pytest.mark.parametrize(
-        "moment", [datetime(2026, 12, 2, 13, 36, 46, 1), datetime(2026, 12, 2, 13, 36, 46, tzinfo=timezone.utc), date(2026, 12, 2)]
+        "moment", [datetime(2026, 12, 2, 13, 36, 46, 1), datetime(2026, 12, 2, 13, 36, 46, tzinfo=_NoOffset()), date(2026, 12, 2)]
     )
-    def test_a_moment_that_is_not_local_whole_seconds_is_refused_when_loading(self, source: Path, moment: Any) -> None:
+    def test_a_moment_that_is_not_whole_seconds_with_a_known_offset_is_refused_when_loading(self, source: Path, moment: Any) -> None:
         with pytest.raises(PipelineError) as raised:
             load_pipeline(_document(source), run_started=moment)
 

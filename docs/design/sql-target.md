@@ -56,7 +56,7 @@ clock (`CURRENT_DATE`) is never asked. The recheck in memory uses the same date.
 the database. Working the value out here means no function is asked of a database, so the rule above
 still holds: the database only compares a column with a value. A float is refused, because each
 database rounds one its own way. A value that reads a column is still a function asked of the
-database, and is refused. So is `run_started()`, which is the computer's clock, not the run's date.
+database, and is refused. So are `run_started()` and `run_started_utc()`, which are the computer's clock, not the run's date.
 
 ## Values are bound, never written
 

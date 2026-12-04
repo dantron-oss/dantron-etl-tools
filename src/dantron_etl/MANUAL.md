@@ -299,8 +299,15 @@ Capabilities that each replace a shape you would otherwise build badly:
   request's first answer and stops the run when they differ. `fields: [id, database_id]` reads only
   those keys of each record, in that order (dotted names reach into nested objects), so an answer
   that is one object holding lists of objects, such as a saved report's description, is one row; a
-  field missing from a record, or holding an object or a list of objects, is refused. Not a script
-  that downloads a file for `read_csv`, whose request no step records.
+  field missing from a record, or holding an object, is refused; a field holding a list is kept as its
+  JSON text, for json_to_rows to read. When a page is
+  "the records after X", `paging: {after_param: after, after_from: seq, after_start: '0'}` sends the
+  value the last record of each page holds, and refuses a value that does not move forward.
+  `omit_when_blank: true` on a parameter leaves it out when its value is blank, so one file serves a
+  full fetch and an incremental one. With a plan, `on_error: record` leaves a request that fails out
+  of `rows` and puts it on the `failures` port, one row each; a 401, or every request failing,
+  still stops the run. `retry_on_connection_error: true` asks a GET again after a lost connection.
+  Not a script that downloads a file for `read_csv`, whose request no step records.
 - **A file a run uses, kept as it came** (a rates sheet someone sent, a file from an inbox) —
   `land_files`, fed the rows of `list_files`. Each file is copied byte for byte into `folder`, with
   the manifest get_api's `land_to` writes, so `read_json` with `key_column: file` reads either one.
@@ -558,10 +565,10 @@ fill('Fee is {pct} of {base}', 'pct', [pct_text], 'base', [base_label])
 
 Available functions: `coalesce`, `round`, `year`, `month`, `day`, `quarter`, `day_of_week`,
 `add_months`, `add_days`, `months_between`, `days_between`, `make_date`, `month_end`, `month_start`,
-`parse_date`, `format_date`, `from_epoch`, `local_time`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
+`parse_date`, `format_date`, `from_epoch`, `local_time`, `with_zone`, `abs`, `floor`, `ceil`, `sign`, `mod`, `least`, `greatest`, `nullif`, `lower`,
 `upper`, `trim`, `len`, `left`, `right`, `substr`, `split_part`, `pad_left`, `pad_right`,
 `starts_with`, `ends_with`, `contains`, `regex_extract`, `regex_replace`, `regex_match`, `concat`,
-`format_number`, `uuid5`, `fill`, `today`, `run_started`.
+`format_number`, `uuid5`, `fill`, `today`, `run_started`, `run_started_utc`.
 
 **The run's date.** `today()` gives the date the run was given, the same in every row and every
 step: `[due_on] < today()`. It never reads a clock itself. The command reads the date once when a run
@@ -587,6 +594,16 @@ value from it by its expression, so a plan confirmed a minute before it runs sti
 saves it (`run_started` in `run.json`). A step calling it is fingerprinted with it, so a cached
 frame from another run is refused. It is not taken in `read_table`'s `where`. In Python,
 `load_pipeline(..., run_started=datetime(2026, 12, 2, 13, 36, 46))` fixes it.
+
+**The same moment in UTC.** `run_started()` is local time with no zone, so it cannot be compared
+with an instant from the data. `run_started_utc()` gives the same moment as an instant in UTC, the
+type `from_epoch()` gives: `from_epoch([saved_at], 's') >= add_days(run_started_utc(), -3)` keeps
+what was saved in the last three days, whatever zone the computer is in. Everything above holds for
+it too: read once, the same in every step and every pipeline of a chain, never moved by `--as-of`,
+saved as `run_started_utc` in `run.json`. The clock is read with its UTC offset, so the instant is
+exact even in the hour a clock repeats in autumn. A moment given in Python needs its offset:
+`run_started=datetime.now().astimezone().replace(microsecond=0)`. A moment with no offset still works
+for `run_started()`, and a flow calling `run_started_utc()` is refused with it by name.
 
 **Dates.** `months_between(start, end, counting)` and `days_between(start, end, counting)` count
 whole months or days between two dates, signed, with `counting` either `'inclusive'` (both ends
@@ -634,7 +651,16 @@ anything that needs the instant. A timestamp with no zone is refused, unless a t
 the zone its times were written in: `local_time([paid_at], 'America/New_York', 'UTC')`. A time the
 clocks in that zone skip, or show twice, then stops the step; it is never guessed. Both zones are
 names such as `UTC` or `Europe/London`, written in the file and checked when it loads. A date, text,
-and a third argument beside a timestamp that already has a zone are refused.
+and a third argument beside a timestamp that already has a zone are refused. To go the other way, and
+give a timestamp with no zone its zone, use `with_zone`.
+
+`with_zone(moment, zone)` says which zone a timestamp with no zone was written in, and gives the same
+moment as a timestamp in that zone: `with_zone([paid_at], 'UTC')`. Use it before writing to a
+database column declared `timestamp with time zone`, which `write_table` and `publish_tables` refuse
+a timestamp with no zone for. A null stays null and the time unit is kept. A time that zone's clocks
+skip, or show twice, stops the step and names the rows; `'UTC'` never does. The zone is a name
+written in the file and checked when it loads. A timestamp that already has a zone is refused: to
+show it on another zone's clock, use `local_time`. A date, text and a number are refused too.
 
 **Numbers.** `floor` and `ceil` go down or up to a whole number and keep the number's type, so a
 `Decimal` stays a `Decimal`. `sign` gives -1, 0 or 1. `mod(a, b)` is the remainder with the sign of
@@ -1056,6 +1082,12 @@ Each of these has caught a real pipeline.
   digits first (10.25 fits `numeric(12,2)`, 10.255 does not). A `Decimal` column never goes into a
   `double precision`, `real` or `float` column; `cast_columns` it to `Float64` first. A `Float64`
   into a float column is written as it always was.
+- **A Postgres timestamp column takes a timestamp whose zone matches it.** `write_table` and
+  `publish_tables` refuse a timestamp with no zone for a `timestamp with time zone` column, because
+  the database would read it in the login's own zone: write `with_zone([col], 'UTC')` first. A zoned
+  timestamp for a plain `timestamp` column is refused too: write `local_time([col], 'zone')` first.
+  Both are refused before anything is written, with rows or without. `publish_tables`' stamp is a
+  moment in UTC in a zoned column, the UTC clock time in a plain one. SQLite has no zone types.
 - **`write_excel` writes a `Decimal` column when a cell keeps every value.** A cell holds a double,
   which keeps 15 significant digits, so a value with more (12,345,678,901,234.56) refuses the column,
   naming the rows: round it upstream, or cast it to `String`. A rule for `type: Decimal` in
@@ -1362,6 +1394,12 @@ until something independent agrees with it.
   differ in the last bit, and a test that fails on that is a test about nothing.
 - **Put `assert_rows` in the flow** for the invariants that must hold. It stops the run where the
   step that broke it can still be named, rather than three stages later.
+- **A writer waits for every check.** A step of category `output` runs after every `assert` step
+  that no writer feeds, so a failing check stops the run before anything is written, wherever it
+  sits in the file. A check on what a writer wrote (on its `rows` or a receipt) holds no writer
+  back. A writer whose job is to show what a check found (an exceptions file) says
+  `before_checks: true` and runs without waiting; the key is refused on any other step. The
+  viewer's step panel lists the checks each writer waits for.
 - An assertion over an empty frame passes vacuously — every row of nothing satisfies everything. If
   a branch is legitimately sometimes empty, say so in writing with `allow_empty`.
 
@@ -1405,8 +1443,9 @@ trace = run_pipeline(spec, until="clients_joined")
 ```
 
 What runs is the *ancestor closure* -- every step the named one depends on, however far back, and no
-step that merely happens to be written earlier in the file. Naming a step the pipeline does not have
-is refused before anything runs.
+step that merely happens to be written earlier in the file. When the named step writes, the checks
+it waits for run too, with the steps that feed them (§7, "A writer waits for every check"). Naming a
+step the pipeline does not have is refused before anything runs.
 
 **`cached`** hands a port back to a later run so the steps behind it do not run at all:
 

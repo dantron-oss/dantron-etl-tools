@@ -408,6 +408,36 @@ run rather than once per row or per tool.
 - **Not in `read_table`'s `where`.** A database is asked only about the run's date. The real clock
   goes in a `filter` after the read.
 
+## run_started_utc()
+
+`run_started_utc()` is the moment `run_started()` gives, as an instant in UTC
+(`Datetime('us', 'UTC')`). It is for comparing the run's moment with instants from the data, such as
+`from_epoch()`'s: "the newest saved file is at most three days old".
+
+- **Why a second function, not a changed one.** `run_started()` gives local wall time with no zone,
+  and figures already depend on that: a folder named `20261202_133646`, a date cut from it. Changing
+  its type or value would move them. A new name moves nothing.
+- **Why not convert the wall time.** A freshness check written with the local wall time, on a
+  computer at UTC-7, would let a file be seven hours older than the file says. Converting the wall
+  time back to UTC is no cure either: in the hour a local clock repeats in autumn, one wall time is
+  two instants. So the clock is read once as a UTC instant and then shown in local time with its
+  offset (`datetime.now(timezone.utc).astimezone()`). `run_started()` gives that reading's wall time
+  and `run_started_utc()` its instant. Neither is worked out from the other.
+- **Handed on with its offset.** The moment a pipeline is loaded with (`Pipeline.run_started`), the
+  one a chain hands each pipeline's process (ISO text with its offset), and the stand-ins a chain's
+  plan uses all carry the offset. The trace keeps both (`run_started` and `run_started_utc`), and so
+  do `run.json` and the chain's saved run.
+- **No offset, no guess.** A moment given with no offset (as code written before this function
+  passes it) still serves `run_started()`. A flow that calls `run_started_utc()` is refused with it,
+  naming the step: at load, and again before the first step of a run. Guessing the offset from the
+  computer's zone would be wrong in the repeated hour and for a moment read on another computer.
+- **Old records.** A `run.json`, a chain's run or a pickled trace saved before 0.27.0 has no UTC
+  instant. It still loads, with none.
+- **Everything else is `run_started()`'s.** Read once, the same in every step and every pipeline of a
+  chain, never moved by `--as-of`, a stand-in while a file is only checked, the clock for a step run
+  on its own, part of the fingerprint (with its offset, so the two passes of the repeated hour are
+  two moments), and never sent to a database in `read_table`'s `where`.
+
 ## An empty list
 
 `[code] in ()` is allowed. It is what a list parameter with no values gives, such as no regions to

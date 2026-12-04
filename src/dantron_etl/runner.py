@@ -25,7 +25,7 @@ from .boundary import run_tool
 from .config import with_base_dir
 from .contract import Tool, call_tool_code, input_ports_for
 from .errors import RunError, ToolError
-from .expr import moment_now, run_date, run_moment
+from .expr import moment_now, no_offset_refusal, run_date, run_moment, utc_instant, wall_time
 from .ports import FileRead, Ports
 from .registry import REGISTRY, ToolRegistry
 from .spec import Pipeline, PortRef
@@ -129,7 +129,9 @@ def run_pipeline(
     used one.
 
     The run's moment, which every ``run_started()`` gives, is the one the pipeline was loaded with,
-    or the clock read once when the run starts. :attr:`PipelineTrace.run_started` holds it.
+    or the clock read once when the run starts. :attr:`PipelineTrace.run_started` holds it, and
+    :attr:`PipelineTrace.run_started_utc` the same moment in UTC, which ``run_started_utc()`` gives.
+    A flow calling ``run_started_utc()`` given a moment with no UTC offset is refused before any step.
 
     Why: docs/design/loading-and-running.md#the-runner
     """
@@ -166,6 +168,9 @@ def run_pipeline(
     moment = spec.run_started if spec.run_started is not None else moment_now()
     if spec.run_started is None:
         spec = dataclasses.replace(spec, run_started=moment)
+    utc_steps = spec.run_started_utc_steps()
+    if utc_steps and utc_instant(moment) is None:
+        raise RunError(f"step {utc_steps[0]!r} calls run_started_utc(). {no_offset_refusal(moment)}")
 
     supplied_frames = resolve_sources(spec, tools_by_step, sources or {})
     cached_frames = resolve_cached(spec, tools_by_step, cached or {})
@@ -209,7 +214,8 @@ def run_pipeline(
             cached=tuple(resumed_from),
             run_id=run_id,
             as_of=spec.as_of if dated else None,
-            run_started=moment,
+            run_started=wall_time(moment),
+            run_started_utc=utc_instant(moment),
         )
 
     for step_id in order:
@@ -279,7 +285,7 @@ def run_pipeline(
                 if folder is not None:
                     config = with_base_dir(call_tool_code(tool, "config_template", tool.config_template), config, folder)
                 # Every today() compiled while the step runs gives the run's date, and every
-                # run_started() the moment the run started.
+                # run_started() and run_started_utc() the moment the run started.
                 with run_date(spec.as_of) if spec.as_of is not None else nullcontext(), run_moment(moment):
                     result = run_tool(tool, Ports(input_frames), config)
             except ToolError as failure:

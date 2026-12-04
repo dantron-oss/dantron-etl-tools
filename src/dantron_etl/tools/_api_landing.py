@@ -48,11 +48,20 @@ MATCHED_SETTINGS: Final[tuple[str, ...]] = ("method", "format", "records_at", *O
 TOTAL: Final[str] = "total"
 #: A landed name that would be taken for a later page of another name, such as 'a.p0002.csv'.
 _PAGE_MARK: Final[re.Pattern[str]] = re.compile(r"\.p\d+\.[^.]+$", re.IGNORECASE)
+#: How the manifest names a request that failed under on_error: record, followed by the request's name.
+#: The ':' keeps it from ever being taken for a file in the folder.
+FAILED: Final[str] = "failed: "
+#: The field a failed request's manifest entry adds: what went wrong.
+ERROR: Final[str] = "error"
 
 
 @dataclass(frozen=True)
 class Answer:
-    """One answer to land: which request and page it is, what was asked, and the body as it came."""
+    """One answer to land: which request and page it is, what was asked, and the body as it came.
+
+    ``extra`` holds manifest fields written only when a step uses the setting behind them, such as
+    the 'after' value keyset paging sent, so a landing without them is unchanged.
+    """
 
     request: int
     name: str | None
@@ -64,6 +73,20 @@ class Answer:
     body: bytes
     rows: int
     total: int | None = None
+    extra: tuple[tuple[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class Failure:
+    """One planned request that failed under on_error: record: nothing of it is landed, and the manifest lists it."""
+
+    request: int
+    name: str
+    method: str
+    source: str
+    status: int | None
+    received_at: str
+    error: str
 
 
 @dataclass(frozen=True)
@@ -199,11 +222,13 @@ def land(
     names: Sequence[str],
     settings: Mapping[str, Any],
     config: Mapping[str, Any],
+    failures: Sequence[Failure] = (),
 ) -> None:
     """Write each answer as it came, then the settings, then the manifest, so a failure leaves no manifest.
 
     A file already in the folder is replaced only when 'overwrite' is set and this step's own manifest
     listed it, so another step's landed file, such as one from land_files, is never written over.
+    Each of ``failures`` is listed in the manifest as 'failed: <request name>', with no file.
     """
     remote = is_remote(folder)
     own = set(_listed_before(tool, "land_to", folder, MANIFEST, config)) if config.get("overwrite") else set()
@@ -229,9 +254,25 @@ def land(
                 page=answer.page,
             ),
             **({} if answer.total is None else {TOTAL: answer.total}),
+            **dict(answer.extra),
         }
         for name, answer in zip(names, answers)
     }
+    for failure in failures:
+        entries[f"{FAILED}{failure.name}"] = {
+            **manifest_entry(
+                request=failure.name,
+                source=failure.source,
+                method=failure.method,
+                status=failure.status,
+                received_at=failure.received_at,
+                size=None,
+                sha256=None,
+                rows=None,
+                page=None,
+            ),
+            ERROR: failure.error,
+        }
     write_landing(
         tool,
         "land_to",
@@ -251,8 +292,8 @@ def manifest_entry(
     method: str | None,
     status: int | None,
     received_at: str,
-    size: int,
-    sha256: str,
+    size: int | None,
+    sha256: str | None,
     rows: int | None,
     page: int | None,
 ) -> dict[str, Any]:
@@ -437,12 +478,14 @@ def replayed(
     settings: Mapping[str, Any],
     requests: Sequence[tuple[str | None, bytes | None]],
     config: Mapping[str, Any],
-) -> list[Landed]:
+) -> tuple[list[Landed], list[Failure]]:
     """Every landed answer in the folder, in request and page order, each checked against its SHA-256.
 
+    Also the requests the manifest lists as failed under on_error: record, which landed nothing.
     ``settings`` are the step's own MATCHED_SETTINGS, and ``requests`` each request's name and body.
     A landing made with other settings, or for other requests, is refused: its answers are not what
-    this step would have been given.
+    this step would have been given. So is a request the manifest gives no page for and does not
+    list as failed: it would replay as no rows without saying why.
     """
     landing = _read_json(tool, folder, SETTINGS, config)
     manifest = _read_json(tool, folder, MANIFEST, config)
@@ -463,7 +506,12 @@ def replayed(
         raise ConfigError(f"{tool} cannot replay '{folder}': its {MANIFEST} is not an object of landed files")
     index = {entry.get("name"): number for number, entry in enumerate(landed_requests)}
     pages: dict[int, list[tuple[int, str, Mapping[str, Any]]]] = {number: [] for number in range(len(landed_requests))}
+    failed: dict[int, Failure] = {}
     for file, entry in manifest.items():
+        if isinstance(file, str) and file.startswith(FAILED):
+            failure = _failed_entry(tool, folder, file, entry, index)
+            failed[failure.request] = failure
+            continue
         _check_entry(tool, folder, file, entry)
         if entry["request"] not in index:
             raise ConfigError(
@@ -474,6 +522,17 @@ def replayed(
     found: list[Landed] = []
     for number, listed in pages.items():
         listed.sort(key=lambda item: item[0])
+        named = landed_requests[number].get("name")
+        if number in failed and listed:
+            raise ConfigError(
+                f"{tool} cannot replay '{folder}': {MANIFEST} lists request {named!r} as failed and also lists pages "
+                "for it; a failed request landed nothing"
+            )
+        if number not in failed and not listed:
+            raise ConfigError(
+                f"{tool} cannot replay '{folder}': {MANIFEST} lists no page for "
+                f"{'the one request' if named is None else f'request {named!r}'}, and does not list it as failed"
+            )
         if [page for page, _, _ in listed] != list(range(1, len(listed) + 1)):
             shown = landed_requests[number].get("name")
             raise ConfigError(
@@ -491,7 +550,28 @@ def replayed(
                     f"{entry['bytes']} bytes"
                 )
             found.append(Landed(file, number, page, body, entry["rows"], entry.get(TOTAL)))
-    return found
+    return found, [failed[number] for number in sorted(failed)]
+
+
+def _failed_entry(tool: str, folder: str, file: str, entry: Any, index: Mapping[Any, int]) -> Failure:
+    """A manifest entry for a failed request, checked: a request landing.json names, a status, and the error."""
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' is not an object")
+    name = entry.get("request")
+    if not isinstance(name, str) or file != f"{FAILED}{name}" or name not in index:
+        raise ConfigError(
+            f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' names request {name!r}, which {SETTINGS} does "
+            "not name under that entry"
+        )
+    status = entry.get("status")
+    if status is not None and (isinstance(status, bool) or not isinstance(status, int)):
+        raise ConfigError(f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' holds {status!r} as status")
+    for field in ("source", ERROR):
+        if not isinstance(entry.get(field), str):
+            raise ConfigError(f"{tool} cannot replay '{folder}': {MANIFEST} entry '{file}' holds no {field} as text")
+    return Failure(
+        index[name], name, str(entry.get("method")), entry["source"], status, str(entry.get("received_at")), entry[ERROR]
+    )
 
 
 def _match_requests(

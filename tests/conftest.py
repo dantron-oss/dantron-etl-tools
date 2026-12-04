@@ -19,6 +19,8 @@ Markers (registered in ``pyproject.toml``):
 import json
 import os
 import shutil
+import socket
+import struct
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -291,11 +293,12 @@ class ApiServer:
 
     ``answer(target, ...)`` sets the answer for one path and query, such as ``/rates?page=1``. Several
     answers for one target are given in turn, the last repeated. Every request is kept in
-    ``requests`` as (method, target, headers, body), so a test can see what was sent.
+    ``requests`` as (method, target, headers, body), so a test can see what was sent. An answer with
+    ``drop`` gives no answer at all: 'close' closes the connection, 'reset' resets it.
     """
 
     def __init__(self) -> None:
-        self.routes: dict[str, list[tuple[int, dict[str, str], bytes, float]]] = {}
+        self.routes: dict[str, list[tuple[int, dict[str, str], bytes, float, str | None]]] = {}
         self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
         server = self
 
@@ -306,9 +309,17 @@ class ApiServer:
                 server.requests.append((self.command, self.path, dict(self.headers.items()), body))
                 queue = server.routes.get(self.path)
                 if not queue:
-                    status, headers, answer, delay = 404, {}, b"no such address", 0.0
+                    status, headers, answer, delay, drop = 404, {}, b"no such address", 0.0, None
                 else:
-                    status, headers, answer, delay = queue.pop(0) if len(queue) > 1 else queue[0]
+                    status, headers, answer, delay, drop = queue.pop(0) if len(queue) > 1 else queue[0]
+                if drop is not None:
+                    if drop == "reset":
+                        # Linger on, for no time: closing then resets the connection rather than ending it.
+                        # Windows' linger holds two unsigned shorts; elsewhere two ints.
+                        linger = struct.pack("HH" if os.name == "nt" else "ii", 1, 0)
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+                    self.close_connection = True
+                    return
                 if delay:
                     time.sleep(delay)  # an answer slower than the client's timeout
                 try:
@@ -351,10 +362,14 @@ class ApiServer:
         headers: dict[str, str] | None = None,
         raw: bytes | None = None,
         delay: float = 0.0,
+        drop: str | None = None,
     ) -> None:
-        """Add an answer for ``target``: ``body`` as JSON, or ``raw`` bytes as they are, after ``delay`` seconds."""
+        """Add an answer for ``target``: ``body`` as JSON, or ``raw`` bytes as they are, after ``delay`` seconds.
+
+        With ``drop``, 'close' or 'reset', no answer comes: the connection is closed or reset instead.
+        """
         payload = raw if raw is not None else json.dumps(body).encode()
-        self.routes.setdefault(target, []).append((status, headers or {}, payload, delay))
+        self.routes.setdefault(target, []).append((status, headers or {}, payload, delay, drop))
 
     def close(self) -> None:
         self._server.shutdown()

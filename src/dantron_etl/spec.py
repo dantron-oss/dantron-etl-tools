@@ -17,10 +17,15 @@ from typing import Any
 from .config import expression_values
 from .errors import PipelineError, name_choices
 from .contract import column_references_for
-from .expr import calls_run_started, calls_today
+from .expr import calls_run_started, calls_run_started_utc, calls_today
 from .registry import REGISTRY, ToolRegistry
 
 __all__ = ["Container", "Lane", "Pipeline", "PortRef", "Step"]
+
+#: The tool category of a step that writes somewhere, and of a step that checks rows. A writer runs after
+#: the flow's checks: see :meth:`Pipeline.checks_before`.
+WRITER_CATEGORY = "output"
+CHECK_CATEGORY = "assert"
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +82,8 @@ class Step:
     why: str | None = None
     #: The container this step is drawn inside, or ``None``.
     container: str | None = None
+    #: For a step that writes: run it without waiting for the flow's checks. See :meth:`Pipeline.checks_before`.
+    before_checks: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,12 +105,14 @@ class Pipeline:
     #: The date every ``today()`` in the flow gives. None until one is given; a run of a flow that calls
     #: ``today()`` is refused without it. Why: docs/design/expressions.md#today
     as_of: date | None = field(default=None, compare=False)
-    #: The moment every ``run_started()`` in the flow gives. None until a run starts: the runner then
-    #: reads the clock once. Why: docs/design/expressions.md#run_started
+    #: The moment every ``run_started()`` and ``run_started_utc()`` in the flow gives: local wall-clock
+    #: time, with its UTC offset when known. None until a run starts: the runner then reads the clock
+    #: once. Why: docs/design/expressions.md#run_started
     run_started: datetime | None = field(default=None, compare=False)
-    # Lookups built once: step by id, and the readers of each port.
+    # Lookups built once: step by id, the readers of each port, and the checks each writer waits for.
     _by_id: Mapping[str, Step] = field(init=False, compare=False, repr=False)
     _readers: Mapping[PortRef, tuple[PortRef, ...]] = field(init=False, compare=False, repr=False)
+    _waits_for: Mapping[str, tuple[str, ...]] = field(init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.registry is None:
@@ -118,6 +127,45 @@ class Pipeline:
                 readers.setdefault(edge, []).append(PortRef(step.id, port_name))
         object.__setattr__(self, "_by_id", MappingProxyType(by_id))
         object.__setattr__(self, "_readers", MappingProxyType({ref: tuple(found) for ref, found in readers.items()}))
+        object.__setattr__(self, "_waits_for", MappingProxyType(self._checks_writers_wait_for()))
+
+    def _checks_writers_wait_for(self) -> dict[str, tuple[str, ...]]:
+        """Return ``{writer id: the checks it waits for}``. See :meth:`checks_before`.
+
+        A check waits for nothing if a writer feeds it, however far back: it checks what was written.
+        That is also why these waits can never make a loop. A loop would need a path from some writer
+        to a check that a writer waits for. Follow it from the writer until the first wait it uses:
+        everything up to there is real wiring, so a writer feeds that check, and that check would hold
+        no writer back. So no such path exists. Why: docs/design/loading-and-running.md#writers-wait-for-the-checks
+        """
+        registry = self.registry if self.registry is not None else REGISTRY
+
+        def category(step: Step) -> str | None:
+            return registry.get(step.tool).category if step.tool in registry else None
+
+        readers: dict[str, set[str]] = {}
+        for step in self.steps:
+            for edge in step.inputs.values():
+                readers.setdefault(edge.step, set()).add(step.id)
+
+        # Every step a writer feeds, however far on. Walked forwards from each writer; a step is
+        # walked once, so a flow built in code with a loop still ends.
+        after_a_writer: set[str] = set()
+        pending = [step.id for step in self.steps if category(step) == WRITER_CATEGORY]
+        while pending:
+            for reader in readers.get(pending.pop(), ()):
+                if reader not in after_a_writer:
+                    after_a_writer.add(reader)
+                    pending.append(reader)
+
+        checks = tuple(
+            step.id for step in self.steps if category(step) == CHECK_CATEGORY and step.id not in after_a_writer
+        )
+        return {
+            step.id: checks
+            for step in self.steps
+            if category(step) == WRITER_CATEGORY and not step.before_checks and checks
+        }
 
     def step(self, step_id: str) -> Step:
         """Return the step named ``step_id``. Refuse an unknown id, suggesting the closest ones."""
@@ -180,7 +228,7 @@ class Pipeline:
         with a cached frame still matches, the flow that made the frame has not changed. For a step
         with several output ports the port name is included too. Each step's ``id``, ``tool``,
         ``config`` and ``inputs`` are covered, ``as_of`` for a step that calls ``today()``, and
-        ``run_started`` for a step that calls ``run_started()``; ``lane``, ``stage``, ``why`` and
+        ``run_started`` for a step that calls ``run_started()`` or ``run_started_utc()``; ``lane``, ``stage``, ``why`` and
         ``container`` are not. So a frame made by a step that calls ``run_started()`` matches only
         within the run that made it.
         Refuses an unknown step or port.
@@ -244,11 +292,46 @@ class Pipeline:
             pending.extend(ref.step for ref in self.step(current).inputs.values())
         return frozenset(closure)
 
+    def checks_before(self, step_id: str) -> tuple[str, ...]:
+        """Return the checks the step ``step_id`` waits for, in file order. Refuses an unknown id.
+
+        A step that writes (tool category ``output``) runs after every check (category ``assert``)
+        that no writer feeds, so a failing check stops the run before anything is written. Any other
+        step, and a writer marked ``before_checks``, waits for none. This changes only the order steps
+        run in and what ``until`` runs; it is not wiring, so fingerprints, focus, the drawing and
+        :meth:`consumers` ignore it.
+
+        Why: docs/design/loading-and-running.md#writers-wait-for-the-checks
+        """
+        self.step(step_id)  # refuses an unknown step
+        return self._waits_for.get(step_id, ())
+
+    def run_closure(self, step_ids: Iterable[str]) -> frozenset[str]:
+        """Return ``step_ids`` and every step that must run before them. Refuses an unknown id.
+
+        That is every step that feeds them, as :meth:`ancestor_closure` gives, and also every check a
+        writer among them waits for, with what feeds those checks.
+        """
+        closure: set[str] = set()
+        pending = list(step_ids)
+        while pending:
+            current = pending.pop()
+            if current in closure:
+                continue
+            closure.add(current)
+            pending.extend(ref.step for ref in self.step(current).inputs.values())
+            pending.extend(self.checks_before(current))
+        return frozenset(closure)
+
     def order(self) -> tuple[str, ...]:
-        """Return the step ids in the order they run: each after what it reads, otherwise file order."""
+        """Return the step ids in the order they run.
+
+        Each step runs after what it reads, and a writer after the checks it waits for
+        (:meth:`checks_before`). Otherwise steps run in file order.
+        """
         step_ids = tuple(step.id for step in self.steps)
         inputs_by_step = {step.id: step.inputs for step in self.steps}
-        return toposort(step_ids, inputs_by_step)
+        return toposort(step_ids, inputs_by_step, self._waits_for)
 
     def consumers(self, source: "PortRef") -> tuple["PortRef", ...]:
         """Return every input port wired to ``source``, in file order of the reading steps."""
@@ -267,8 +350,12 @@ class Pipeline:
         return self._steps_calling(calls_today)
 
     def run_started_steps(self) -> tuple[str, ...]:
-        """Return the ids of the steps whose expressions call ``run_started()``, in file order."""
+        """Return the ids of the steps whose expressions call ``run_started()`` or ``run_started_utc()``, in file order."""
         return self._steps_calling(calls_run_started)
+
+    def run_started_utc_steps(self) -> tuple[str, ...]:
+        """Return the ids of the steps whose expressions call ``run_started_utc()``, in file order."""
+        return self._steps_calling(calls_run_started_utc)
 
     def _steps_calling(self, calls: Callable[[str], bool]) -> tuple[str, ...]:
         registry = self.registry if self.registry is not None else REGISTRY
@@ -319,17 +406,25 @@ def _canonical_scalar(value: Any) -> str:
 def toposort(
     step_ids: tuple[str, ...],
     inputs_by_step: Mapping[str, Mapping[str, PortRef]],
+    waits_for: Mapping[str, Iterable[str]] | None = None,
 ) -> tuple[str, ...]:
-    """Return ``step_ids`` in the order they can run, ties in file order. Refuse a cycle, naming it."""
+    """Return ``step_ids`` in the order they can run, ties in file order. Refuse a cycle, naming it.
+
+    ``waits_for`` names, for some steps, other steps they must run after without reading them: the
+    checks a writer waits for. Those can never make a loop (see ``Pipeline._checks_writers_wait_for``),
+    so a loop this refuses is always one in the wiring.
+    """
     position = {step_id: index for index, step_id in enumerate(step_ids)}
     dependents: dict[str, list[str]] = {step_id: [] for step_id in step_ids}
     remaining_deps: dict[str, set[str]] = {step_id: set() for step_id in step_ids}
     for step_id in step_ids:
-        for edge in inputs_by_step.get(step_id, {}).values():
+        before = [edge.step for edge in inputs_by_step.get(step_id, {}).values()]
+        before += list((waits_for or {}).get(step_id, ()))
+        for earlier in before:
             # Two ports read from one step are one dependency; counted twice, the step would run twice.
-            if edge.step in position and edge.step not in remaining_deps[step_id]:
-                remaining_deps[step_id].add(edge.step)
-                dependents[edge.step].append(step_id)
+            if earlier in position and earlier not in remaining_deps[step_id]:
+                remaining_deps[step_id].add(earlier)
+                dependents[earlier].append(step_id)
 
     heap = [position[step_id] for step_id in step_ids if not remaining_deps[step_id]]
     heapq.heapify(heap)

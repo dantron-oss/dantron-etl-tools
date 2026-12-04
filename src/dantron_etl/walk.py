@@ -23,8 +23,9 @@ def walk_for(spec: Pipeline, until: str | Collection[str] | None) -> tuple[tuple
     """Return ``(steps asked for, steps to run)``, both in the order the whole flow runs them.
 
     With ``until=None`` nothing is asked for and every step runs. Otherwise ``until`` is one step
-    id or several, and the steps to run are those and every step that feeds them. Refuses an
-    unknown step id and an empty collection.
+    id or several, and the steps to run are those and every step that must run before them: every
+    step that feeds them, and the checks a writer among them waits for. Refuses an unknown step id
+    and an empty collection.
 
     Why: docs/design/loading-and-running.md#until-refuses-an-unknown-or-empty-list
     """
@@ -47,7 +48,7 @@ def walk_for(spec: Pipeline, until: str | Collection[str] | None) -> tuple[tuple
                 f"until names step {step_id!r}, which this pipeline does not have; {name_choices(step_id, known_ids)}"
             )
 
-    closure = spec.ancestor_closure(named)
+    closure = spec.run_closure(named)
 
     requested = set(named)
     return (
@@ -215,8 +216,8 @@ def walk_around_cache(
     """Return ``order`` without the steps that only fed something now cached.
 
     Works backwards from what the run is for (the ``until`` steps, or else the steps nothing reads),
-    stopping at each cached step. A step still needed by some other running step stays. A cache
-    that saves nothing is allowed.
+    stopping at each cached step. A writer that runs still needs the checks it waits for. A step
+    still needed by some other running step stays. A cache that saves nothing is allowed.
 
     Why: docs/design/loading-and-running.md#a-cache-skips-the-steps-behind-it
     """
@@ -237,6 +238,7 @@ def walk_around_cache(
         if step_id in cached_steps:
             continue
         pending.extend(ref.step for ref in spec.step(step_id).inputs.values() if ref.step in in_walk)
+        pending.extend(check for check in spec.checks_before(step_id) if check in in_walk)
 
     return tuple(step_id for step_id in order if step_id in needed)
 

@@ -23,7 +23,8 @@ because each check needs the one before it to have passed:
 2. **Duplicate step ids.** Without unique ids an edge cannot name its far end.
 3. **Unknown tools.** A tool's template says how a rule value is written into each field, and the
    port checks need a tool to ask. The lookup reads only a step's `tool` and `id`, which no rule
-   reference can reach.
+   reference can reach. Then `before_checks` on a step whose tool does not write, which needs the
+   tool's category.
 4. **Rule references** (`${rules.*}`). Settings cannot be read until they are resolved, and
    resolving finishes before anything validates them.
 5. **Lanes**, then **containers** (both ways a step can be mis-boxed; see below).
@@ -258,6 +259,42 @@ some steps, each of them reads at least one other unplaced step. Walking upstrea
 must come back to a step already seen; the steps from there on are the loop, and the refusal names
 just those, not everything that depends on it.
 
+## Writers wait for the checks
+
+**Decided.** A step of category `output` runs after every step of category `assert` that no writer
+feeds. `Pipeline.checks_before` answers which checks a writer waits for. The run order
+(`Pipeline.order`) and what `until` runs (`Pipeline.run_closure`, read by `walk_for` and by the
+cache walk) follow it. Nothing else does: the fingerprint, `ancestor_closure`, focus, `consumers`,
+dead-end detection and the drawing's edges still read only the wiring.
+
+**Why.** A check usually hangs off a side branch: it checks a join's `left_only` while the writer
+reads `joined`, or it checks a count made by a `group_by`. Nothing wires the check to the writer, so
+the order between them was file order. A writer written above its check published a table that the
+check, a moment later, said was wrong. `until=` a writer ran no check at all. The order is now
+the same whatever order the file is written in.
+
+**A check of what a writer wrote holds no writer back.** An `assert_rows` on `write_csv`'s `rows`,
+or on a `publish_tables` receipt, must run after that writer. If it held writers back too, it would
+have to run before the writer it checks.
+
+**Why these waits never make a loop.** Suppose they did. A loop that uses no wait is a loop in the
+wiring, which the loader already refuses. So the loop uses a wait, from some check to some writer.
+Follow the loop on from that writer until the next wait it uses, from a check `X`. Every step
+between the writer and `X` is real wiring, so a writer feeds `X`. But a check a writer feeds holds
+no writer back, so there is no wait from `X`. That is a contradiction. The test with two writers,
+each checked through the other's output, would refuse a loop if this rule were dropped.
+
+**Why the fingerprint ignores it.** A wait changes when a step runs, never what it reads or makes.
+Putting it into the fingerprint would make every saved cache stale and would mean nothing.
+
+**`before_checks: true`** is for a writer whose job is to show what a check found, such as a file of
+the rows a check is about to stop on. It gets no waits, so it runs where its wiring and the file put
+it. It is refused on a step that does not write, where it would do nothing.
+
+**Rejected.** Making the author wire each check to the writer it guards. A check has one input
+port, and in a long flow the author who adds a writer does not know every check that should hold it
+back. The safe order should be the one you get without asking.
+
 ## Planning a run before it starts
 
 `walk.py` works out, before any step runs, which steps to run, checks the frames handed in through
@@ -267,7 +304,8 @@ before the first step runs.
 ### `until` refuses an unknown or empty list
 
 What runs is the steps `until` names and every step that feeds them, in the order a whole run would
-run them. Both lists on the trace (asked for, and run) are the flow's run order filtered to a set of
+run them. A writer among them brings the checks it waits for, with what feeds them
+([Writers wait for the checks](#writers-wait-for-the-checks)). Both lists on the trace (asked for, and run) are the flow's run order filtered to a set of
 ids. So a step that runs sits where it sits in a whole run, a step reached two ways runs once, and the
 trace reads the same whatever order or kind of collection the caller wrote.
 
