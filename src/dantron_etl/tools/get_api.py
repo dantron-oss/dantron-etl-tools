@@ -35,6 +35,7 @@ from ..authoring import (
     ToolHelp,
     WorkedExample,
     check_output_column,
+    preview_landing_folder,
     require_columns,
     scratch_path,
     temporary_environment,
@@ -741,10 +742,12 @@ class GetApi:
                 "overwrite: true. Nothing landed holds a secret: no header, no token, no query value; an "
                 "answer that holds a secret value itself is refused, not saved. The folder is made if its "
                 "parent exists.",
-                "A preview runs get_api, as it runs every reader, and a step cannot tell a preview from a real "
-                "run, so a preview lands too. Name a folder per period, such as 'landed/${rules.period}', and "
-                "set overwrite: true while trying a flow out, or a later run is refused for the manifest the "
-                "preview left.",
+                "A preview runs get_api, as it runs every reader, but never lands in 'land_to'. The viewer's "
+                "preview, and the command's 'run' without --write, land the answers in the run's own folder "
+                "instead, under 'landed/<step id>', and the step's notes say so. The rows are the same. The "
+                "'land_to' folder, on this computer or in S3, is not made, written or replaced, whatever "
+                "'overwrite' says. A real run lands in 'land_to'. Name a folder per period, such as "
+                "'landed/${rules.period}'.",
                 "replay_from: <folder> reads the answers landed there instead of calling the web API: no "
                 "request is made and no credential or address variable is read. Each file is checked against "
                 "the SHA-256 in the manifest, and one that changed is refused, naming it. The rows are built "
@@ -861,7 +864,8 @@ class GetApi:
                 if auth.get(name) is not None:
                     from_environment(auth[name], f"auth.{name}")
         if config["land_to"] is not None:
-            refuse_landed_folder(_TOOL, config["land_to"], config["overwrite"], config)
+            folder, landing = _landing(config)
+            refuse_landed_folder(_TOOL, folder, landing["overwrite"], landing)
 
     def execute(self, inputs: Ports, config: Mapping[str, Any]) -> Ports:
         requests = _requests(inputs, config)
@@ -881,8 +885,11 @@ class GetApi:
             first = _first_address(config)
             reads, failures = _live_reads(client, first, requests, config)
         frame = _frame(client, reads, requests, first, config)
+        preview_note: str | None = None
         if config["land_to"] is not None:
-            _land(client, reads, requests, failures, config)
+            folder, landing = _landing(config)
+            _land(client, reads, requests, failures, folder, landing)
+            preview_note = _preview_note(config)
         failed = pl.DataFrame(
             [{"request": one.name, "url": one.source, "status": one.status, "error": one.error} for one in failures],
             schema=_FAILURES_SCHEMA,
@@ -895,6 +902,8 @@ class GetApi:
             if failures
             else []
         )
+        if preview_note is not None:
+            notes.append(preview_note)
         return Ports({_ROWS_PORT: frame, _FAILURES_PORT: failed}, files_read=[read.file for read in reads], notes=notes)
 
 
@@ -1564,10 +1573,40 @@ def _csv_rows(
     return stacked
 
 
+def _landing(config: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]]:
+    """The folder answers land in, and the settings the landing reads.
+
+    In a real run that is 'land_to' and the step's own settings. In a preview it is a folder of the
+    step's own inside the run the viewer saves, so a preview never changes 'land_to'. That folder is
+    new each preview, so it is made whatever 'make_folders' says, and nothing in it is replaced.
+    Why: docs/design/viewer.md#a-preview-lands-in-its-own-run
+    """
+    preview = preview_landing_folder()
+    if preview is None:
+        return config["land_to"], config
+    return str(preview), {**config, MAKE_FOLDERS: True, "overwrite": False}
+
+
+def _preview_note(config: Mapping[str, Any]) -> str | None:
+    """In a preview, the note saying where the answers were landed instead of 'land_to'. None in a real run."""
+    preview = preview_landing_folder()
+    if preview is None:
+        return None
+    return (
+        f"a preview: the answers were landed in this run's folder, under '{preview.parent.name}/{preview.name}', "
+        f"not in '{config['land_to']}', which a preview never changes"
+    )
+
+
 def _land(
-    client: Client, reads: Sequence[_Read], requests: Sequence[_Request], failures: Sequence[Failure], config: Mapping[str, Any]
+    client: Client,
+    reads: Sequence[_Read],
+    requests: Sequence[_Request],
+    failures: Sequence[Failure],
+    folder: str,
+    config: Mapping[str, Any],
 ) -> None:
-    """Land every answer read, once all of them have been turned into rows. A secret is never saved.
+    """Land every answer read in ``folder``, once all of them have been turned into rows. A secret is never saved.
 
     The manifest also lists each request that failed under on_error: record, with no file.
     """
@@ -1602,7 +1641,7 @@ def _land(
         [(request.name, request.body) for request in requests],
         {name: config[name] for name in OPTIONAL_SETTINGS},
     )
-    land(_TOOL, config["land_to"], answers, names, settings, config, failures, record_failures=config["on_error"] == _RECORD)
+    land(_TOOL, folder, answers, names, settings, config, failures, record_failures=config["on_error"] == _RECORD)
 
 
 # ---------------------------------------------------------------------------

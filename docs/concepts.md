@@ -150,6 +150,11 @@ and anything after them. Nothing is published. This is what `dantron-etl run <pi
 viewer's **Run preview** button do. A `show_message` step writes nothing, so a preview runs it too,
 and the command prints its lines once the run has finished.
 
+A preview never changes anything outside the run it saves. A reader that keeps what it read, such as
+`get_api` with `land_to`, keeps it in the run's own folder instead, under `landed/<step id>`. The
+`land_to` folder is not made, written or replaced, on this computer or in S3. The step's notes, and the
+run's page, say where the answers went. A real run lands in `land_to`.
+
 A **real run** runs every step, writers included. `dantron-etl run <pipeline> --write` first lists
 every file and table it will write, and asks you to type the pipeline's name. The viewer's
 **Real run…** asks the same. `--yes` skips the question, for scheduled jobs.

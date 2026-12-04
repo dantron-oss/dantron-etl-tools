@@ -27,6 +27,7 @@ from .contract import Tool, call_tool_code, input_ports_for
 from .errors import RunError, ToolError
 from .expr import moment_now, no_offset_refusal, run_date, run_moment, utc_instant, wall_time
 from .ports import FileRead, Ports
+from .preview_landing import running_step
 from .registry import REGISTRY, ToolRegistry
 from .spec import Pipeline, PortRef
 from .trace import CachedFrame, ColumnCheckError, FrameShape, Level, PipelineTrace, StepEvent, StepFailedError
@@ -285,8 +286,13 @@ def run_pipeline(
                 if folder is not None:
                     config = with_base_dir(call_tool_code(tool, "config_template", tool.config_template), config, folder)
                 # Every today() compiled while the step runs gives the run's date, and every
-                # run_started() and run_started_utc() the moment the run started.
-                with run_date(spec.as_of) if spec.as_of is not None else nullcontext(), run_moment(moment):
+                # run_started() and run_started_utc() the moment the run started. The step's id
+                # names the folder it lands in during a preview.
+                with (
+                    run_date(spec.as_of) if spec.as_of is not None else nullcontext(),
+                    run_moment(moment),
+                    running_step(step_id),
+                ):
                     result = run_tool(tool, Ports(input_frames), config)
             except ToolError as failure:
                 message = f"step {step_id!r} ({tool.name}) failed: {failure}"

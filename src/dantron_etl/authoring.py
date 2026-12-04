@@ -52,6 +52,7 @@ from .frame_checks import (
     sql_condition_for,
 )
 from .ports import FileRead, Ports
+from .preview_landing import preview_landing_folder
 from .registry import REGISTRY, ToolRegistry
 from .status import (
     STATUS_LEVELS,
@@ -129,6 +130,8 @@ __all__ = [
     "example_database",
     "scratch_path",
     "temporary_environment",
+    # where a step lands what it read during a preview
+    "preview_landing_folder",
     # registering, running and checking a tool
     "REGISTRY",
     "YAML_UNSAFE_VALUES",
