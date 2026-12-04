@@ -6,7 +6,7 @@ against a schema, as every tool compiles. Arguments written in the file (a patte
 places, a format) refuse a null on purpose and are not called here.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 import polars as pl
@@ -22,6 +22,7 @@ FRAME = pl.DataFrame(
         "n": [3],
         "x": [1.5],
         "d": [date(2026, 1, 31)],
+        "z": pl.Series([datetime(2026, 1, 31, 12)], dtype=pl.Datetime("us", "UTC")),
         "nothing": pl.Series([None], dtype=pl.Null),
     }
 )
@@ -44,6 +45,8 @@ CALLS: dict[str, list[str]] = {
     "month_start": ["[d]"],
     "parse_date": ["[t]", "'%d/%m/%Y'"],
     "format_date": ["[d]", "'%Y%m%d'"],
+    "from_epoch": ["[n]", "'ms'"],
+    "local_time": ["[z]", "'America/New_York'"],
     "abs": ["[x]"],
     "floor": ["[x]"],
     "ceil": ["[x]"],

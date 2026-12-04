@@ -9,6 +9,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 import polars as pl
@@ -28,6 +29,7 @@ from .arguments import (
     PlaceholderName,
     QuotedText,
     TextFormat,
+    TimeZone,
     Value,
     WholeNumber,
     date_parts,
@@ -70,7 +72,8 @@ class Function:
     least two. `repeats`, where set, makes the last `repeats` arguments a group that may be written
     again and again, at least once: fill()'s name and value. `result` is the family returned ("common": the
     family the arguments agree on). `result_dtype` is the exact type where known ("subject": the first
-    argument's; "common": worked out from all). `to_polars` builds the column from a polars expression
+    argument's; "common": worked out from all; a function: given the first argument's type, it gives
+    the answer's). `to_polars` builds the column from a polars expression
     per value argument and the Python value per literal argument. `typed` passes the first argument's
     dtype as `dtype=` (None without a schema): round() and format_number() need it, and every function
     that meets a typeless null (pl.Null) with it, to answer null instead of an engine error. `no_answer`
@@ -87,7 +90,9 @@ class Function:
     example: str
     variadic: bool = False
     optional: int = 0
-    result_dtype: pl.DataType | Literal["subject", "common"] | None = None
+    result_dtype: (
+        pl.DataType | Literal["subject", "common"] | Callable[[pl.DataType | None], pl.DataType | None] | None
+    ) = None
     typed: bool = False
     no_answer: NoAnswer | None = None
     #: How the value arguments meet each other, beyond sharing a family. "compared": tested for
@@ -350,6 +355,103 @@ def _past_nanoseconds(subject: pl.Expr, count: pl.Expr, unit: str, outside: pl.E
     offset = pl.concat_str([within.cast(pl.String), pl.lit(unit)], ignore_nulls=False)
     moved = subject.dt.cast_time_unit("us").dt.offset_by(offset).dt.epoch("us")
     return outside | ~moved.is_between(*_NANOSECOND_REACH)
+
+
+# from_epoch(): how many microseconds one of each unit is, and the moments it may give, which are
+# the years parse_date() reads: 1 January of the year 1 to the end of 9999, in UTC.
+_EPOCH_UNITS: Final[dict[str, int]] = {"s": 1_000_000, "ms": 1_000, "us": 1}
+_EPOCH: Final[datetime] = datetime(1970, 1, 1)
+_FIRST_MOMENT: Final[int] = (datetime(MIN_YEAR, 1, 1) - _EPOCH) // timedelta(microseconds=1)
+_LAST_MOMENT: Final[int] = (datetime(MAX_YEAR, 12, 31, 23, 59, 59, 999_999) - _EPOCH) // timedelta(microseconds=1)
+
+
+def _epoch_count(value: pl.Expr, unit: str) -> pl.Expr:
+    """The count as an Int64 where it lands in the years 1 to 9999, and null everywhere else.
+
+    Checked before it is multiplied, so no count is large enough to wrap round.
+    """
+    per = _EPOCH_UNITS[unit]
+    count = value.cast(pl.Int64, strict=False)  # a UInt64 too large for Int64 becomes null, and is outside
+    return pl.when(count.is_between(-(-_FIRST_MOMENT // per), _LAST_MOMENT // per)).then(count)
+
+
+def _from_epoch(value: pl.Expr, unit: str, *, dtype: pl.DataType | None = None) -> pl.Expr:
+    """A count of seconds, milliseconds or microseconds since 1970-01-01 UTC, as a moment in UTC.
+
+    A count outside the years 1 to 9999 gives null here, and the step stops on it (see _epoch_outside).
+    """
+    if dtype is not None and dtype != pl.Null and not dtype.is_integer():
+        raise Refusal(
+            f"from_epoch() reads a whole number, a count of seconds, milliseconds or microseconds since 1970, "
+            f"but its first argument holds {dtype}"
+        )
+    moment = _epoch_count(value, unit) * _EPOCH_UNITS[unit]
+    return moment.cast(pl.Datetime("us")).dt.replace_time_zone("UTC")
+
+
+def _epoch_outside(value: pl.Expr, unit: str, *, dtype: pl.DataType | None = None) -> pl.Expr:
+    return value.is_not_null() & _epoch_count(value, unit).is_null()
+
+
+def _local_time(
+    moment: pl.Expr, zone: str, written_in: str | None = None, *, dtype: pl.DataType | None = None
+) -> pl.Expr:
+    """The wall-clock time a moment shows in a zone, as a timestamp with no zone. Null stays null.
+
+    A moment with a zone is moved to `zone` and the zone is then dropped. A timestamp with no zone
+    is first read as written in `written_in`. Why the answer has no zone: a report shows a local
+    time, and a spreadsheet cell cannot hold a zone.
+    """
+    if dtype == pl.Null:
+        return moment.cast(pl.Datetime("us"))
+    if dtype is not None:
+        _check_moment(dtype, written_in)
+    if written_in is not None:
+        moment = _read_in_zone(moment, written_in)
+    return moment.dt.convert_time_zone(zone).dt.replace_time_zone(None)
+
+
+def _check_moment(dtype: pl.DataType, written_in: str | None) -> None:
+    """Refuse a first argument local_time() cannot read as a moment, by its type alone."""
+    if dtype == pl.Date:
+        raise Refusal(
+            "local_time() gives the time of day a moment shows on a clock, but its first argument holds Date, "
+            "and a date has no time of day. Give it a timestamp"
+        )
+    if not isinstance(dtype, pl.Datetime):
+        raise Refusal(f"local_time() reads a timestamp, but its first argument holds {dtype}")
+    if dtype.time_zone is not None and written_in is not None:
+        raise Refusal(
+            f"local_time() was told the times were written in {written_in!r}, but its first argument is a "
+            f"timestamp in time zone {dtype.time_zone!r}, which already says which moment each one is. Take "
+            f"out the third argument"
+        )
+    if dtype.time_zone is None and written_in is None:
+        raise Refusal(
+            "local_time() reads a moment, but its first argument is a timestamp with no time zone, so which "
+            "moment each time stands for is not known. Say the zone its times were written in as a third "
+            "argument, as in local_time([paid_at], 'America/New_York', 'UTC')"
+        )
+
+
+def _read_in_zone(moment: pl.Expr, zone: str) -> pl.Expr:
+    """Wall-clock times read as written in `zone`. A time the clocks skip, or show twice, gives null."""
+    return moment.dt.replace_time_zone(zone, ambiguous="null", non_existent="null")
+
+
+def _clock_change(
+    moment: pl.Expr, zone: str, written_in: str | None = None, *, dtype: pl.DataType | None = None
+) -> pl.Expr:
+    if written_in is None or dtype == pl.Null:
+        return pl.lit(False)
+    return moment.is_not_null() & _read_in_zone(moment, written_in).is_null()
+
+
+def _local_dtype(dtype: pl.DataType | None) -> pl.DataType | None:
+    """local_time()'s answer: a timestamp with no zone, in its moment's time unit."""
+    if isinstance(dtype, pl.Datetime):
+        return pl.Datetime(dtype.time_unit)
+    return pl.Datetime("us") if dtype == pl.Null else None
 
 
 def _months_between(start: pl.Expr, end: pl.Expr, counting: str) -> pl.Expr:
@@ -839,6 +941,70 @@ DEFINITIONS: Final[tuple[Function, ...]] = (
         typed=True,
         summary="A date or timestamp written as text in a stated format: '%B' gives November, '%b' Nov, '%Y%m%d' 20261130.",
         example="format_date([report_date], '%Y%m%d')",
+    ),
+    Function(
+        "from_epoch",
+        params=(
+            Value(
+                Family.NUMBER,
+                "reads a whole number of seconds, milliseconds or microseconds since 1970; read text holding "
+                "such a number as Int64 first with the cast_columns tool",
+                whole="reads a whole number of seconds, milliseconds or microseconds since 1970; round it and "
+                "convert it to Int64 first with the cast_columns tool",
+            ),
+            Choice(tuple(_EPOCH_UNITS)),
+        ),
+        result=Family.DATE,
+        result_dtype=pl.Datetime("us", "UTC"),
+        to_polars=_from_epoch,
+        typed=True,
+        summary="A count of seconds ('s'), milliseconds ('ms') or microseconds ('us') since 1970-01-01 UTC, as "
+        "a moment in UTC: from_epoch(1767225600000, 'ms') is 2026-01-01 00:00 UTC.",
+        example="from_epoch([created_ms], 'ms')",
+        no_answer=NoAnswer(
+            when=_epoch_outside,
+            problem=(
+                "reads {0} as a count of {1} since 1970 with from_epoch(), and on some rows it lands outside "
+                "the years 1 to 9999: {0} holds {found}"
+            ),
+            shows=0,
+            remedy=(
+                "The step stops rather than write a wrong moment. Check that {1} is the unit the counts are "
+                "in: a count of milliseconds read as seconds lands thousands of years away"
+            ),
+        ),
+    ),
+    Function(
+        "local_time",
+        params=(
+            Value(
+                Family.DATE,
+                "reads a timestamp; read text as a Datetime first with the cast_columns tool",
+            ),
+            TimeZone("the zone a report's clock reads"),
+            TimeZone("the zone a column's times were written in"),
+        ),
+        optional=1,
+        result=Family.DATE,
+        result_dtype=_local_dtype,
+        to_polars=_local_time,
+        typed=True,
+        summary="The wall-clock time a moment shows in a time zone, as a timestamp with no zone, clock changes "
+        "included; a third argument says the zone a timestamp with no zone was written in.",
+        example="local_time([paid_at], 'America/New_York')",
+        no_answer=NoAnswer(
+            when=_clock_change,
+            problem=(
+                "reads {0} as times written in {2} with local_time(), and on some rows {0} holds a time the "
+                "clocks in {2} skip, or show twice, when they change: {found}"
+            ),
+            shows=0,
+            remedy=(
+                "A skipped time never happened there, and a time shown twice could be either of two moments, "
+                "so the step stops rather than guess. Correct those times, or keep the moments in a column "
+                "that carries its time zone"
+            ),
+        ),
     ),
     Function(
         "abs",

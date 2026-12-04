@@ -14,6 +14,7 @@ from typing import Any, Final
 
 import polars as pl
 
+from .dates import zone_is_known
 from .errors import Refusal
 from .families import Family
 
@@ -305,6 +306,30 @@ class Namespace:
             ) from None
 
 
+@dataclass(frozen=True)
+class TimeZone:
+    """A time zone name, such as 'America/New_York': quoted text in the file, checked by the engine when it loads.
+
+    `role` says what the zone is for, so a refusal of a column in its place can say why it is written in the file.
+    """
+
+    role: str
+
+    def read(self, name: str, value: Any, position: str) -> str:
+        if not isinstance(value, str):
+            raise Refusal(
+                f"{name}() needs a time zone in quotes as its {position} argument, such as 'America/New_York': "
+                f"{self.role} is a decision written in the file, the same on every row"
+            )
+        # The engine reads empty text as no zone at all, so it is refused here by hand.
+        if not value or not zone_is_known(value):
+            raise Refusal(
+                f"{name}() was given the time zone {value!r} as its {position} argument, which is not one the "
+                f"engine knows; write an IANA name such as 'UTC' or 'America/New_York'"
+            )
+        return value
+
+
 #: A placeholder name: letters, digits and underscores, as written between braces in fill()'s text.
 PLACEHOLDER_NAME: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_]+")
 
@@ -323,4 +348,7 @@ class PlaceholderName:
         )
 
 
-Param = Value | WholeNumber | QuotedText | Characters | Pattern | Namespace | Choice | DateFormat | TextFormat | PlaceholderName
+Param = (
+    Value | WholeNumber | QuotedText | Characters | Pattern | Namespace | Choice | DateFormat | TextFormat
+    | PlaceholderName | TimeZone
+)
