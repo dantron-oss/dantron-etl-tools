@@ -24,8 +24,9 @@ from ..cli import COMMAND
 from ..chains.chain_file import read_chain_file, run_order
 from .assets import escape as _e
 from .assets import page, page_data
-from .chain_web import Field, action_for, action_sentence, fields
+from .chain_web import Field, action_for, action_sentence, fields, live_state
 from .environment import chain_needs, environment_panel
+from .live import RUNNING, STOPPED
 from .project import Project
 from .runs import latest, project_runs
 
@@ -52,10 +53,13 @@ def chain_page(
 ) -> str:
     """The page for one chain of ``project``: its graph, its form, its values, its hand-offs and its last run.
 
-    ``running`` says a run started from this page is going, so the page follows it as it loads.
+    ``running`` says a run started from this page is going, so the page follows it as it loads. A run
+    started anywhere else on this computer, such as from the command line, is followed too.
     ``from_file`` names the variables the project's env file set, called ``file_shown`` in the settings.
     """
     entry = project.chains[name]
+    live = live_state(project, name)
+    running = running or (live is not None and live["state"] == RUNNING)
     plan: ChainPlan | None = None
     refusal: str | None = None
     try:
@@ -68,16 +72,17 @@ def chain_page(
     title = plan.title if plan else entry.title
     return page(
         "chain",
-        scripts=("runbar", "chainrun", "pan"),
+        scripts=("runbar", "live", "chainrun", "pan"),
         title=_e(title),
         name=_e(name),
         path=_e(_shown(project, entry.path)),
         refusal=f'<pre class="message">{_e(refusal)}</pre>' if refusal else "",
-        graph=_graph(boxes, order, plan, last) if boxes else "",
+        graph=_graph(boxes, order, plan, last, live) if boxes else "",
         values=_values(plan),
         last=_last(project, last),
         handoffs=_handoffs(plan),
-        runner=_runner(project, name, running, environment_panel(chain_needs(project, name), from_file, file_shown)),
+        runner=_runner(project, name, running, environment_panel(chain_needs(project, name), from_file, file_shown))
+        + _live_box(name, live),
         pagedata=page_data({"chain": name, "pipelines": list(order)}),
     )
 
@@ -161,7 +166,13 @@ def _depths(boxes: Mapping[str, _Box], order: Sequence[str]) -> dict[str, int]:
     return depth
 
 
-def _graph(boxes: Mapping[str, _Box], order: Sequence[str], plan: ChainPlan | None, last: ChainRun | None) -> str:
+def _graph(
+    boxes: Mapping[str, _Box],
+    order: Sequence[str],
+    plan: ChainPlan | None,
+    last: ChainRun | None,
+    live: Mapping[str, Any] | None = None,
+) -> str:
     depth = _depths(boxes, order)
     rows: dict[int, int] = {}
     place: dict[str, tuple[int, int]] = {}
@@ -172,7 +183,10 @@ def _graph(boxes: Mapping[str, _Box], order: Sequence[str], plan: ChainPlan | No
     width = PAD * 2 + (max(depth.values()) * COL_W) + BOX_W
     height = PAD * 2 + (max(rows.values()) - 1) * ROW_H + BOX_H
     edges = [_edge(before, one, place, plan) for one in order for before in boxes[one].after]
-    nodes = [_node(boxes[one], place[one], last) for one in order]
+    # While a run goes, or when one stopped without saving, each box says what its pipeline is doing in it.
+    shown = live if live is not None and live["state"] in (RUNNING, STOPPED) else None
+    now = {str(one["pipeline"]): one for one in shown["members"]} if shown else {}
+    nodes = [_node(boxes[one], place[one], last, now.get(one)) for one in order]
     return (
         f'<svg class="chain-graph" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
         f'role="img" aria-label="The pipelines of this chain and the order they run in">'
@@ -208,7 +222,7 @@ def _short(text: str, most: int = 34) -> str:
     return text if len(text) <= most else "…" + text[-(most - 1) :]
 
 
-def _node(box: _Box, at: tuple[int, int], last: ChainRun | None) -> str:
+def _node(box: _Box, at: tuple[int, int], last: ChainRun | None, live: Mapping[str, Any] | None = None) -> str:
     x, y = at
     outcome, said = "never", "not run in a chain yet"
     if last is not None:
@@ -216,13 +230,47 @@ def _node(box: _Box, at: tuple[int, int], last: ChainRun | None) -> str:
         if result is not None:
             outcome = result.outcome.replace(" ", "-")
             said = result.outcome if result.outcome != "finished" else f"finished {_when(result.finished)}"
+    marked = ""
+    if live is not None:
+        marked = f" live-{str(live['state']).replace(' ', '-')}"
+        said = str(live["label"])
     return (
-        f'<a href="/{_e(box.name)}/" class="node {_e(outcome)}" data-pipeline="{_e(box.name)}" '
+        f'<a href="/{_e(box.name)}/" class="node {_e(outcome)}{_e(marked)}" data-pipeline="{_e(box.name)}" '
         f'data-outcome="{_e(outcome)}"><title>{_e(box.title)}: {_e(said)}</title>'
         f'<rect x="{x}" y="{y}" width="{BOX_W}" height="{BOX_H}" rx="8"/>'
         f'<text class="ntitle" x="{x + 12}" y="{y + 24}">{_e(_short(box.title, 26))}</text>'
         f'<text class="nname" x="{x + 12}" y="{y + 41}">{_e(_short(box.name, 30) if box.title != box.name else "")}</text>'
         f'<text class="nstate" x="{x + 12}" y="{y + 57}">{_e(said)}</text></a>'
+    )
+
+
+def _live_box(name: str, live: Mapping[str, Any] | None) -> str:
+    """What the chain's latest run is doing, or how it ended, and for each pipeline running now the step
+    it is on and each step that has ended, with its rows in and out. live.js keeps it up to date."""
+    if live is None:
+        return f'<section class="livechain" data-live-chain="{_e(name)}" hidden><p class="liveline"></p></section>'
+    parts = []
+    for member in live["members"]:
+        if member["state"] != RUNNING or not member["line"]:
+            continue
+        items = "".join(
+            f'<li class="live-{_e(one["state"])}" data-step="{_e(one["step"])}">{_e(one["step"])}'
+            f'{": " + _e(one["counts"]) if one["counts"] else ""}{" (running)" if one["state"] == RUNNING else ""}</li>'
+            for one in member["steps"]
+            if one["state"] != "waiting"
+        )
+        parts.append(
+            f'<div class="livemember" data-pipeline="{_e(member["pipeline"])}"><p>{_e(member["line"])}</p>'
+            f'<ol class="livesteps">{items}</ol></div>'
+        )
+    saved = (
+        f' Saved to <code class="livesaved">{_e(live["saved_to"])}</code>.'
+        if live["state"] != RUNNING and live["saved_to"]
+        else ""
+    )
+    return (
+        f'<section class="livechain" data-live-chain="{_e(name)}" data-state="{_e(live["state"])}">'
+        f'<p class="liveline">{_e(live["line"])}{saved}</p>{"".join(parts)}</section>'
     )
 
 

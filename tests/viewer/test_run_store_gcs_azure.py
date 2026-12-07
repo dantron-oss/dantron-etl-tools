@@ -40,6 +40,7 @@ from dantron_etl.errors import ConfigError
 from dantron_etl.preview import MANIFEST, PAGE_NAME
 from dantron_etl.storage import backend_for
 from dantron_etl.viewer import run_store
+from dantron_etl.viewer.live import LIVE_FOLDER
 from dantron_etl.viewer.project import ProjectError, load_project
 from dantron_etl.viewer.runs import RUN_FILE, UNSENT_SUFFIX, execute, open_run, project_runs
 from dantron_etl.viewer.server import start_run_server, start_server
@@ -123,7 +124,11 @@ class TestSaving:
         assert all(marker["files"][name] == len(cloud_store.got(folder + name)) for name in marker["files"])
         assert uploads.keys[-1] == folder + run_store.COMPLETE_FILE
         assert sum(key.endswith(run_store.COMPLETE_FILE) for key in uploads.keys) == 1
-        assert [path for path in project.runs_folder.rglob("*") if path.is_file()] == []
+        # The run's live progress stays beside the runs a while, for the viewer: names and counts, no copy of the run.
+        assert [
+            path for path in project.runs_folder.rglob("*")
+            if path.is_file() and LIVE_FOLDER not in path.relative_to(project.runs_folder).parts
+        ] == []
 
     def test_an_upload_without_complete_json_is_not_listed(self, project: Any, cloud_store: Any) -> None:
         first = preview(project)

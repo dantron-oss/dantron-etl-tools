@@ -90,7 +90,10 @@ run it.
 A chain that no action runs has a **Real run** button. Before anything runs, it lists every file
 each pipeline will write and asks you to type the chain's name. If a pipeline or a value changes
 between being shown and being confirmed, the run is refused and the new list is shown. While the
-chain runs, its progress appears on the page line by line.
+chain runs, its progress appears on the page line by line, and each pipeline's box shows whether it
+is waiting, running (with the step it is on), finished, failed or skipped. A pipeline's own page does
+the same for its steps: the step running now is outlined, and each finished step shows its rows in
+and out. A run started from a terminal shows too.
 
 ## The action: a script with its own checks
 

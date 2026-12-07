@@ -38,7 +38,9 @@ from ..runner import run_pipeline
 from ..spec import Pipeline
 from ..storage import is_remote
 from ..trace import PipelineTrace, StepEvent, StepFailedError
+from ..walk import walk_for
 from . import run_store
+from .live import FAILED, STOPPED, PipelineLive
 from .messages import SHOWS_ONLY, Message, messages
 from .project import LOCAL_WORK_FOLDER, SETTINGS_FILE, Project, PipelineEntry, ProjectError, load_entry, today_in
 from .project_settings import parse_focus
@@ -714,6 +716,7 @@ def execute(
     as_of: date | None = None,
     as_of_zone: str | None = None,
     run_started: datetime | None = None,
+    live_id: str | None = None,
 ) -> RunRecord:
     """Run one pipeline as a preview or for real, save the run, and return its record.
 
@@ -729,6 +732,9 @@ def execute(
 
     ``run_started`` is the moment run_started() gives: a chain hands each of its pipelines the moment
     the chain started. Left out, the run reads the clock once when it starts. It is saved either way.
+
+    While it runs, its live progress is kept in the ``.live`` folder of the project's runs folder, for
+    the viewer (live.py). ``live_id`` names that file; a chain names it so it can find each pipeline's file.
     """
     import yaml
 
@@ -790,20 +796,34 @@ def execute(
     # get_api with land_to, lands it here, and the save moves it into the run's own folder.
     # Why: docs/design/viewer.md#a-preview-lands-in-its-own-run
     staging = project.runs_folder / f".{entry.name}{_LANDING}{secrets.token_hex(6)}" if kind == "preview" else None
+    # Why: docs/design/viewer.md#live-progress
+    live = PipelineLive(project.runs_folder, entry.name, kind, walk_for(spec, until)[1], chain=chain, live_id=live_id)
+
+    def follow(event: StepEvent) -> None:
+        live(event)
+        if sink is not None:
+            sink(event)
+
     try:
         if staging is not None:
             _make_folder(staging)
         with preview_lands_in(staging / LANDED) if staging is not None else contextlib.nullcontext():
             try:
-                trace = run_pipeline(spec, until=until, sink=sink, base_dir=run_folder(project))
+                trace = run_pipeline(spec, until=until, sink=follow, base_dir=run_folder(project))
             except StepFailedError as failure:
-                return _save_trace(
+                record = _save_trace(
                     project, spec, trace=failure.trace, data=data, focus=entry.focus, failure=failure, staging=staging
                 )
-        return _save_trace(project, spec, trace=trace, data=data, focus=entry.focus, failure=None, staging=staging)
+            else:
+                record = _save_trace(project, spec, trace=trace, data=data, focus=entry.focus, failure=None, staging=staging)
+    except BaseException as error:
+        live.end(FAILED if isinstance(error, Exception) else STOPPED)
+        raise
     finally:
         if staging is not None:
             shutil.rmtree(staging, ignore_errors=True)
+    live.end(record.outcome, failed_step=record.failed_step, saved_to=record.saved_to)
+    return record
 
 
 def _save_trace(

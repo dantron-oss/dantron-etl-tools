@@ -507,7 +507,7 @@ def build(
         )
     return page(
         "walkthrough",
-        scripts=("files", "runbar", "walkthrough", "pan"),
+        scripts=("files", "live", "runbar", "walkthrough", "pan"),
         name=_e(spec.name),
         summary=_stats(spec, trace, run),
         canvas=canvas(spec, trace),

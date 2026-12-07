@@ -37,6 +37,7 @@ from dantron_etl.preview_landing import landed_folder_name, preview_lands_in, ru
 from dantron_etl.tools import _api_landing
 from dantron_etl.tools.get_api import GetApi
 from dantron_etl.viewer.project import load_entry, load_project
+from dantron_etl.viewer.live import LIVE_FOLDER
 from dantron_etl.viewer.runs import RUN_FILE, execute, writes, writes_digest
 
 NAME = "rates"
@@ -115,7 +116,9 @@ class TestAPreviewLandsInItsOwnRun:
 
     def test_no_hidden_folder_is_left_beside_the_runs(self, project: Any) -> None:
         execute(project, project.pipelines[NAME], "preview")
-        assert sorted(path.name for path in project.runs_folder.iterdir()) == [NAME]
+        # Beside the run, only the run's live progress file, kept for the viewer (live.py).
+        assert sorted(path.name for path in project.runs_folder.iterdir()) == sorted([NAME, LIVE_FOLDER])
+        assert [path.name.split(".")[0] for path in (project.runs_folder / LIVE_FOLDER).iterdir()] == ["pipeline"]
 
     def test_the_rows_are_the_rows_a_real_run_gives(self, project: Any) -> None:
         previewed = execute(project, project.pipelines[NAME], "preview")

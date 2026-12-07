@@ -43,6 +43,7 @@ from .env_file import EnvFileRead
 from .environment import Needed, environment_panel, pipeline_needs
 from .files import FileRefused, NamedFile, facts, named_file, named_files, preview
 from .focus_rows import focus_match
+from .live import RUNNING, pipeline_view, read_live
 from .project import ROWS_NOT_SAVED, PipelineEntry, Project, ProjectError, load_entry, load_project, pipeline_rules
 from .reveal import Opened, Target, has_file_manager, open_location, this_machine
 from .runs import (
@@ -281,6 +282,39 @@ def _run_in_background(state: _State, project: Project, entry: PipelineEntry, ki
             state.update(name, state="failed", message=f"the viewer could not finish the run: {error}")
 
     threading.Thread(target=work, name=f"etl-run-{name}", daemon=True).start()
+
+
+def _pipeline_progress(state: _State, project: Project, entry: PipelineEntry) -> dict[str, Any]:
+    """A pipeline's run as the page polls it: the viewer's own run, and under ``live`` what its latest
+    run is doing, wherever that run was started (live.py).
+
+    A run started elsewhere, such as from the command line, counts as running here while its live file
+    says it is, so the page follows it, and when it ends the page is told how.
+    """
+    found = state.snapshot(entry.name, entry.steps)
+    data = read_live(project.runs_folder, "pipeline", entry.name)
+    view = pipeline_view(data, project.runs_folder)
+    if view is not None and found["state"] == "running" and view["state"] != RUNNING:
+        view = None  # the viewer's own run has not written its file yet: an earlier run's is not this one
+    found["live"] = view
+    if data is None or view is None or found["state"] == "running":
+        return found
+    if view["state"] == RUNNING or found["state"] == "idle":
+        events = [
+            {
+                "step": one["step"],
+                "tool": one.get("tool"),
+                "level": "error" if one.get("state") == "failed" else "info",
+                "rows_out": sum((one.get("rows_out") or {}).values()),
+                "ms": one.get("ms"),
+            }
+            for one in data.get("steps") or ()
+        ]
+        found.update(
+            state=view["state"], kind=view["kind"], total=view["total"], events=events,
+            failed_step=view["failed_step"], message=None,
+        )
+    return found
 
 
 def _preview_total(project: Project, entry: PipelineEntry) -> int:
@@ -667,8 +701,37 @@ def _has_page_or_kept(good: RunRecord | None, failed: RunRecord | None, project:
     return fetch(PAGE_NAME) if fetch is not None else (only.directory / PAGE_NAME).is_file()
 
 
-def _runbar(name: str, running: bool, kept: RunRecord | None = None, stored: str = "", environment: str = "") -> str:
-    """The run buttons and the progress line, with a link to the last good run when it was kept.
+def _live_box(name: str, view: Mapping[str, Any] | None) -> str:
+    """Where a pipeline's live progress shows: what its latest run is doing or how it ended, each step
+    that has ended with its rows in and out, and a link to the saved run. live.js keeps it up to date."""
+    if view is None:
+        return f'<div class="live" data-live="{_e(name)}" hidden><p class="liveline"></p><ol class="livesteps"></ol></div>'
+    items = "".join(
+        f'<li class="live-{_e(one["state"])}" data-step="{_e(one["step"])}">{_e(one["step"])}'
+        f'{": " + _e(one["counts"]) if one["counts"] else ""}{" (running)" if one["state"] == RUNNING else ""}</li>'
+        for one in view["steps"]
+        if one["state"] != "waiting"
+    )
+    ended = view["state"] != RUNNING
+    link = f' <a class="liveopen" href="{_e(view["open"])}">Open the saved run</a>' if ended and view["open"] else ""
+    command = f' <code class="livecmd">{_e(view["view_command"])}</code>' if ended and view["view_command"] else ""
+    failed = f' data-failed-step="{_e(view["failed_step"])}"' if view["failed_step"] else ""
+    return (
+        f'<div class="live" data-live="{_e(name)}" data-state="{_e(view["state"])}"{failed}>'
+        f'<p class="liveline">{_e(view["line"])}{link}{command}</p><ol class="livesteps">{items}</ol></div>'
+    )
+
+
+def _runbar(
+    name: str,
+    running: bool,
+    kept: RunRecord | None = None,
+    stored: str = "",
+    environment: str = "",
+    live: Mapping[str, Any] | None = None,
+) -> str:
+    """The run buttons and the progress line, with a link to the last good run when it was kept, and the
+    live progress of the latest run.
 
     ``environment`` is the list of variables the steps read, each set or not, shown under the buttons.
     """
@@ -683,7 +746,7 @@ def _runbar(name: str, running: bool, kept: RunRecord | None = None, stored: str
         f'<button type="button" class="real" data-run="real" data-pipeline="{_e(name)}">Real run&hellip;</button>'
         f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f"{_progress_line(name, running, f'/{name}/')}"
-        f'<ol class="steps" data-steps="{_e(name)}"></ol>{environment}{kept_line}{stored}</div>'
+        f'<ol class="steps" data-steps="{_e(name)}"></ol>{environment}{kept_line}{stored}{_live_box(name, live)}</div>'
     )
 
 
@@ -694,6 +757,7 @@ def _pipeline_page(
     running: bool,
     kept: RunRecord | None = None,
     environment: str = "",
+    live: Mapping[str, Any] | None = None,
 ) -> str:
     """The page for a pipeline with no run page to show: never run, refused, or saved without one."""
     if record is None:
@@ -716,12 +780,12 @@ def _pipeline_page(
     data = {"pipeline": entry.name, "title": entry.title, "last": last}
     return page(
         "pipeline",
-        scripts=("files", "runbar"),
+        scripts=("files", "live", "runbar"),
         name=_e(entry.name),
         title=_e(entry.title),
         happened=_e(happened),
         messages=messages,
-        runbar=_runbar(entry.name, running, kept, environment=environment),
+        runbar=_runbar(entry.name, running, kept, environment=environment, live=live),
         pagedata=page_data(data),
     )
 
@@ -860,7 +924,7 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 self._json(200, _plan(project, entry, state.opens))
                 return
             if rest == ["api", "progress"]:
-                self._json(200, state.snapshot(name, entry.steps))
+                self._json(200, _pipeline_progress(state, project, entry))
                 return
             if len(rest) == 2 and rest[0] == "api" and rest[1] in FILE_APIS:
                 self._require_token()
@@ -911,7 +975,7 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
             elif rest == ["api", "progress"]:
                 self._require_token()
                 try:
-                    self._json(200, progress(state, name, _one(query, "since")))
+                    self._json(200, progress(state, name, _one(query, "since"), project))
                 except ChainRefused as refusal:
                     raise _Refused(refusal.status, str(refusal), **refusal.extra) from refusal
             else:
@@ -928,13 +992,14 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
             """A run's saved page with the run bar in it, or the pipeline's page when there is none to show."""
             if record is None and slot is not None:
                 raise _Refused(404, f"pipeline '{entry.name}' has no {slot} run saved")
-            running = state.running(entry.name)
+            live = _pipeline_progress(state, project, entry)["live"]
+            running = state.running(entry.name) or (live is not None and live["state"] == RUNNING)
             saved = _saved_page(record, run_files(record, project.runs_storage)) if record is not None else None
             environment = state.environment(pipeline_needs(entry))
             if saved is None:
-                self._html(_served(_pipeline_page(project, entry, record, running, kept, environment), state.token))
+                self._html(_served(_pipeline_page(project, entry, record, running, kept, environment, live), state.token))
                 return
-            runbar = _runbar(entry.name, running, kept, _stored_line(record), environment)
+            runbar = _runbar(entry.name, running, kept, _stored_line(record), environment, live)
             self._html(_served(saved, state.token, runbar))
 
         def _file_api(self, what: str, project: Project, entry: PipelineEntry, query: Mapping[str, list[str]]) -> None:

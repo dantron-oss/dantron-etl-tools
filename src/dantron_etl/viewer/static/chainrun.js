@@ -3,8 +3,9 @@
 // The server draws the form, one field per parameter, and the buttons. This wires them. Only the
 // values changed from the chain file's defaults are sent, so an untouched form asks for the plan
 // the command shows with no --set. A real run first lists every write of every pipeline and asks
-// for the chain's name to be typed. While it runs, each line the run reports is added below. When
-// it ends the page is loaded again, so the graph and the last run show it.
+// for the chain's name to be typed. While it runs, each line the run reports is added below, and
+// live.js colours the graph by what each pipeline is doing. A run started from the command line is
+// followed the same way. When it ends the page is loaded again, so the graph and the last run show it.
 //
 // Text from the data only ever goes in through textContent.
 (() => {
@@ -207,6 +208,9 @@
       }
       for (const line of now.lines) lines.append(el('li', line));
       since = now.next;
+      // live.js colours each pipeline on the graph and shows the step each running one is on.
+      if (window.etlLive) window.etlLive.chain(chain, now.live);
+      if (now.state === 'running' && now.live && now.live.state === 'running') stateLine.textContent = now.live.line;
       if (now.state === 'idle') { stateLine.textContent = ''; busy(false); return; }
       // A refused run saved nothing, so loading the page again would only lose the reason.
       if (now.state === 'refused') {
