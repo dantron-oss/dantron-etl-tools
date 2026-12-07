@@ -77,6 +77,11 @@ Secret(value="postgresql://...").save("target-db")
 Prefect sets the variables when a flow run starts. A value is never written into either file, even
 when the variable is set where you ran the command.
 
+The project's env file (`env_file: .env` in `etl-project.yaml`) is not read by the flow. Only the
+`dantron-etl` command reads it, on your own computer; the flow calls the Python API, which uses the
+environment Prefect gives it. The env file is kept out of git, so a clone on a worker does not have it
+anyway: give each variable a Secret block as above.
+
 ### Opening a run in the viewer
 
 Every run is saved where the project's `runs_folder` says, as when you run it yourself. Copy the

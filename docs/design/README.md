@@ -45,6 +45,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 
 - [One module for every table tool](database.md#one-module-for-every-table-tool)
 - [Credentials come from the environment](database.md#credentials-come-from-the-environment)
+- [The env file](database.md#the-env-file)
 - [A connection built from parts](database.md#a-connection-built-from-parts)
 - [A read-only connection is checked, not made](database.md#a-read-only-connection-is-checked-not-made)
 - [A plain name is the only guard](database.md#a-plain-name-is-the-only-guard)

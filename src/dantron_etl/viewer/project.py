@@ -86,7 +86,11 @@ ROWS_NOT_SAVED = (
     "Its steps, row counts and columns are."
 )
 TIME_ZONE = "time_zone"
-_TOP_KEYS = ("pipeline_folders", "chain_folders", "runs_folder", RUNS_STORAGE, SAVE_ROWS, TIME_ZONE, "pipelines", "actions")
+#: The file of environment variables the command reads when it starts. See env_file.py.
+ENV_FILE = "env_file"
+_TOP_KEYS = (
+    "pipeline_folders", "chain_folders", "runs_folder", RUNS_STORAGE, SAVE_ROWS, TIME_ZONE, ENV_FILE, "pipelines", "actions"
+)
 _ENTRY_KEYS = ("rules", "rules_file", "rules_loader", "focus", SAVE_ROWS)
 _RULES_KEYS = ("rules", "rules_file", "rules_loader")
 _OLD_KEYS = ("rules", "focus")
@@ -149,6 +153,11 @@ class Project:
     runs_store: str | None = None
     #: The settings that storage signs in with, such as {'aws_profile': 'reporting'}. Never a key.
     runs_storage: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
+    #: The env file the command reads when it starts, or None when the settings name none. Loading a
+    #: project never reads it: only the command does.
+    env_file: Path | None = None
+    #: The env file as the settings write it, such as '.env'.
+    env_file_shown: str | None = None
 
 
 def find_project(start: Path | str) -> Project:
@@ -175,6 +184,7 @@ def load_project(root: Path) -> Project:
     storage = _runs_storage(settings.get(RUNS_STORAGE), store, settings_path)
     save_rows = _save_rows(settings.get(SAVE_ROWS, True), f"'{SAVE_ROWS}' in {settings_path}")
     time_zone = _time_zone(settings.get(TIME_ZONE), settings_path)
+    env_file = _env_file(settings.get(ENV_FILE), root, settings_path)
     configured = _configured_pipelines(settings, settings_path)
 
     problems: list[str] = []
@@ -205,7 +215,24 @@ def load_project(root: Path) -> Project:
         actions=MappingProxyType(actions),
         runs_store=store,
         runs_storage=MappingProxyType(storage),
+        env_file=env_file,
+        env_file_shown=settings[ENV_FILE] if env_file is not None else None,
     )
+
+
+def _env_file(value: Any, root: Path, path: Path | None) -> Path | None:
+    """Where the env file is: a path from the project folder, or a full path. None when none is named.
+
+    The file is not looked at here. Only the command reads it, and refuses it there when it is missing.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ProjectError(
+            f"'{ENV_FILE}' in {path} is {value!r}. Write the path of the file of environment variables, from the "
+            f"project folder or in full, for example '{ENV_FILE}: .env'."
+        )
+    return root / value
 
 
 def _time_zone(value: Any, path: Path | None) -> str | None:

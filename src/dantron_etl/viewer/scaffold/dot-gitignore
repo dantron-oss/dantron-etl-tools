@@ -1,2 +1,5 @@
 # Saved runs. The viewer writes these and can write them again at any time.
 output_files/
+
+# The env file of environment variables, such as database addresses. It holds passwords: never commit it.
+.env

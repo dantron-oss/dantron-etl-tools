@@ -40,6 +40,10 @@ DOT_PREFIX = "dot-"
 WINDOWS_LAUNCHER = "Open ETL viewer.cmd"
 MAC_LAUNCHER = "Open ETL viewer.command"
 GITIGNORE = ".gitignore"
+#: The env file init names in the settings it writes, when the file is there.
+ENV_FILE_NAME = ".env"
+#: The line of the settings template that names it, left a comment when there is no such file.
+ENV_FILE_COMMENT = f"# env_file: {ENV_FILE_NAME}"
 # The names make looks for, in the order it looks.
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
 # What ``init`` copies from the scaffold as it is, by where it is written.
@@ -62,6 +66,10 @@ class InitReport:
     skipped: list[Path] = field(default_factory=list)
     # The pipeline folders the settings name that do not exist yet.
     missing_pipeline_folders: list[Path] = field(default_factory=list)
+    # What a .gitignore was made to leave out, in words: 'the runs folder', '.env'.
+    ignored: list[str] = field(default_factory=list)
+    # An env file that is there and that the settings, left alone, do not name: the command will not read it.
+    unnamed_env_files: list[Path] = field(default_factory=list)
 
 
 def write_project(folder: Path | str) -> list[Path]:
@@ -96,13 +104,21 @@ def init_project(folder: Path | str) -> InitReport:
     if not folder.is_dir():
         raise ProjectError(f"{folder} is a file. Name the folder that holds your project.")
     report = InitReport(folder=folder)
-    pipeline_folders, runs_folder = _settings_folders(folder / SETTINGS_FILE)
+    pipeline_folders, runs_folder, env_file = _settings_folders(folder / SETTINGS_FILE)
+    env_there = (folder / ENV_FILE_NAME).is_file()
 
     settings = folder / SETTINGS_FILE
     if _there(settings):
         report.skipped.append(settings)
+        if env_file is None and env_there:
+            report.unnamed_env_files.append(folder / ENV_FILE_NAME)
     else:
-        _write(settings, (resources.files(__package__) / INIT_TEMPLATES / SETTINGS_FILE).read_text(encoding="utf-8"))
+        text = (resources.files(__package__) / INIT_TEMPLATES / SETTINGS_FILE).read_text(encoding="utf-8")
+        if env_there:
+            # The file is there: name it, so the command reads it.
+            text = text.replace(f"\n{ENV_FILE_COMMENT}\n", f"\nenv_file: {ENV_FILE_NAME}\n", 1)
+            env_file = ENV_FILE_NAME
+        _write(settings, text)
         report.written.append(settings)
 
     scaffold = dict(_templates(resources.files(__package__) / TEMPLATES, ()))
@@ -115,7 +131,9 @@ def init_project(folder: Path | str) -> InitReport:
             report.written.append(target)
 
     _add_viewer_target(folder, scaffold[("Makefile",)], report)
-    _ignore_runs(folder, runs_folder, scaffold[(GITIGNORE,)], report)
+    # The env file the settings name, or a .env that is there even when they name none: it holds passwords.
+    to_ignore = env_file if env_file is not None else ENV_FILE_NAME if env_there else None
+    _keep_out_of_git(folder, runs_folder, to_ignore, scaffold[(GITIGNORE,)], report)
     report.missing_pipeline_folders.extend(folder / name for name in pipeline_folders if not (folder / name).is_dir())
     return report
 
@@ -159,8 +177,11 @@ def _has_viewer_target(text: str) -> bool:
     return any("viewer" in match["targets"].split() for match in _RULE.finditer(text))
 
 
-def _ignore_runs(folder: Path, runs_folder: str, template: Traversable, report: InitReport) -> None:
-    """Make sure ``.gitignore`` keeps saved runs out of git: they are copies of the data."""
+def _keep_out_of_git(
+    folder: Path, runs_folder: str, env_file: str | None, template: Traversable, report: InitReport
+) -> None:
+    """Make sure ``.gitignore`` keeps saved runs out of git, as they are copies of the data, and the env
+    file, as it holds passwords. ``env_file`` is the env file to keep out, or None for none."""
     path = folder / GITIGNORE
     existed = _there(path)
     if existed and not path.is_file():
@@ -170,18 +191,22 @@ def _ignore_runs(folder: Path, runs_folder: str, template: Traversable, report: 
     if not existed:
         _write(path, template.read_text(encoding="utf-8"))
         report.written.append(path)
-    relative = _inside(folder, runs_folder)
-    if relative is None or _ignored(folder, path, relative):
-        if existed:
-            report.skipped.append(path)
-        return
-    text = path.read_bytes().decode("utf-8", errors="replace")
-    lead = "" if not text or text.endswith("\n") else "\n"
-    pattern = "/" + re.sub(r"([\\*?\[])", r"\\\1", relative.as_posix()) + "/"
-    note = f"# Saved runs are copies of the data: never commit them. Added by {COMMAND} init.\n"
-    _append(path, f"{lead}\n{note}{pattern}\n")
+    wanted = [(_inside(folder, runs_folder), True, "the runs folder", "Saved runs are copies of the data: never commit them")]
+    if env_file is not None:
+        wanted.append((_inside(folder, env_file), False, env_file, "The env file holds passwords: never commit it"))
+    added = False
+    for relative, is_folder, said, why in wanted:
+        if relative is None or _ignored(folder, path, relative, is_folder):
+            continue
+        text = path.read_bytes().decode("utf-8", errors="replace")
+        lead = "" if not text or text.endswith("\n") else "\n"
+        pattern = "/" + re.sub(r"([\\*?\[])", r"\\\1", relative.as_posix()) + ("/" if is_folder else "")
+        note = f"# {why}. Added by {COMMAND} init.\n"
+        _append(path, f"{lead}\n{note}{pattern}\n")
+        report.ignored.append(said)
+        added = True
     if existed:
-        report.added.append(path)
+        (report.added if added else report.skipped).append(path)
 
 
 def _inside(folder: Path, runs_folder: str) -> PurePosixPath | None:
@@ -193,15 +218,15 @@ def _inside(folder: Path, runs_folder: str) -> PurePosixPath | None:
     return PurePosixPath(runs.relative_to(root).as_posix())
 
 
-def _ignored(folder: Path, gitignore: Path, relative: PurePosixPath) -> bool:
-    """Whether git ignores the runs folder: asked of git in a git checkout, else read from the file."""
-    asked = _git_ignores(folder, relative)
+def _ignored(folder: Path, gitignore: Path, relative: PurePosixPath, is_folder: bool = True) -> bool:
+    """Whether git ignores a folder or a file: asked of git in a git checkout, else read from the file."""
+    asked = _git_ignores(folder, relative, is_folder)
     if asked is not None:
         return asked
     return _listed(gitignore.read_bytes().decode("utf-8", errors="replace"), relative)
 
 
-def _git_ignores(folder: Path, relative: PurePosixPath) -> bool | None:
+def _git_ignores(folder: Path, relative: PurePosixPath, is_folder: bool = True) -> bool | None:
     """git's answer, from the repo's own ignore files only, or None when git cannot be asked here."""
     git = shutil.which("git")
     if git is None:
@@ -214,7 +239,10 @@ def _git_ignores(folder: Path, relative: PurePosixPath) -> bool | None:
             return None
         # A person's own global ignore file does not protect anyone else's clone, so it is left out.
         asked = subprocess.run(
-            [git, "-c", f"core.excludesFile={os.devnull}", "check-ignore", "-q", "--no-index", f"{relative}/"],
+            [
+                git, "-c", f"core.excludesFile={os.devnull}", "check-ignore", "-q", "--no-index",
+                f"{relative}/" if is_folder else str(relative),
+            ],
             cwd=folder,
             capture_output=True,
             timeout=30,
@@ -225,7 +253,7 @@ def _git_ignores(folder: Path, relative: PurePosixPath) -> bool | None:
 
 
 def _listed(text: str, relative: PurePosixPath) -> bool:
-    """Whether a line of a .gitignore names the runs folder or a folder above it. A plain reading."""
+    """Whether a line of a .gitignore names the folder or file, or a folder above it. A plain reading."""
     parts = relative.parts
     prefixes = {"/".join(parts[: count + 1]) for count in range(len(parts))}
     for raw in text.splitlines():
@@ -240,8 +268,8 @@ def _listed(text: str, relative: PurePosixPath) -> bool:
     return False
 
 
-def _settings_folders(path: Path) -> tuple[tuple[str, ...], str]:
-    """The pipeline folders and the runs folder a settings file names, or the defaults.
+def _settings_folders(path: Path) -> tuple[tuple[str, ...], str, str | None]:
+    """The pipeline folders, the runs folder and the env file a settings file names, or the defaults.
 
     A settings file that is missing or cannot be read gives the defaults: init never fails on it.
     """
@@ -267,7 +295,10 @@ def _settings_folders(path: Path) -> tuple[tuple[str, ...], str]:
         folders = [folders]
     if not isinstance(folders, list) or not folders or not all(isinstance(item, str) and item for item in folders):
         folders = list(DEFAULT_PIPELINE_FOLDERS)
-    return tuple(folders), runs
+    env_file = document.get("env_file")
+    if not isinstance(env_file, str) or not env_file.strip():
+        env_file = None
+    return tuple(folders), runs, env_file
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,11 @@ runs_folder: output_files/runs
 # set under one pipeline below.
 # save_rows: true
 
+# A file of environment variables, such as a database address, one NAME=value per line. The
+# @@command@@ command reads it when it starts, so the viewer and every run see them. A variable
+# already set in the environment wins. The file holds passwords: keep it out of git.
+# env_file: .env
+
 # Settings for each pipeline, under its name. For example, for pipelines/weekly_report.yaml:
 # pipelines:
 #   weekly_report:

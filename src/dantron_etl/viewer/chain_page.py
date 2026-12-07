@@ -14,7 +14,7 @@ Why: docs/design/chains.md#the-chains-page-draws-the-chain-and-runs-it
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,6 +25,7 @@ from ..chains.chain_file import read_chain_file, run_order
 from .assets import escape as _e
 from .assets import page, page_data
 from .chain_web import Field, action_for, action_sentence, fields
+from .environment import chain_needs, environment_panel
 from .project import Project
 from .runs import latest, project_runs
 
@@ -42,10 +43,17 @@ class _Box:
     after: tuple[str, ...]
 
 
-def chain_page(project: Project, name: str, running: bool = False) -> str:
+def chain_page(
+    project: Project,
+    name: str,
+    running: bool = False,
+    from_file: Collection[str] = (),
+    file_shown: str | None = None,
+) -> str:
     """The page for one chain of ``project``: its graph, its form, its values, its hand-offs and its last run.
 
     ``running`` says a run started from this page is going, so the page follows it as it loads.
+    ``from_file`` names the variables the project's env file set, called ``file_shown`` in the settings.
     """
     entry = project.chains[name]
     plan: ChainPlan | None = None
@@ -69,13 +77,13 @@ def chain_page(project: Project, name: str, running: bool = False) -> str:
         values=_values(plan),
         last=_last(project, last),
         handoffs=_handoffs(plan),
-        runner=_runner(project, name, running),
+        runner=_runner(project, name, running, environment_panel(chain_needs(project, name), from_file, file_shown)),
         pagedata=page_data({"chain": name, "pipelines": list(order)}),
     )
 
 
-def _runner(project: Project, name: str, running: bool) -> str:
-    """The form, the Check and Real run buttons, the place their answers go, and the terminal hint.
+def _runner(project: Project, name: str, running: bool, environment: str = "") -> str:
+    """The form, the Check and Real run buttons, the variables its pipelines read, where answers go, and the hint.
 
     A chain an action names keeps its form and Check, and says to start it from the action.
     """
@@ -101,7 +109,7 @@ def _runner(project: Project, name: str, running: bool) -> str:
     return (
         f'<section class="chainrun" data-chain="{_e(name)}" data-running="{1 if running else 0}">'
         '<h2>Check or run</h2><p class="hint">Check shows what a run with these values would do, and runs '
-        f"nothing.</p>{form}{buttons}"
+        f"nothing.</p>{form}{buttons}{environment}"
         '<div class="plan" aria-live="polite"></div><p class="state" aria-live="polite"></p>'
         f'<ol class="lines"></ol></section>{hint}'
     )

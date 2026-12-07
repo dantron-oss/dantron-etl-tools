@@ -31,6 +31,7 @@ from .paths import ProjectRootNotFound
 
 if TYPE_CHECKING:  # types only: each command imports what it needs when it runs
     from .chains import ChainPlan, ChainRun
+    from .viewer.env_file import EnvFileRead
     from .repair_pivots import Diagnosis
     from .trace import StepEvent
     from .viewer.project import PipelineEntry, Project
@@ -113,6 +114,7 @@ def _parser() -> argparse.ArgumentParser:
     view.add_argument(
         "--run", metavar="FOLDER_OR_ADDRESS", help="open this one saved run: its folder, or its address in storage"
     )
+    _env_file_option(view)
     view.set_defaults(action=_view)
 
     run = command(
@@ -145,6 +147,7 @@ def _parser() -> argparse.ArgumentParser:
         "--as-of", dest="as_of", type=_a_date, metavar="YYYY-MM-DD",
         help="the date today() gives, to repeat a past run; left out, today in the project's time_zone",
     )
+    _env_file_option(run)
     run.set_defaults(action=_run)
 
     chain = command(
@@ -164,6 +167,7 @@ def _parser() -> argparse.ArgumentParser:
         help="a parameter of the chain, handed to every pipeline that uses ${rules.NAME}",
     )
     suggest.add_argument("--print", action="store_true", help="print the file instead of writing it")
+    _env_file_option(suggest)
     suggest.set_defaults(action=_suggest)
     chain.set_defaults(action=lambda arguments: _refuse(f"Say what to do: {COMMAND} chain suggest NAME"))
 
@@ -185,6 +189,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     prefect.add_argument("--repository", metavar="GIT_URL", help="the git address the flow's code is cloned from")
     prefect.add_argument("--overwrite", action="store_true", help="replace NAME_flow.py and prefect.yaml if they are there")
+    _env_file_option(prefect)
     prefect.set_defaults(action=_prefect)
 
     check = command(
@@ -209,6 +214,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="a YAML file of rule values, for a file that is not one of this project's pipelines",
     )
+    _env_file_option(check)
     check.set_defaults(action=_check)
 
     tools = command(
@@ -309,13 +315,37 @@ def _parser() -> argparse.ArgumentParser:
         "init",
         "Add the viewer's settings and launchers to a repo you already have.",
         "Writes etl-project.yaml, the launchers and the VS Code task when they are missing, adds a\n"
-        "'viewer' target to the Makefile, and makes .gitignore leave out saved runs. It never\n"
+        "'viewer' target to the Makefile, and makes .gitignore leave out saved runs and a .env beside it.\n"
+        "With a .env there, the etl-project.yaml it writes names it as env_file. It never\n"
         "overwrites a file, so running it again changes nothing.",
         f"{COMMAND} init",
     )
     init.add_argument("folder", nargs="?", default=".", help="the repo's folder (default: the folder you are in)")
     init.set_defaults(action=_init)
     return parser
+
+
+def _env_file_option(sub: argparse.ArgumentParser) -> None:
+    """Add --no-env-file: the command then leaves the project's env_file unread."""
+    sub.add_argument(
+        "--no-env-file",
+        dest="no_env_file",
+        action="store_true",
+        help="do not read the env file etl-project.yaml names: the environment is already set, as in CI",
+    )
+
+
+def _read_env_file(project: Project, arguments: argparse.Namespace) -> EnvFileRead | None:
+    """Put the variables of the project's env file into this process's environment, unless --no-env-file.
+
+    A variable already set keeps its value. Raises ProjectError for a missing file, a file git
+    tracks, or a line that is not NAME=value, before anything runs. Only names come back, never a value.
+    """
+    if getattr(arguments, "no_env_file", False):
+        return None
+    from .viewer.env_file import apply_env_file
+
+    return apply_env_file(project.env_file, project.env_file_shown or "")
 
 
 def _refuse(message: object) -> int:
@@ -340,9 +370,14 @@ def _view(arguments: argparse.Namespace) -> int:
         return _view_run(arguments)
     try:
         project = find_project(Path.cwd())
+        from_file = _read_env_file(project, arguments)
     except (ProjectRootNotFound, ProjectError) as error:
         return _refuse(error)
     os.chdir(project.root)
+    if from_file is not None:
+        print(f"From {from_file.shown}: {', '.join(from_file.from_file) or 'no variables'}.")
+        if from_file.kept:
+            print(f"Already set, so the value in {from_file.shown} is not used: {', '.join(from_file.kept)}.")
     host = arguments.host
     if host not in LOOPBACK:
         print(
@@ -364,7 +399,7 @@ def _view(arguments: argparse.Namespace) -> int:
     from .viewer.server import start_server
 
     try:
-        server = start_server(project, host=host, port=port)
+        server = start_server(project, host=host, port=port, env_file=from_file)
     except OSError as error:
         return _refuse(f"The viewer could not start on port {port}: {error}")
     url = f"http://{DEFAULT_HOST}:{server.port}/" if reached_locally else server.url
@@ -389,8 +424,16 @@ def _view_run(arguments: argparse.Namespace) -> int:
     from .viewer.server import start_run_server
 
     settings: Mapping[str, object] = {}
+    project: Project | None = None
     with contextlib.suppress(ProjectRootNotFound, ProjectError):
-        settings = find_project(Path.cwd()).runs_storage
+        project = find_project(Path.cwd())
+    if project is not None:
+        settings = project.runs_storage
+        try:
+            # Storage may sign in with a variable the env file holds.
+            _read_env_file(project, arguments)
+        except ProjectError as error:
+            return _refuse(error)
     host = arguments.host
     if host not in LOOPBACK:
         print(
@@ -526,6 +569,7 @@ def _run(arguments: argparse.Namespace) -> int:
 
     try:
         project = find_project(Path.cwd())
+        _read_env_file(project, arguments)
         if arguments.pipeline in project.chains:
             return _run_chain(arguments, project)
         entry = _entry(project, arguments.pipeline)
@@ -742,6 +786,7 @@ def _suggest(arguments: argparse.Namespace) -> int:
 
     try:
         project = find_project(Path.cwd())
+        _read_env_file(project, arguments)
         if not PIPELINE_NAME.fullmatch(arguments.name):
             raise ChainError(f"{arguments.name!r} is not a chain name. Use letters, digits, '_' and '-'.")
         if arguments.name in project.pipelines:
@@ -771,6 +816,7 @@ def _prefect(arguments: argparse.Namespace) -> int:
 
     try:
         project = find_project(Path.cwd())
+        _read_env_file(project, arguments)
         files = write_prefect(
             project, arguments.name, pool=arguments.pool, repository=arguments.repository, overwrite=arguments.overwrite
         )
@@ -837,6 +883,15 @@ def _check(arguments: argparse.Namespace) -> int:
     path = Path(arguments.file).resolve()
     if not path.is_file():
         return _refuse(f"There is no file {arguments.file}.")
+    holder: Project | None = None
+    with contextlib.suppress(ProjectRootNotFound, ProjectError):
+        holder = find_project(path.parent)
+    if holder is not None:
+        try:
+            # A rules loader, run while the file loads, may read a variable the env file holds.
+            _read_env_file(holder, arguments)
+        except ProjectError as error:
+            return _refuse(error)
     chain = _chain_at(path)
     if chain is not None:
         return _check_chain(*chain, shown=arguments.file, settings=arguments.set, as_of=arguments.as_of)
@@ -1120,13 +1175,18 @@ def _init(arguments: argparse.Namespace) -> int:
         print("Added to:")
         for path in report.added:
             ignore = path.name == ".gitignore"
-            what = "the runs folder, so saved runs stay out of git" if ignore else "a viewer target"
+            what = f"{' and '.join(report.ignored)}, kept out of git" if ignore else "a viewer target"
             print(f"  {shown(path)} ({what})")
     if report.skipped:
         print("Left alone, already there:")
         for path in report.skipped:
             print(f"  {shown(path)}")
     print("Next:")
+    for unnamed in report.unnamed_env_files:
+        print(
+            f"  {shown(unnamed)} is there, and etl-project.yaml does not name it. Add the line "
+            f"'env_file: {unnamed.name}' to it, so {COMMAND} reads the variables in it."
+        )
     for missing in report.missing_pipeline_folders:
         print(
             f"  Put your pipeline files in {shown(missing)}/, or change pipeline_folders in etl-project.yaml "

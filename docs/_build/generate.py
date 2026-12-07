@@ -96,6 +96,9 @@ PROJECT_MEANINGS: dict[str, str] = {
     "steps, counts and columns. Default `true`.",
     "time_zone": "The time zone `today()` reads the date in, such as `America/New_York`. The date is read once "
     "when a run starts and saved with it. A pipeline calling `today()` needs this or `--as-of`.",
+    "env_file": "A file of environment variables, such as `.env`, from the project folder or in full. The command "
+    "reads it when it starts; a variable already set wins. Keep it out of git. See "
+    "[Secrets and the env file](concepts.md#secrets-and-the-env-file).",
     "pipelines": "Settings for each pipeline, under its name (the file name without `.yaml`).",
     "rules": "Under a pipeline: the values its `${rules.name}` references take.",
     "rules_file": "Under a pipeline: a YAML file of rule values, relative to the project folder.",
