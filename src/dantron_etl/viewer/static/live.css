@@ -1,0 +1,35 @@
+/* Live progress: the line and the list of steps below the run buttons, and the marks on the graphs.
+   A step or pipeline running now has a heavy accent outline; one that finished, a green one; one that
+   failed, red and filled; one waiting or skipped, dashed. */
+.live, .livechain { flex-basis:100%; font-size:13px; }
+.live .liveline, .livechain .liveline { margin:0; color:var(--ink); }
+.live[data-state="failed"] .liveline, .live[data-state="stopped"] .liveline, .live[data-state="refused"] .liveline,
+.livechain[data-state="failed"] .liveline, .livechain[data-state="stopped"] .liveline { color:var(--bad); }
+.live .liveopen { color:var(--ink); font-weight:600; }
+.live .livecmd, .livechain .livesaved { font:400 12px var(--mono); }
+.livechain { margin:12px 0; padding:10px 14px; border:1px solid var(--line); border-radius:10px; background:var(--surface); }
+.livechain .livemember p { margin:8px 0 2px; font-weight:600; }
+ol.livesteps { margin:4px 0 0; padding-left:1.4rem; font:400 12px/1.6 var(--mono); color:var(--muted);
+  max-height:9rem; overflow:auto; }
+ol.livesteps:empty { display:none; }
+ol.livesteps li.live-running { color:var(--ink); font-weight:600; }
+ol.livesteps li.live-failed { color:var(--bad); }
+/* The step graph of a run's page. */
+.node.live-running .nbox { stroke:var(--accent); stroke-width:3; fill:var(--accent-soft); }
+.node.live-finished .nbox { stroke:var(--good); stroke-width:2; }
+.node.live-failed .nbox { stroke:var(--bad); stroke-width:3; fill:var(--bad-soft); }
+.node .nlive { font:400 11px var(--mono); fill:var(--muted); }
+/* The chain's graph. */
+.chain-graph .node.live-running rect { stroke:var(--accent); stroke-width:3; fill:var(--accent-soft); }
+.chain-graph .node.live-finished rect { stroke:var(--good); stroke-width:2; fill:var(--surface); }
+.chain-graph .node.live-failed rect, .chain-graph .node.live-stopped rect { stroke:var(--bad); stroke-width:2;
+  fill:var(--bad-soft); }
+.chain-graph .node.live-waiting rect, .chain-graph .node.live-skipped rect { stroke:var(--held); stroke-width:1.5;
+  stroke-dasharray:5 4; fill:var(--surface); }
+.chain-graph .node.live-running .nstate { fill:var(--ink); font-weight:600; }
+.chain-graph .node.live-failed .nstate, .chain-graph .node.live-stopped .nstate { fill:var(--bad); }
+.chain-graph .node.live-skipped .nstate { fill:var(--warn); }
+@media (prefers-reduced-motion: no-preference) {
+  .node.live-running .nbox, .chain-graph .node.live-running rect { animation:live-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes live-pulse { 50% { stroke-opacity:.45; } }

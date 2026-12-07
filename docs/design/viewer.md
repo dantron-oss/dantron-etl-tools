@@ -109,6 +109,66 @@ applies, and the saved run is the owner's alone anyway.
 **Rejected:** making get_api an output tool. A reader that is held back gives a preview no rows, and
 every step after it would be held back too.
 
+## Live progress
+
+Asked for by a client's project owner, 0.30.0: a six-pipeline chain run from its page took a minute
+and showed no sign of how far along it was. The reference point is Alteryx, which outlines the tool
+running on the canvas. So the pages now show, while a run goes, which step or pipeline it is on.
+
+**A small file per run, read on each poll.** Every run of a pipeline (`execute` in `viewer/runs.py`:
+the viewer's runs, `dantron-etl run`, a chain's pipelines, a scheduler's task) and every chain's run
+(`run_chain`) writes one JSON file while it goes, in `<runs folder>/.live/`, named
+`pipeline.<name>.<id>.json` or `chain.<name>.<id>.json` (`viewer/live.py`). The runs folder is the
+one on this computer: `.dantron/runs` when the runs are kept in storage. The viewer reads the file
+each time a page asks for progress. That is how a run started from a terminal, or from a viewer that
+was closed and opened again, shows on the page: the server needs no record of its own.
+
+**Rejected: a pipe or a queue from each process.** A chain's pipelines run in processes of their own.
+A pipe back to the chain only reaches the chain's process, not a viewer opened later, and adds a
+moving part. A file per run needs nothing new and also answers "what is running now?" for a page
+opened mid-run.
+
+**What the file holds.** Names and states, step ids and tools, each finished step's rows in (the sum
+over its inputs) and rows out (per output port), the time it took, when the run started and ended,
+the process id and the computer's name, and at the end where the run was saved (`saved_to`). Never a
+row value, a setting, a message or an environment value: a failure's message can list rows, so the
+file says only which step failed. A test runs a failing pipeline and searches every version of the
+file written during it, as bytes. A pipeline with `save_rows: false` still has its counts: counts are
+the shape of a run, which that setting keeps.
+
+**Which step is running.** The runner reports a step when it ends. The file keeps the steps the run
+will run, in order (`walk_for`), so the step running now is the first that has not ended. After the
+last step, the page says the run is being saved.
+
+**A chain's file points at its pipelines' files.** The chain gives each pipeline the name of its
+file when it starts it, and records that name. The chain's own process writes only the chain's
+file and each pipeline's process only its own, so no file has two writers. A pipeline is waiting,
+running, finished, failed (a refused pipeline did not run: it failed), or skipped because one it runs
+after did not finish. A pipeline left out with `--from` or `--until` is "not in this run".
+
+**Written whole, rarely, and never at the run's cost.** Each write goes to a temporary file beside
+it, then `os.replace` moves it into place, so a reader never sees half a file. On Windows a reader
+holding the file open makes the replace fail for a moment; it is tried again a few times. The file is
+written at most every 0.1 s: a state held back is written by a timer once the gap has passed, and
+the last state is always written at once. A 300-step pipeline whose steps take a millisecond each
+writes it a handful of times. A write that fails is logged once and the run carries on.
+
+**A run whose process has gone.** A file that still says "running" while its process is no longer
+running on this computer (`process_alive`, as the chain lock uses) is shown as "stopped without
+finishing", and the file is rewritten so. A file from another computer is never judged here. A
+file whose run has ended stays an hour, so the page can say how the run ended; the next run of the
+same pipeline or chain removes it sooner.
+
+**On the page.** The run bar has a live box: one line ("Running a real run for 1 min 4 s: step 48 of
+114: join_orders."), then each step that has ended, with its rows in and out. On a run's page the
+step graph outlines the step running now and the finished ones, with their counts under each box;
+once a run has failed, the step it stopped at stays marked. On a chain's page each box is coloured by
+its pipeline's state and says, while it runs, how long it has run and which step it is on. Pages poll
+about once a second; there are no websockets. When the run ends the page loads again, and the live
+box says how it ended, with a link to the saved run, or for a run kept in storage the
+`dantron-etl view --run` line. The server works out every line, class and count (`pipeline_view`,
+`chain_view`), so the tests check them without a browser; the scripts only put them in place.
+
 ## A local-only server with a token
 
 The server binds 127.0.0.1 by default (finding G-01) and answers only this machine:

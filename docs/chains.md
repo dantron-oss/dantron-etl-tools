@@ -382,6 +382,13 @@ runs.
   then runs exactly as `dantron-etl run <chain> --write` runs it: the same order, the same
   `max_parallel`, and a failure stops the same pipelines. Each line of progress shows on the page as
   it happens. When the run ends, the page loads again and the boxes show how each pipeline did.
+- **While the chain runs, each box shows what its pipeline is doing**, updated every second: waiting,
+  running (outlined, with how long it has run and the step it is on, such as "step 3 of 12"),
+  finished, failed at a named step, or skipped because a pipeline before it did not finish. Below the
+  buttons, each running pipeline lists the steps it has finished, with the rows in and out of each.
+  A chain started with `dantron-etl run <chain> --write` in a terminal shows the same way: open its
+  page while it runs. A run whose process stopped without finishing, such as a closed terminal, shows
+  as stopped rather than running for ever. See "Live progress" in docs/design/viewer.md.
 - If anything the chain runs or writes changes between being shown and being confirmed, the run is
   refused and the new list is shown. Look again and confirm that.
 - While the chain runs, it cannot be started again, and none of its pipelines can be run on its own.

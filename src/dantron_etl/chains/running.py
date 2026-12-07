@@ -41,6 +41,7 @@ from ..viewer.project import (
 from ..viewer.messages import Message, from_plain, to_plain
 from ..errors import ConfigError
 from ..viewer import run_store
+from ..viewer import live as live_progress
 from ..viewer.runs import RunRecord, _make_folder, _now, _owner_only, execute, writes, writes_digest
 from .chain_file import ChainError, read_chain_file
 from .plan import ChainPlan, load_chain, open_project, plan_chain
@@ -172,7 +173,15 @@ def run_chain(
     _make_folder(folder)
     lock = take_lock(lock_path(folder, name, plan.values), name, say)
     try:
-        return _run_members(project, plan, name, covered, day, zone, say, make, echo_steps, moment)
+        # Why: docs/design/viewer.md#live-progress
+        live = live_progress.ChainLive(project.runs_folder, name, plan.title, plan.order, covered, plan.max_parallel)
+        try:
+            run = _run_members(project, plan, name, covered, day, zone, say, make, echo_steps, moment, live)
+        except BaseException as error:
+            live.end(live_progress.FAILED if isinstance(error, Exception) else live_progress.STOPPED)
+            raise
+        live.end(run.outcome, saved_to=run.saved_to)
+        return run
     finally:
         lock.release()
 
@@ -188,6 +197,7 @@ def _run_members(
     make: Callable[[int], Executor],
     echo_steps: bool,
     moment: datetime,
+    live: live_progress.ChainLive,
 ) -> ChainRun:
     """Run the covered pipelines, each once those it runs after have finished, and save the chain's run.
 
@@ -212,6 +222,7 @@ def _run_members(
                         member, NOT_STARTED, message=f"not started, because {failed_before[0]} did not finish"
                     )
                     say(f"Not started: {member}, because {failed_before[0]} did not finish.")
+                    live.ended(member, live_progress.SKIPPED, after_failed=failed_before[0])
             for member in covered:
                 if stop is not None or len(running) >= plan.max_parallel:
                     break
@@ -219,6 +230,7 @@ def _run_members(
                     continue
                 if all(one not in covered or results.get(one, _WAITING).outcome == FINISHED for one in plan.after(member)):
                     say(f"Starting {member}.")
+                    member_live = live_progress.new_live_id()
                     job = (
                         str(project.root),
                         name,
@@ -229,7 +241,9 @@ def _run_members(
                         day.isoformat() if day is not None else None,
                         zone,
                         moment.isoformat(),
+                        member_live,
                     )
+                    live.started(member, member_live)
                     try:
                         running[pool.submit(_run_one, *job)] = member
                     except BrokenProcessPool:
@@ -243,6 +257,7 @@ def _run_members(
                 member = running.pop(future)
                 results[member] = _result(member, future)
                 say(_ended(results[member]))
+                _live_ended(live, results[member])
                 if stop is None and results[member].outcome == FINISHED:
                     try:
                         plan = _take(project, plan, member, taken, say)
@@ -360,8 +375,12 @@ def _run_one(
     as_of: str | None = None,
     zone: str | None = None,
     run_started: str | None = None,
+    live_id: str | None = None,
 ) -> dict[str, Any]:
-    """Run one pipeline of a chain for real. Runs in a worker: takes and returns plain values only."""
+    """Run one pipeline of a chain for real. Runs in a worker: takes and returns plain values only.
+
+    ``live_id`` names the pipeline's live progress file, so the chain's own file can point at it.
+    """
     project = load_project(Path(root))
     entry = project.pipelines[member]
     sink = _echo(member) if echo else None
@@ -370,7 +389,7 @@ def _run_one(
     try:
         record = execute(
             project, entry, "real", sink=sink, confirm_digest=digest, given=given, chain=chain, as_of=day,
-            as_of_zone=zone, run_started=moment,
+            as_of_zone=zone, run_started=moment, live_id=live_id,
         )
     except ProjectError as refusal:
         return {"outcome": REFUSED, "message": str(refusal)}
@@ -414,6 +433,15 @@ def _result(member: str, future: Future[dict[str, Any]]) -> MemberResult:
     except Exception as error:  # noqa: BLE001 -- any failure of one pipeline is recorded, never raised
         return MemberResult(member, FAILED, message=f"{type(error).__name__}: {error}")
     return MemberResult(member, **{**fields, "messages": from_plain(fields.get("messages"))})
+
+
+def _live_ended(live: live_progress.ChainLive, result: MemberResult) -> None:
+    """Tell the chain's live progress how one pipeline ended. A refused pipeline did not run: it failed."""
+    state = live_progress.FINISHED if result.outcome == FINISHED else live_progress.FAILED
+    live.ended(
+        result.pipeline, state, failed_step=result.failed_step, steps_ran=result.steps_ran,
+        steps_total=result.steps_total,
+    )
 
 
 def _ended(result: MemberResult) -> str:

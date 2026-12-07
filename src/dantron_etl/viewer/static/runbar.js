@@ -2,7 +2,8 @@
 //
 // The server draws the buttons and the progress line. This wires them: a preview is posted at once;
 // a real run first shows every write and asks the reader to type the pipeline name. While a run
-// goes, the progress line says which step it is on. When it ends the page is loaded again.
+// goes, the progress line says which step it is on, and live.js marks it on the graph. A run started
+// from the command line is followed the same way. When it ends the page is loaded again.
 //
 // Text from the data only ever goes in through textContent.
 (() => {
@@ -53,9 +54,13 @@
         busy(name, false);
         return;
       }
-      showSteps(name, now.events);
+      // live.js shows the step running now and the rows in and out of each step that has ended.
+      const live = window.etlLive && now.live ? now.live : null;
+      if (live) window.etlLive.pipeline(name, live); else showSteps(name, now.events);
       const last = now.events[now.events.length - 1];
-      if (now.state === 'running') {
+      if (now.state === 'running' && live && live.state === 'running') {
+        say(name, live.line);
+      } else if (now.state === 'running') {
         say(name, 'Running a ' + now.kind + ': ' + now.events.length + ' of ' + now.total + ' steps done'
           + (last ? ', last ' + last.step : '') + '.');
       } else if (now.state === 'idle') {

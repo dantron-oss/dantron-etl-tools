@@ -25,6 +25,7 @@ from ..chains.chain_file import _kind, read_chain_file
 from ..chains.running import chain_date
 from .actions import Action
 from .assets import escape as _e
+from .live import RUNNING, chain_view, read_live
 from .project import Project, ProjectError
 
 __all__ = [
@@ -229,20 +230,37 @@ def running(state: Any, name: str) -> bool:
         return state.chain_progress.get(name, {}).get("state") == "running"
 
 
-def progress(state: Any, name: str, since_text: str) -> dict[str, Any]:
-    """A chain's run as the page polls it: its state, the lines from ``since`` on, and where to ask next."""
+def live_state(project: Project, name: str) -> dict[str, Any] | None:
+    """What the latest run of chain ``name`` is doing, or how it ended, wherever it was started (live.py)."""
+    return chain_view(read_live(project.runs_folder, "chain", name))
+
+
+def progress(state: Any, name: str, since_text: str, project: Project | None = None) -> dict[str, Any]:
+    """A chain's run as the page polls it: its state, the lines from ``since`` on, and where to ask next.
+
+    Under ``live``, each pipeline's state and the step it is on, read from the run's live file. A run
+    started elsewhere, such as from the command line, counts as running while its live file says so.
+    """
     try:
         since = int(since_text or "0")
     except ValueError:
         raise ChainRefused(400, f"since must be a whole number; got {since_text!r}") from None
     if since < 0:
         raise ChainRefused(400, f"since must be 0 or more; got {since}")
+    live = live_state(project, name) if project is not None else None
     with state.lock:
         found = state.chain_progress.get(name)
         if found is None:
-            return {"state": "idle", "lines": [], "next": 0, "message": None}
-        lines = list(found["lines"])
-        return {"state": found["state"], "lines": lines[since:], "next": len(lines), "message": found["message"]}
+            answer: dict[str, Any] = {"state": "idle", "lines": [], "next": 0, "message": None}
+        else:
+            lines = list(found["lines"])
+            answer = {"state": found["state"], "lines": lines[since:], "next": len(lines), "message": found["message"]}
+    if live is not None and answer["state"] == "running" and live["state"] != RUNNING:
+        live = None  # the viewer's own run has not written its file yet: an earlier run's is not this one
+    answer["live"] = live
+    if live is not None and answer["state"] != "running" and (live["state"] == RUNNING or answer["state"] == "idle"):
+        answer.update(state=live["state"], lines=[], next=since, message=None)
+    return answer
 
 
 def start_chain(state: Any, project: Project, body: Mapping[str, Any]) -> None:
