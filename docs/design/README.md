@@ -45,6 +45,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 
 - [One module for every table tool](database.md#one-module-for-every-table-tool)
 - [Credentials come from the environment](database.md#credentials-come-from-the-environment)
+- [The env file](database.md#the-env-file)
 - [A connection built from parts](database.md#a-connection-built-from-parts)
 - [A read-only connection is checked, not made](database.md#a-read-only-connection-is-checked-not-made)
 - [A plain name is the only guard](database.md#a-plain-name-is-the-only-guard)
@@ -183,6 +184,7 @@ why, and what was rejected. The code links here where a choice would otherwise s
 - [What the owner asked for](viewer.md#what-the-owner-asked-for)
 - [Preview runs and real runs](viewer.md#preview-runs-and-real-runs)
 - [A preview lands in its own run](viewer.md#a-preview-lands-in-its-own-run)
+- [Live progress](viewer.md#live-progress)
 - [A local-only server with a token](viewer.md#a-local-only-server-with-a-token)
 - [Looking at a file a step names](viewer.md#looking-at-a-file-a-step-names)
 - [Actions: a project's own scripts, started from the viewer](viewer.md#actions-a-projects-own-scripts-started-from-the-viewer)

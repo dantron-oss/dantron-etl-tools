@@ -49,6 +49,7 @@ from dantron_etl.errors import ConfigError  # noqa: E402
 from dantron_etl.preview import MANIFEST, PAGE_NAME  # noqa: E402
 from dantron_etl.storage.s3 import S3  # noqa: E402
 from dantron_etl.viewer import run_store  # noqa: E402
+from dantron_etl.viewer.live import LIVE_FOLDER  # noqa: E402
 from dantron_etl.viewer.project import ProjectError, load_entry, load_project  # noqa: E402
 from dantron_etl.viewer.runs import (  # noqa: E402
     RUN_FILE,
@@ -214,7 +215,11 @@ class TestSaving:
 
     def test_the_copy_on_this_computer_is_removed(self, project: Any) -> None:
         preview(project)
-        left = [path for path in project.runs_folder.rglob("*") if path.is_file()]
+        # The run's live progress stays beside the runs a while, for the viewer: names and counts, no copy of the run.
+        left = [
+            path for path in project.runs_folder.rglob("*")
+            if path.is_file() and LIVE_FOLDER not in path.relative_to(project.runs_folder).parts
+        ]
         assert left == []
         assert (project.root / ".dantron" / ".gitignore").read_bytes() == b"*\n"
 

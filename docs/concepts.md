@@ -118,6 +118,7 @@ column the viewer follows:
 pipeline_folders: [pipelines]
 runs_folder: output_files/runs  # or a full path, or s3://bucket/etl-runs
 time_zone: America/New_York     # the zone today() reads the date in
+env_file: .env                  # environment variables the command reads when it starts
 pipelines:
   sales:
     rules: {status: PAID}
@@ -135,6 +136,46 @@ leaves every file that is already there alone.
 **Focus** names the column that identifies the thing you want to follow, such as a customer. In
 the viewer you can then pick one customer and see only their rows at every step.
 
+## Secrets and the env file
+
+A pipeline file never holds a password or a database address. It names the **environment
+variable** that holds it: `connection: ETL_READONLY_DATABASE_URL`. The value is read from the
+environment when the step runs. A variable that is not set stops the step, by its name.
+
+On your own computer, keep those variables in a file beside `etl-project.yaml`, usually `.env`,
+and name it in the project file:
+
+```yaml project
+env_file: .env
+```
+
+```text
+# .env: one variable per line. Never commit this file.
+ETL_READONLY_DATABASE_URL=postgresql://reader:secret@db.example.internal/ledger
+export API_TOKEN="abc 123"   # 'export' and quotes are fine
+```
+
+- **Only the command reads it**, once, when it starts: `view`, `run`, `check`, `prefect` and
+  `chain suggest`. It puts each variable into its own environment, so every step, every pipeline of
+  a chain and every action the viewer starts sees them. Change the file, then start the viewer again.
+- **A variable already set wins.** The file never replaces a variable the environment already has,
+  even an empty one. The viewer's home page names the variables the file set, and those it kept.
+- **It must not be in git.** A file git tracks is refused, with the commands to take it out. `init`
+  adds `.env` to `.gitignore`.
+- **A file the settings name must be there.** A missing one stops the command and says so.
+  `--no-env-file` skips it, for CI or a server whose environment is already set.
+- **Lines are `NAME=value`.** `export ` before the name is fine, and so are blank lines and `#`
+  comments. A value may be in single quotes, kept exactly, or double quotes, where `\n` is a new
+  line. Without quotes, a value ends at a `#` that has a space before it. `${OTHER}` is kept as
+  written: nothing is filled in from another variable. A line that is anything else is refused by
+  its line number; the line itself is never shown, because it may hold a password.
+- **The Python API never reads it.** `run_pipeline`, `run_task`, `run_alone`, `load_chain` and the
+  rest use the environment they are given. A scheduler sets its own: see [Prefect](prefect.md).
+
+A value is never shown, printed or saved with a run. The viewer shows, beside a pipeline's or a
+chain's run buttons, the names of the variables its steps read and whether each is set here, so one
+that is missing is seen before you press run.
+
 ## Chains
 
 A **chain** runs several pipelines in order: a pipeline that reads another's output runs after it,
@@ -150,8 +191,10 @@ and anything after them. Nothing is published. This is what `dantron-etl run <pi
 viewer's **Run preview** button do. A `show_message` step writes nothing, so a preview runs it too,
 and the command prints its lines once the run has finished.
 
-A preview never changes anything outside the run it saves. A reader that keeps what it read, such as
-`get_api` with `land_to`, keeps it in the run's own folder instead, under `landed/<step id>`. The
+A preview never changes anything outside the runs folder. Beside the run it saves, it keeps only a
+note of its progress for the viewer, in `.live`: step names and row counts, never a value. A reader
+that keeps what it read, such as `get_api` with `land_to`, keeps it in the run's own folder instead,
+under `landed/<step id>`. The
 `land_to` folder is not made, written or replaced, on this computer or in S3. The step's notes, and the
 run's page, say where the answers went. A real run lands in `land_to`. When a real run would be
 refused there, such as for a manifest already in the folder, a second note says so. The folder is only

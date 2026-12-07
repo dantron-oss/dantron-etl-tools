@@ -7,6 +7,35 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-07
+
+The command reads a project's env file, and the viewer shows a run's progress while it goes,
+wherever the run was started.
+
+### Added
+
+- **The command reads the project's env file.** Name it in `etl-project.yaml` as `env_file: .env`.
+  `view`, `view --run`, `run`, `check`, `prefect` and `chain suggest` read it once as they start and
+  set each variable the environment does not already have; a variable already set wins. Steps, a
+  chain's pipelines and actions see what it set. `--no-env-file` skips it. A missing file, a file git
+  tracks, a line that is not `NAME=value` and a name given twice are refused before anything runs, by
+  file and line number, never by the value. The Python API never reads it. See "Secrets and the env
+  file" in the concepts page.
+- **The viewer shows which environment variables a run needs.** A pipeline's page, a saved run's page
+  and a chain's page list each variable the steps name, and whether it is set. Names only, never values.
+- **`init` names a `.env` that is there and keeps it out of git.** `new` writes the setting as a
+  comment and a `.gitignore` with `.env` in it.
+- **The viewer shows a run's progress while it goes.** A pipeline's page shows the step running now
+  and each step's rows in and out as it ends; a chain's page marks each pipeline as waiting, running,
+  finished, failed or skipped. A run started from the command line, or from a viewer since closed,
+  shows too. When the run ends the page says how, and links to the saved run. A run whose process
+  stopped without finishing shows as stopped. The progress file holds names, counts and times, never a
+  row's values.
+
+### Changed
+
+- Saved run pages from before 0.30.0 keep their old progress line until the next run is saved.
+
 ## [0.29.0] - 2026-12-04
 
 Pipelines can run fully in the cloud, under Prefect or any scheduler, and keep the viewer: runs are
@@ -1695,7 +1724,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.29.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.27.1...v0.28.0

@@ -15,11 +15,40 @@ slightly different set.
 ## Credentials come from the environment
 
 **Decided.** A step names an environment variable. The connection string is read from `os.environ`
-and nowhere else. A `.env` file is never parsed.
+and nowhere else. A step never parses a `.env` file; only the command does, before anything runs
+(see [The env file](#the-env-file)).
 
 **Why.** A pipeline file is committed and handed to another client as a template, so it must never
 hold a credential. In an orchestrator or in CI there is no `.env` file: the secret arrives from a
 secret store. A library that parsed one would bake one project's layout into every consumer.
+
+## The env file
+
+**Decided.** `env_file: .env` in `etl-project.yaml` names a file of `NAME=value` lines. The
+`dantron-etl` command reads it once, when it starts, and sets each variable the environment does not
+already have. Steps, a chain's pipelines (each in a process of its own) and actions inherit them.
+`load_project` records where the file is and never reads it, so the Python API, a scheduler and the
+flow Prefect runs see only the environment they are given.
+
+**Why.** The viewer is started by `make viewer` or a double-click, where nobody runs
+`uv run --env-file .env` first, and the first table step stopped on a variable that sat in the
+project's own `.env`. Reading it in the command, not in `db.py`, keeps the step's rule as it was:
+the value comes from the environment.
+
+**The environment wins.** A variable already set is never replaced. A scheduler, a CI job or a shell
+that sets one on purpose must not be overruled by a stale file on disk.
+
+**Refusals.** A file the settings name and that is missing stops the command: a run would otherwise
+start and stop on the first step with a less useful message. A file git tracks is refused, because
+its values would be in every clone. A line that is not `NAME=value`, and a name written twice, are
+refused by file and line number; the line itself is never quoted, because it may be a password.
+Everything is checked before the first variable is set.
+
+**Parsed by hand.** Standard library only, so no dependency is added for a dozen lines. No variable
+expansion: `${OTHER}` stays as written, so what the file says is what the step gets.
+
+**Rejected.** Reading the file in `db.py` (every consumer would carry it, and a scheduler's secret
+could be overruled by a file in the checkout). Letting the file win over the environment.
 
 **Messages never repeat a secret.** A setting that does not look like a variable name is probably the
 connection string itself, written where the variable name should be. It is refused without being

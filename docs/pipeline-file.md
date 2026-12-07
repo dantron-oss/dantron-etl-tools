@@ -224,6 +224,7 @@ YAML is forgiving in ways that change what you wrote. These are the ones that bi
 | `runs_storage` | With `runs_folder` in storage: how to sign in, such as `{aws_profile: reporting}`. Never a key. |
 | `save_rows` | At the top, or under a pipeline to override the top: `false` saves no rows of a run, only its steps, counts and columns. Default `true`. |
 | `time_zone` | The time zone `today()` reads the date in, such as `America/New_York`. The date is read once when a run starts and saved with it. A pipeline calling `today()` needs this or `--as-of`. |
+| `env_file` | A file of environment variables, such as `.env`, from the project folder or in full. The command reads it when it starts; a variable already set wins. Keep it out of git. See [Secrets and the env file](concepts.md#secrets-and-the-env-file). |
 | `pipelines` | Settings for each pipeline, under its name (the file name without `.yaml`). |
 | `actions` | Your project's own scripts, which the viewer shows as forms and can start. One entry per action name. See [Actions](actions.md). |
 | `rules` | Under a pipeline: the values its `${rules.name}` references take. |
