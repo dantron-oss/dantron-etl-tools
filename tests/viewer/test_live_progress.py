@@ -102,13 +102,17 @@ def no_gap(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def every_write(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, bytes]]:
-    """Each write of any live file, as the bytes written and the moment, in order."""
+    """Each write of any live file, as the bytes written and the moment it began, in order.
+
+    The moment is taken before the write, as the throttle takes it: a slow write on Windows would
+    otherwise make the next gap look short."""
     kept: list[tuple[float, bytes]] = []
     original = live._write
 
     def keep(path: Path, data: Any) -> None:
+        began = time.monotonic()
         original(path, data)
-        kept.append((time.monotonic(), path.read_bytes()))
+        kept.append((began, path.read_bytes()))
 
     monkeypatch.setattr(live, "_write", keep)
     return kept
@@ -341,7 +345,8 @@ class TestWritesAreThrottled:
         moments = [moment for moment, _ in every_write]
         # Every write but the last waits the gap after the one before; the last is the run's end.
         gaps = [later - earlier for earlier, later in zip(moments[:-2], moments[1:-1], strict=True)]
-        assert all(gap >= live.MIN_GAP * 0.9 for gap in gaps), gaps
+        # Less a little for a timer on Windows, which can wake up to one clock tick early.
+        assert all(gap >= live.MIN_GAP - 0.02 for gap in gaps), gaps
         assert len(every_write) <= (moments[-1] - moments[0]) / live.MIN_GAP + 2
         assert len(every_write) < 300
         last = json.loads(every_write[-1][1])
