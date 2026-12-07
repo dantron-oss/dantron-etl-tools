@@ -23,6 +23,7 @@ __all__ = [
     "aws_profiles",
     "environment_names",
     "extras_needed",
+    "named_variables",
 ]
 
 #: The settings that hold the name of an environment variable, wherever they sit in a step's settings:
@@ -72,11 +73,22 @@ def environment_names(spec: Pipeline, runs_store: str | None = None) -> tuple[st
     An address in storage, in a step or in ``runs_store`` (where the project keeps its runs), adds
     the variables that storage's sign-in reads (:data:`STORAGE_NEEDS`).
     """
-    found: set[str] = set()
-    for step in spec.steps:
-        found.update(_named(step.config))
+    found = set(named_variables(step.config for step in spec.steps))
     for prefix in _storage_used(spec, runs_store):
         found.update(STORAGE_NEEDS[prefix][1])
+    return tuple(sorted(found))
+
+
+def named_variables(configs: Iterable[Any]) -> tuple[str, ...]:
+    """The environment variables that steps' settings name, sorted: the settings in :data:`NAMING_SETTINGS`,
+    a ``connection`` and a ``header_from`` entry's ``env``. Never a value.
+
+    Each item of ``configs`` is one step's settings, loaded or as written in the file. The variables a
+    storage address's sign-in reads are not among them: :func:`environment_names` adds those.
+    """
+    found: set[str] = set()
+    for config in configs:
+        found.update(_named(config))
     return tuple(sorted(found))
 
 

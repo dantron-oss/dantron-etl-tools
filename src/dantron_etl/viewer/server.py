@@ -39,6 +39,8 @@ from ..trace import StepEvent
 from .action_web import ActionRefused, action_page, action_progress, actions_section, outside_holds, start_action
 from .assets import escape as _e
 from .assets import page, page_data
+from .env_file import EnvFileRead
+from .environment import Needed, environment_panel, pipeline_needs
 from .files import FileRefused, NamedFile, facts, named_file, named_files, preview
 from .focus_rows import focus_match
 from .project import ROWS_NOT_SAVED, PipelineEntry, Project, ProjectError, load_entry, load_project, pipeline_rules
@@ -106,16 +108,23 @@ class ViewerServer:
 
 
 def start_server(
-    project: Project, *, host: str = "127.0.0.1", port: int = 8899, reveal: Reveal | None = None
+    project: Project,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8899,
+    reveal: Reveal | None = None,
+    env_file: EnvFileRead | None = None,
 ) -> ViewerServer:
     """Serve ``project`` on ``host``:``port`` from a background thread and return at once.
 
     Port 0 lets the system pick a free port; ``ViewerServer.port`` says which. ``reveal`` shows a file
     in the file manager; left out, it is this machine's, and the page offers "Open location" only when
-    this machine has a file manager to open.
+    this machine has a file manager to open. ``env_file`` is what the command read from the project's
+    env file before it started the server: the pages name the variables it set, never a value.
     """
     opens = True if reveal is not None else has_file_manager(this_machine())
     state = _State(project.root, secrets.token_urlsafe(32), _is_loopback(host), reveal or open_location, opens)
+    state.env_file = env_file
 
     class Server(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -179,6 +188,13 @@ class _State:
         #: lets a real run start. See action_web.py.
         self.action_progress: dict[str, dict[str, Any]] = {}
         self.approved: dict[str, Any] = {}
+        #: What the command read from the project's env file when it started: names only.
+        self.env_file: EnvFileRead | None = None
+
+    def environment(self, needed: Needed) -> str:
+        """The list of variables ``needed`` names, each set or not set, for beside the run buttons."""
+        found = self.env_file
+        return environment_panel(needed, found.from_file if found else (), found.shown if found else None)
 
     def project(self) -> Project:
         return load_project(self.root)
@@ -622,8 +638,22 @@ def _home(state: _State) -> str:
         chains=_chains(project),
         actions=actions_section(project),
         problems=problem_list,
+        environment=_from_env_file(state.env_file),
         pagedata=page_data({"project": listed["project"], "pipelines": [p["name"] for p in listed["pipelines"]]}),
     )
+
+
+def _from_env_file(found: EnvFileRead | None) -> str:
+    """The home page's line naming the variables the env file set, and those the environment kept. Never a value."""
+    if found is None:
+        return ""
+    names = ", ".join(found.from_file) or "none"
+    kept = (
+        f" Already set, so the environment's value is used: {', '.join(found.kept)}."
+        if found.kept
+        else ""
+    )
+    return f'<p class="root envfile">From <code>{_e(found.shown)}</code>: {_e(names)}.{_e(kept)}</p>'
 
 
 def _has_page_or_kept(good: RunRecord | None, failed: RunRecord | None, project: Project | None = None) -> bool:
@@ -637,8 +667,11 @@ def _has_page_or_kept(good: RunRecord | None, failed: RunRecord | None, project:
     return fetch(PAGE_NAME) if fetch is not None else (only.directory / PAGE_NAME).is_file()
 
 
-def _runbar(name: str, running: bool, kept: RunRecord | None = None, stored: str = "") -> str:
-    """The run buttons and the progress line, with a link to the last good run when it was kept."""
+def _runbar(name: str, running: bool, kept: RunRecord | None = None, stored: str = "", environment: str = "") -> str:
+    """The run buttons and the progress line, with a link to the last good run when it was kept.
+
+    ``environment`` is the list of variables the steps read, each set or not, shown under the buttons.
+    """
     kept_line = (
         f'<p class="banner kept">The last good run, from {_e(_when(kept.started))}, is kept. '
         f'<a href="/{_e(name)}/good/">Open the last good run</a></p>'
@@ -650,12 +683,17 @@ def _runbar(name: str, running: bool, kept: RunRecord | None = None, stored: str
         f'<button type="button" class="real" data-run="real" data-pipeline="{_e(name)}">Real run&hellip;</button>'
         f'<button type="button" data-run="preview" data-pipeline="{_e(name)}">Run preview</button>'
         f"{_progress_line(name, running, f'/{name}/')}"
-        f'<ol class="steps" data-steps="{_e(name)}"></ol>{kept_line}{stored}</div>'
+        f'<ol class="steps" data-steps="{_e(name)}"></ol>{environment}{kept_line}{stored}</div>'
     )
 
 
 def _pipeline_page(
-    project: Project, entry: PipelineEntry, record: RunRecord | None, running: bool, kept: RunRecord | None = None
+    project: Project,
+    entry: PipelineEntry,
+    record: RunRecord | None,
+    running: bool,
+    kept: RunRecord | None = None,
+    environment: str = "",
 ) -> str:
     """The page for a pipeline with no run page to show: never run, refused, or saved without one."""
     if record is None:
@@ -683,7 +721,7 @@ def _pipeline_page(
         title=_e(entry.title),
         happened=_e(happened),
         messages=messages,
-        runbar=_runbar(entry.name, running, kept),
+        runbar=_runbar(entry.name, running, kept, environment=environment),
         pagedata=page_data(data),
     )
 
@@ -862,7 +900,11 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
             if not rest:
                 self._redirect(f"/{name}/")
             elif rest == [""]:
-                self._html(_served(chain_page(project, name, running(state, name)), state.token))
+                found = state.env_file
+                shown = chain_page(
+                    project, name, running(state, name), found.from_file if found else (), found.shown if found else None
+                )
+                self._html(_served(shown, state.token))
             elif rest == ["api", "plan"]:
                 self._require_token()
                 self._json(200, chain_plan(project, name, asked_values(query)))
@@ -888,10 +930,11 @@ def _handler(state: _State) -> type[BaseHTTPRequestHandler]:
                 raise _Refused(404, f"pipeline '{entry.name}' has no {slot} run saved")
             running = state.running(entry.name)
             saved = _saved_page(record, run_files(record, project.runs_storage)) if record is not None else None
+            environment = state.environment(pipeline_needs(entry))
             if saved is None:
-                self._html(_served(_pipeline_page(project, entry, record, running, kept), state.token))
+                self._html(_served(_pipeline_page(project, entry, record, running, kept, environment), state.token))
                 return
-            runbar = _runbar(entry.name, running, kept, _stored_line(record))
+            runbar = _runbar(entry.name, running, kept, _stored_line(record), environment)
             self._html(_served(saved, state.token, runbar))
 
         def _file_api(self, what: str, project: Project, entry: PipelineEntry, query: Mapping[str, list[str]]) -> None:

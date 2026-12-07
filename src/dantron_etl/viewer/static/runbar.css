@@ -26,3 +26,9 @@ dialog.confirm button { display:inline-flex; align-items:center; height:36px; pa
   font:500 14px var(--sans); border:1px solid var(--line-strong); background:var(--surface); color:var(--ink);
   border-radius:8px; cursor:pointer; }
 dialog.confirm button:disabled { opacity:.45; cursor:default; }
+/* The environment variables the steps read, each set or not set. One that is not set is marked. */
+.environment { flex-basis:100%; margin:0; font-size:13px; color:var(--muted); }
+.environment p { margin:0 0 4px; }
+.environment ul { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:4px 16px; }
+.environment li.missing { color:var(--bad); font-weight:600; }
+.environment .missing-said { color:var(--bad); margin:4px 0 0; }

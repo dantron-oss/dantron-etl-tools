@@ -139,7 +139,8 @@ usage: dantron-etl init [-h] [folder]
 Add the viewer's settings and launchers to a repo you already have.
 
 Writes etl-project.yaml, the launchers and the VS Code task when they are missing, adds a
-'viewer' target to the Makefile, and makes .gitignore leave out saved runs. It never
+'viewer' target to the Makefile, and makes .gitignore leave out saved runs and a .env beside it.
+With a .env there, the etl-project.yaml it writes names it as env_file. It never
 overwrites a file, so running it again changes nothing.
 
 positional arguments:
@@ -156,6 +157,7 @@ Example:
 
 ```text
 usage: dantron-etl view [-h] [--port PORT] [--host HOST] [--no-browser] [--run FOLDER_OR_ADDRESS]
+                        [--no-env-file]
 
 Open the viewer for the project you are in.
 
@@ -175,6 +177,8 @@ options:
   --no-browser          do not open the browser; just print the address
   --run FOLDER_OR_ADDRESS
                         open this one saved run: its folder, or its address in storage
+  --no-env-file         do not read the env file etl-project.yaml names: the environment is
+                        already set, as in CI
 
 Example:
   dantron-etl view
@@ -184,7 +188,7 @@ Example:
 
 ```text
 usage: dantron-etl run [-h] [--write] [--yes] [--set NAME=VALUE] [--from PIPELINE]
-                       [--until PIPELINE] [--as-of YYYY-MM-DD]
+                       [--until PIPELINE] [--as-of YYYY-MM-DD] [--no-env-file]
                        pipeline
 
 Run a pipeline, or a chain of pipelines.
@@ -212,6 +216,8 @@ options:
   --until PIPELINE    a chain: run this pipeline and every one before it
   --as-of YYYY-MM-DD  the date today() gives, to repeat a past run; left out, today in the
                       project's time_zone
+  --no-env-file       do not read the env file etl-project.yaml names: the environment is already
+                      set, as in CI
 
 Example:
   dantron-etl run weekly_report --write --set week=2026-W48
@@ -220,7 +226,9 @@ Example:
 ### `dantron-etl check`
 
 ```text
-usage: dantron-etl check [-h] [--set NAME=VALUE] [--as-of YYYY-MM-DD] [--rules FILE] file
+usage: dantron-etl check [-h] [--set NAME=VALUE] [--as-of YYYY-MM-DD] [--rules FILE]
+                         [--no-env-file]
+                         file
 
 Check a pipeline file without running it.
 
@@ -237,6 +245,8 @@ options:
   --as-of YYYY-MM-DD  a chain: the date today() gives while checking it
   --rules FILE        a YAML file of rule values, for a file that is not one of this project's
                       pipelines
+  --no-env-file       do not read the env file etl-project.yaml names: the environment is already
+                      set, as in CI
 
 Example:
   dantron-etl check pipelines/example.yaml
@@ -267,7 +277,8 @@ Example:
 ### `dantron-etl chain suggest`
 
 ```text
-usage: dantron-etl chain suggest [-h] [--set NAME=VALUE] [--print] name [pipelines ...]
+usage: dantron-etl chain suggest [-h] [--set NAME=VALUE] [--print] [--no-env-file]
+                                 name [pipelines ...]
 
 positional arguments:
   name              the chain's name: the file is chains/NAME.yaml
@@ -277,13 +288,15 @@ options:
   -h, --help        show this help message and exit
   --set NAME=VALUE  a parameter of the chain, handed to every pipeline that uses ${rules.NAME}
   --print           print the file instead of writing it
+  --no-env-file     do not read the env file etl-project.yaml names: the environment is already
+                    set, as in CI
 ```
 
 ### `dantron-etl prefect`
 
 ```text
 usage: dantron-etl prefect [-h] [--pool {process,docker,kubernetes,managed,ecs,cloud-run,aci}]
-                           [--repository GIT_URL] [--overwrite]
+                           [--repository GIT_URL] [--overwrite] [--no-env-file]
                            name
 
 Write a Prefect flow and deployment for a chain or a pipeline.
@@ -305,6 +318,8 @@ options:
                         of your own)
   --repository GIT_URL  the git address the flow's code is cloned from
   --overwrite           replace NAME_flow.py and prefect.yaml if they are there
+  --no-env-file         do not read the env file etl-project.yaml names: the environment is
+                        already set, as in CI
 
 Example:
   dantron-etl prefect weekly_report --pool docker --repository https://github.com/team/reports.git

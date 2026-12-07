@@ -1623,6 +1623,12 @@ pipelines:
   `etl-project.yaml`, the launchers, a `viewer` target in the Makefile and a `.gitignore` line for
   saved runs, and never overwrites a file. Then `make viewer` opens the viewer. For a new folder,
   `dantron-etl new <folder>` writes all of that plus an example.
+- **Connection variables on your own computer** go in a gitignored file named by `env_file: .env`
+  in `etl-project.yaml`, one `NAME=value` per line. The command (`view`, `run`, `check`, `prefect`,
+  `chain suggest`) reads it when it starts; a variable already set wins, and `--no-env-file` skips
+  it. A file git tracks is refused. The Python API never reads it: a scheduler sets its own
+  environment. The viewer shows beside the run buttons which variables the steps read and whether
+  each is set, by name only. See `docs/concepts.md`, "Secrets and the env file".
 - **Work before or after a chain that no tool does** (checking which database a session is on,
   recording what was sent so it is not sent twice) belongs in the project's own script, not in a
   pipeline and not in a new tool. Have the script run the chain with `load_chain` and `run_chain`,
