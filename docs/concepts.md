@@ -130,8 +130,10 @@ form and can start. An action is for a run that needs checks before or after its
 pipeline can make. See [Actions](actions.md).
 
 `dantron-etl new <folder>` makes a project with an example in it. `dantron-etl init` turns a repo you
-already have into one: it adds `etl-project.yaml`, the launchers and a `make viewer` target, and
-leaves every file that is already there alone.
+already have into one: it adds `etl-project.yaml`, the launchers, a `make viewer` target, and an
+`AGENTS.md` and `CLAUDE.md` that send an AI agent to the manual (`dantron-etl manual`). It never
+overwrites a file. A Makefile, `.gitignore`, `AGENTS.md` or `CLAUDE.md` already there that lacks what
+it needs gets it added at the end.
 
 **Focus** names the column that identifies the thing you want to follow, such as a customer. In
 the viewer you can then pick one customer and see only their rows at every step.

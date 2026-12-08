@@ -3,7 +3,8 @@
 Written for an LLM agent deciding what to do next. People will find the same material, written
 for them, in the repository's `docs/` folder: a first-pipeline walk-through, concepts, a reference
 for the pipeline file and the expression language, a page per tool, and a cookbook. This manual
-ships inside the package, so an agent has it wherever the library is installed.
+ships inside the package, so an agent has it wherever the library is installed:
+`dantron-etl manual` prints it, and `dantron-etl manual --path` prints where the file is.
 
 This library gives you a fixed set of **tools**. You build a data pipeline by writing a YAML file
 that names tools and configures them. You do not write transformation code, and you do not add a

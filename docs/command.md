@@ -101,6 +101,7 @@ commands:
     tools          List every tool, grouped by what it does.
     help           Show everything about one tool.
     functions      List the functions a [column] expression may use.
+    manual         Print the manual an AI agent reads before it builds a pipeline.
     catalog        Write the tool catalog as a page you can open in a browser.
     migrate        Rewrite older pipeline files in the current tool and setting names.
     repair-pivots  Find and repair workbooks whose pivot tables read another pivot cache's rows.
@@ -109,6 +110,7 @@ commands:
 
 Start here:  dantron-etl new my-project   then   cd my-project   then   dantron-etl view
 Help on one command:  dantron-etl <command> --help
+AI agents: read the manual before you build a pipeline:  dantron-etl manual
 ```
 
 ### `dantron-etl new`
@@ -118,8 +120,9 @@ usage: dantron-etl new [-h] folder
 
 Make a new project folder with a working example.
 
-Writes a settings file, an example pipeline with its data, and launchers that open the
-viewer with a double-click. The folder must be new or empty.
+Writes a settings file, an example pipeline with its data, launchers that open the viewer
+with a double-click, and AGENTS.md and CLAUDE.md, which send an AI agent to the manual.
+The folder must be new or empty.
 
 positional arguments:
   folder      the folder to make
@@ -140,8 +143,9 @@ Add the viewer's settings and launchers to a repo you already have.
 
 Writes etl-project.yaml, the launchers and the VS Code task when they are missing, adds a
 'viewer' target to the Makefile, and makes .gitignore leave out saved runs and a .env beside it.
-With a .env there, the etl-project.yaml it writes names it as env_file. It never
-overwrites a file, so running it again changes nothing.
+With a .env there, the etl-project.yaml it writes names it as env_file. It writes AGENTS.md
+and CLAUDE.md, or adds a section to the ones there, so an AI agent reads the manual first.
+It never overwrites a file, so running it again changes nothing.
 
 positional arguments:
   folder      the repo's folder (default: the folder you are in)

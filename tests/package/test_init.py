@@ -2,8 +2,9 @@
 
 Every test works on real files in a temporary folder. The rule under test is always the same pair:
 a file that is missing is written, and a file that is there is left exactly as it was, byte for
-byte, except that a Makefile may gain a ``viewer`` target and a ``.gitignore`` may gain the runs
-folder, both added at the end. Running ``init`` twice changes nothing the second time.
+byte, except that a Makefile may gain a ``viewer`` target, a ``.gitignore`` the runs folder, and an
+``AGENTS.md`` or ``CLAUDE.md`` the section sending agents to the manual, all added at the end
+(test_agent_notes.py has those). Running ``init`` twice changes nothing the second time.
 """
 
 import os
@@ -25,7 +26,9 @@ SETTINGS = "etl-project.yaml"
 MAC = "Open ETL viewer.command"
 WINDOWS = "Open ETL viewer.cmd"
 TASKS = ".vscode/tasks.json"
-EVERY_FILE = (SETTINGS, MAC, WINDOWS, TASKS, "Makefile", ".gitignore")
+AGENTS = "AGENTS.md"
+CLAUDE = "CLAUDE.md"
+EVERY_FILE = (SETTINGS, MAC, WINDOWS, TASKS, "Makefile", ".gitignore", AGENTS, CLAUDE)
 MAKE = shutil.which("make")
 GIT = shutil.which("git")
 VIEW_LINE = f"{COMMAND} view"
@@ -111,7 +114,7 @@ class TestEmptyRepo:
         repo = tmp_path / "month_end"
         repo.mkdir()
         init_project(repo)
-        for name in (MAC, WINDOWS, TASKS, "Makefile", ".gitignore"):
+        for name in (MAC, WINDOWS, TASKS, "Makefile", ".gitignore", AGENTS, CLAUDE):
             assert (repo / name).read_bytes() == (new_project / name).read_bytes(), name
 
     @pytest.mark.skipif(os.name != "posix", reason="the executable bit is a POSIX idea")
@@ -152,6 +155,8 @@ class TestExistingFilesAreLeftAlone:
             (TASKS, b'{"version": "2.0.0", "tasks": []}\n'),
             ("Makefile", b"viewer:\n\techo mine\n"),
             (".gitignore", b"output_files/\n"),
+            (AGENTS, b"Read it first: dantron-etl manual\n"),
+            (CLAUDE, b"@AGENTS.md\n"),
         ],
     )
     def test_an_existing_file_is_skipped_byte_for_byte_and_the_rest_are_written(
@@ -187,7 +192,7 @@ class TestExistingFilesAreLeftAlone:
         assert snapshot(repo) == before
         assert second.written == [] and second.added == []
         makefile = "makefile" if "makefile" in start else "Makefile"
-        expected = {SETTINGS, MAC, WINDOWS, TASKS, makefile, ".gitignore"}
+        expected = {SETTINGS, MAC, WINDOWS, TASKS, makefile, ".gitignore", AGENTS, CLAUDE}
         assert sorted(names(repo, second.skipped)) == sorted(expected)
 
 
@@ -486,7 +491,15 @@ def test_a_personal_global_ignore_file_does_not_count(tmp_path: Path, monkeypatc
 @pytest.mark.skipif(sys.platform == "win32", reason="making a symbolic link needs extra rights on Windows")
 @pytest.mark.parametrize(
     "where",
-    [("etl-project.yaml",), ("Open ETL viewer.command",), (".vscode", "tasks.json"), ("Makefile",), (".gitignore",)],
+    [
+        ("etl-project.yaml",),
+        ("Open ETL viewer.command",),
+        (".vscode", "tasks.json"),
+        ("Makefile",),
+        (".gitignore",),
+        (AGENTS,),
+        (CLAUDE,),
+    ],
 )
 def test_a_link_to_nothing_is_left_alone_and_nothing_is_written_where_it_points(tmp_path: Path, where: tuple[str, ...]) -> None:
     repo = tmp_path / "repo"
