@@ -1034,21 +1034,18 @@ def _manual(arguments: argparse.Namespace) -> int:
 
 
 def _print_text(text: str) -> None:
-    """Print ``text``. Where the terminal's encoding cannot hold a character in it, write UTF-8 instead
-    of failing, so a Windows console or a pipe still gets every line. A reader that stops early, such
-    as ``| head``, ends the printing quietly."""
+    """Print ``text``. Where the terminal's encoding cannot hold a character in it, switch the output to
+    UTF-8 instead of failing, so a Windows console or a pipe still gets every line, with the line
+    endings it always has. A reader that stops early, such as ``| head``, ends the printing quietly."""
     try:
         try:
             text.encode(sys.stdout.encoding or "utf-8")
         except (UnicodeEncodeError, LookupError):
-            stream = getattr(sys.stdout, "buffer", None)
-            if stream is None:
-                print(text.encode("ascii", errors="replace").decode("ascii"))
-                return
-            sys.stdout.flush()
-            stream.write((text + "\n").encode("utf-8"))
-            stream.flush()
-            return
+            reconfigure = getattr(sys.stdout, "reconfigure", None)
+            if reconfigure is None:
+                text = text.encode("ascii", errors="replace").decode("ascii")
+            else:
+                reconfigure(encoding="utf-8")
         print(text)
         sys.stdout.flush()
     except BrokenPipeError:

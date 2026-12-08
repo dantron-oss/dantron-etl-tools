@@ -9,6 +9,7 @@ already.
 """
 
 import io
+import os
 import re
 import sys
 from pathlib import Path
@@ -71,7 +72,21 @@ class TestManualCommand:
         monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding=encoding, write_through=True))
         assert call(["manual"]) == 0
         sys.stdout.flush()
-        assert raw.getvalue().decode("utf-8" if encoding != "utf-8" else encoding) == text + "\n"
+        # A text stream writes each line ending as this system's own, on Windows "\r\n", and the
+        # fallback must too: one file, one kind of line ending.
+        assert raw.getvalue().decode("utf-8") == (text + "\n").replace("\n", os.linesep)
+
+    def test_on_windows_every_line_ends_the_windows_way_whatever_the_terminal_can_show(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for encoding in ("ascii", "utf-8"):
+            raw = io.BytesIO()
+            stream = io.TextIOWrapper(raw, encoding=encoding, newline="\r\n", write_through=True)
+            monkeypatch.setattr(sys, "stdout", stream)
+            assert call(["manual"]) == 0
+            sys.stdout.flush()
+            printed = raw.getvalue().decode("utf-8")
+            assert printed.count("\n") == printed.count("\r\n") > 1000, encoding
 
     def test_a_reader_that_stops_early_ends_it_quietly(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         class Closed(io.StringIO):
