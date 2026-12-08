@@ -8,6 +8,9 @@ Everything needed to load and run a flow is importable from here::
 
 You also get what a run hands back, the tool catalog (``REGISTRY``, ``get_tool``), focus on one
 entity, and the errors, all under ``ToolError``. A tool author imports from ``authoring`` instead.
+
+An AI agent building a pipeline reads ``MANUAL.md`` first. It is beside this file, and the command's
+``manual`` prints it.
 """
 
 from . import tools

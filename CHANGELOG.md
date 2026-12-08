@@ -7,6 +7,21 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+### Added
+
+- **`dantron-etl manual` prints the manual for AI agents.** It is the copy that ships with the version
+  installed. `--path` prints where the file is instead. `dantron-etl --help` points agents to it.
+- **`new` and `init` write `AGENTS.md` and `CLAUDE.md`.** They tell an AI agent to read the manual
+  before it builds a pipeline, and list the rules that matter most. When a repo already has either
+  file, `init` adds a short section at the end instead, unless the file already names
+  `dantron-etl manual` (or, for `CLAUDE.md`, reads `AGENTS.md` in with `@AGENTS.md`).
+
+### Changed
+
+- **The README leads with why the library exists**: an agent builds pipelines from tested tools
+  instead of writing new code each time, so each change is a few lines you can read, and the viewer
+  shows what every step did.
+
 ## [0.30.0] - 2026-12-07
 
 The command reads a project's env file, and the viewer shows a run's progress while it goes,

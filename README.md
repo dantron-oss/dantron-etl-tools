@@ -1,17 +1,70 @@
 # dantron-etl-tools
 
-Build data pipelines by writing a YAML file instead of code. Each step names one of a fixed set of
-tools (read a file, filter, join, total, write a workbook) and gives it settings. Every run keeps the
-rows at every step, and a viewer in your browser lets anyone see what each step did to each row.
+A library of tested data tools that AI agents build pipelines from, so they don't write new code
+every time.
 
-It is for people who need to answer "why is this number what it is?": the answer names a step,
-shows the rows that went in and came out, and can be checked by someone who does not program.
+When an AI agent writes your data pipelines in code, each change can be hundreds or thousands of new
+lines. Few people read them all. So it is hard to tell whether the agent stayed consistent with last
+week's work, reused what was already there or wrote a second copy, or opened a new security hole.
+The more you build this way, the harder the repo is to keep straight.
+
+This library takes new code out of that loop. It is a fixed set of tested tools: read a file,
+filter, join, total, write a workbook. An agent, or a person, builds a pipeline by writing a YAML file
+that names the tools and sets them up. No new code is written to change the data.
+
+**Learn it once, not on every change.** You learn the tools and how a pipeline file is laid out once.
+After that, each change is a few lines of YAML you can read in a minute: which step, which setting,
+and a sentence saying why.
+
+**Fast, tested and safe.** The tools run on [polars](https://pola.rs), a fast table engine written in
+Rust. They have been refined over many real pipelines, and the test suite runs every worked example
+in their documentation. Formulas are checked against a fixed list of functions and never run as code.
+A pipeline file names an environment variable, never a password. A pipeline cannot do anything the
+tools do not.
+
+**You can see what it did.** Every run keeps the rows at every step. The viewer draws the pipeline in
+your browser, with each step's settings and a plain sentence saying why it is there. Anyone can follow
+one customer from the first file to the final figure, and answer "why is this number what it is?"
+without reading code.
 
 ![A pipeline in the viewer: its steps drawn as a flow, the join step open on the loan whose card is not on the member list](https://raw.githubusercontent.com/dantron-oss/dantron-etl-tools/main/docs/images/tour/02-pipeline.png)
 
 [See the tour](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) of the viewer, page by page. [`examples/library`](https://github.com/dantron-oss/dantron-etl-tools/blob/main/examples/library/README.md)
 is a complete project to try: a lending library's weekly report, with four pipelines, a chain and an
 action that publishes the week.
+
+## Using it with Claude or another AI agent
+
+The library comes with a manual written for AI agents. It holds the rules, every tool, the formula
+language, and the mistakes agents made while building real pipelines. Have your agent read it before
+it writes a pipeline:
+
+```bash
+dantron-etl manual          # prints the manual
+dantron-etl manual --path   # prints where the file is
+```
+
+`dantron-etl new` and `dantron-etl init` write an `AGENTS.md` and a `CLAUDE.md` into the project
+that tell the agent to do this. Most coding agents, Claude Code among them, read one of those two
+files when they start. When your repo already has them, `init` adds a short section at the end of
+each instead.
+
+What you review is small. A change the agent makes is a change to the pipeline file, like this one,
+which adds each customer's largest order:
+
+```diff
+       aggregations:
+         - {name: paid_total, function: sum, value: "[value]"}
+         - {name: paid_orders, function: count}
++        - {name: largest_order, function: max, value: "[value]"}
+```
+
+Run a preview and open the step in the viewer to see the new column on real rows. Before any data is
+read, `dantron-etl check` refuses a misspelt tool, a missing input, or a step whose output nothing uses.
+
+When the tools really cannot do something, the answer is a new general tool, with its own tests and
+documentation, added to the library for everyone. It is never a one-off script beside the pipeline.
+That rule is what keeps a repo consistent as it grows. The manual's section 8 says how to propose one.
 
 ## Quick start (5 minutes)
 
@@ -121,10 +174,12 @@ dantron-etl init
 make viewer
 ```
 
-`init` adds what the viewer needs and nothing else: `etl-project.yaml`, the two launchers, the VS
-Code task, a `viewer` target in your Makefile, and a `.gitignore` line so saved runs (copies of your
-data) are never committed. It never overwrites a file, and lists what it left alone. Your pipelines
-go in `pipelines/`, or wherever `pipeline_folders` in `etl-project.yaml` says.
+`init` adds what the viewer and an agent need and nothing else: `etl-project.yaml`, the two
+launchers, the VS Code task, a `viewer` target in your Makefile, a `.gitignore` line so saved runs
+(copies of your data) are never committed, and the `AGENTS.md` and `CLAUDE.md` notes. It never
+overwrites a file. When one of those files is already there without what it needs, `init` adds it at
+the end, and it lists what it left alone. Your pipelines go in `pipelines/`, or wherever
+`pipeline_folders` in `etl-project.yaml` says.
 
 ## Ideas worth knowing
 
@@ -180,6 +235,7 @@ in the terminal. Every tool's worked examples are run by the test suite.
 
 | page | what it covers |
 |---|---|
+| [The manual for AI agents](https://github.com/dantron-oss/dantron-etl-tools/blob/main/src/dantron_etl/MANUAL.md) | How an agent builds a pipeline from the tools: the rules, every tool, the formula language, the mistakes to avoid. |
 | [A tour of the viewer](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/tour.md) | What the viewer shows and what you can do there, in pictures, from the demo in `examples/library`. |
 | [Your first pipeline](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/quickstart.md) | Write a pipeline from nothing: read, filter, join, total, write. |
 | [Concepts](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/concepts.md) | Pipelines, steps, ports, containers, rules, runs, preview and real runs. |
@@ -216,8 +272,8 @@ the `s3` extra (`uv add "dantron-etl-tools[s3]"`) and sign in as for the AWS com
 (`aws sso login --profile <name>`). Google Cloud Storage (`gs://`, the `gcs` extra) and Azure Blob
 Storage (`az://`, the `azure` extra) work the same way. [The cookbook](https://github.com/dantron-oss/dantron-etl-tools/blob/main/docs/cookbook.md#read-from-and-write-to-s3) shows how.
 
-For agents writing pipelines, `src/dantron_etl/MANUAL.md` ships inside the package with the rules
-that matter most.
+For agents writing pipelines, the [manual](https://github.com/dantron-oss/dantron-etl-tools/blob/main/src/dantron_etl/MANUAL.md)
+ships inside the package. `dantron-etl manual` prints the copy that matches the version installed.
 
 ## Licence
 

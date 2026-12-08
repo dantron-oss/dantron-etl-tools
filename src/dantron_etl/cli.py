@@ -3,7 +3,8 @@
 ``view`` opens the viewer, ``run`` runs a pipeline or a chain, ``check`` loads one without running
 it, ``chain suggest`` writes a first chain file, ``prefect`` writes a Prefect flow and deployment,
 ``new`` writes a starter project, ``init`` adds the viewer's launchers to a repo that already
-exists, ``repair-pivots`` mends workbooks whose pivot caches link to another cache's rows. The rest print the catalog.
+exists, ``repair-pivots`` mends workbooks whose pivot caches link to another cache's rows, ``manual``
+prints the manual an AI agent reads before it builds a pipeline. The rest print the catalog.
 
 This module imports only the standard library at the top, so ``--help`` answers quickly. Each
 command imports what it needs when it runs.
@@ -50,6 +51,8 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1", "[::1]")
 #: written here so ``--help`` need not import it. A test keeps the two the same.
 PREFECT_POOLS = ("process", "docker", "kubernetes", "managed", "ecs", "cloud-run", "aci")
 ANY_ADDRESS = ("0.0.0.0", "::", "")
+#: The manual for agents, beside this module in the package.
+MANUAL_FILE = "MANUAL.md"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -75,7 +78,8 @@ def _parser() -> argparse.ArgumentParser:
         prog=COMMAND,
         description="Build, check, run and look at data pipelines written as YAML files.",
         epilog=f"Start here:  {COMMAND} new my-project   then   cd my-project   then   {COMMAND} view\n"
-        f"Help on one command:  {COMMAND} <command> --help",
+        f"Help on one command:  {COMMAND} <command> --help\n"
+        f"AI agents: read the manual before you build a pipeline:  {COMMAND} manual",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"{COMMAND} {__version__}")
@@ -243,6 +247,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     functions.set_defaults(action=_functions)
 
+    manual = command(
+        "manual",
+        "Print the manual an AI agent reads before it builds a pipeline.",
+        "How to build a pipeline from the tools: the rules, every tool, the formula language, and\n"
+        "the mistakes to avoid. It ships with the package, so it always matches the version installed.\n"
+        "With --path, it prints where the file is instead, so an agent can open it with its own tools.",
+        f"{COMMAND} manual --path",
+    )
+    manual.add_argument("--path", action="store_true", help="print where the manual is, not the manual itself")
+    manual.set_defaults(action=_manual)
+
     catalog = command(
         "catalog",
         "Write the tool catalog as a page you can open in a browser.",
@@ -304,8 +319,9 @@ def _parser() -> argparse.ArgumentParser:
     new = command(
         "new",
         "Make a new project folder with a working example.",
-        "Writes a settings file, an example pipeline with its data, and launchers that open the\n"
-        "viewer with a double-click. The folder must be new or empty.",
+        "Writes a settings file, an example pipeline with its data, launchers that open the viewer\n"
+        "with a double-click, and AGENTS.md and CLAUDE.md, which send an AI agent to the manual.\n"
+        "The folder must be new or empty.",
         f"{COMMAND} new my-project",
     )
     new.add_argument("folder", help="the folder to make")
@@ -316,8 +332,9 @@ def _parser() -> argparse.ArgumentParser:
         "Add the viewer's settings and launchers to a repo you already have.",
         "Writes etl-project.yaml, the launchers and the VS Code task when they are missing, adds a\n"
         "'viewer' target to the Makefile, and makes .gitignore leave out saved runs and a .env beside it.\n"
-        "With a .env there, the etl-project.yaml it writes names it as env_file. It never\n"
-        "overwrites a file, so running it again changes nothing.",
+        "With a .env there, the etl-project.yaml it writes names it as env_file. It writes AGENTS.md\n"
+        "and CLAUDE.md, or adds a section to the ones there, so an AI agent reads the manual first.\n"
+        "It never overwrites a file, so running it again changes nothing.",
         f"{COMMAND} init",
     )
     init.add_argument("folder", nargs="?", default=".", help="the repo's folder (default: the folder you are in)")
@@ -1007,6 +1024,39 @@ def _functions(arguments: argparse.Namespace) -> int:
     return 0
 
 
+def _manual(arguments: argparse.Namespace) -> int:
+    path = Path(__file__).with_name(MANUAL_FILE)
+    if arguments.path:
+        print(path)
+        return 0
+    _print_text(path.read_text(encoding="utf-8"))
+    return 0
+
+
+def _print_text(text: str) -> None:
+    """Print ``text``. Where the terminal's encoding cannot hold a character in it, write UTF-8 instead
+    of failing, so a Windows console or a pipe still gets every line. A reader that stops early, such
+    as ``| head``, ends the printing quietly."""
+    try:
+        try:
+            text.encode(sys.stdout.encoding or "utf-8")
+        except (UnicodeEncodeError, LookupError):
+            stream = getattr(sys.stdout, "buffer", None)
+            if stream is None:
+                print(text.encode("ascii", errors="replace").decode("ascii"))
+                return
+            sys.stdout.flush()
+            stream.write((text + "\n").encode("utf-8"))
+            stream.flush()
+            return
+        print(text)
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # Python flushes standard output again on the way out; point it somewhere that cannot fail.
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+
+
 def _catalog(arguments: argparse.Namespace) -> int:
     from .viewer.catalog_page import write_catalog
     from .viewer.project import ProjectError, find_project
@@ -1174,8 +1224,12 @@ def _init(arguments: argparse.Namespace) -> int:
     if report.added:
         print("Added to:")
         for path in report.added:
-            ignore = path.name == ".gitignore"
-            what = f"{' and '.join(report.ignored)}, kept out of git" if ignore else "a viewer target"
+            if path.name == ".gitignore":
+                what = f"{' and '.join(report.ignored)}, kept out of git"
+            elif path.suffix == ".md":
+                what = "a section sending AI agents to the manual"
+            else:
+                what = "a viewer target"
             print(f"  {shown(path)} ({what})")
     if report.skipped:
         print("Left alone, already there:")
