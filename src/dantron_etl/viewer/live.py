@@ -165,7 +165,16 @@ class LiveFile:
     def _later(self) -> None:
         with self._lock:
             self._timer = None
-            if not self._closed and self._dirty:
+            if self._closed or not self._dirty:
+                return
+            # A state may have been written at once since this timer started: wait out the rest of
+            # the gap from that write instead of writing again inside it.
+            wait = self._last + self.gap - self.clock()
+            if wait > 0:
+                self._timer = threading.Timer(wait, self._later)
+                self._timer.daemon = True
+                self._timer.start()
+            else:
                 self._flush()
 
     def _flush(self) -> None:
