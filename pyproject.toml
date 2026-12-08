@@ -2,7 +2,7 @@
 name = "dantron-etl-tools"
 # The version is written once, as __version__ in src/dantron_etl/__init__.py (see [tool.hatch.version]).
 dynamic = ["version"]
-description = "Data pipelines written as YAML files, built from a fixed set of tools, with every step's rows open to inspection."
+description = "Tested data tools that AI agents build pipelines from instead of writing new code: a pipeline is a YAML file, and the viewer shows every step's rows."
 requires-python = ">=3.11"
 readme = "README.md"
 authors = [{ name = "DanTron Inc" }]

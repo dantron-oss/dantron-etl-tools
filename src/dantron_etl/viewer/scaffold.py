@@ -1,16 +1,20 @@
 """Writing a starter project (``new <folder>``), and adding the viewer's launchers to a repo (``init``).
 
+Both also write ``AGENTS.md`` and ``CLAUDE.md``, the notes an AI agent reads first in a project, so
+the agent is sent to the manual before it writes a pipeline.
+
 The files are real text files in the ``scaffold/`` folder beside this module. A name part starting with
 ``dot-`` is written with a leading dot instead (``dot-gitignore`` becomes ``.gitignore``), so the
 templates themselves are never hidden or read by git as settings.
 
 ``init_files/`` holds what ``init`` needs and ``new`` does not copy: a settings file with no example
-pipeline in it, and the Makefile's ``viewer`` target. That target is written once, there: ``new``
-puts it in its Makefile and ``init`` appends the same lines to a Makefile a repo already has.
+pipeline in it, the Makefile's ``viewer`` target, and the agents' section. Each of the last two is
+written once, there: ``new`` puts it in its Makefile or its ``AGENTS.md``, and ``init`` appends the
+same lines to a Makefile, an ``AGENTS.md`` or a ``CLAUDE.md`` a repo already has.
 
 Text files may hold ``@@command@@`` and ``@@package@@``, filled in with this command's name and
 this package's name. The two launchers also hold ``@@fallback@@``: what to run when the command is
-not on the PATH. The Makefile holds ``@@viewer_target@@``.
+not on the PATH. The Makefile holds ``@@viewer_target@@``, and ``AGENTS.md`` holds ``@@agents_section@@``.
 """
 
 from __future__ import annotations
@@ -29,13 +33,20 @@ from pathlib import Path, PurePosixPath
 
 from .project_settings import SETTINGS_FILE, ProjectError, read_yaml
 
-__all__ = ["InitReport", "init_project", "viewer_target", "write_project"]
+__all__ = ["InitReport", "agents_section", "init_project", "viewer_target", "write_project"]
 
 PACKAGE = __package__.split(".")[0]
 COMMAND = PACKAGE.replace("_", "-")
 TEMPLATES = "scaffold"
 INIT_TEMPLATES = "init_files"
 VIEWER_TARGET_FILE = "viewer-target.mk"
+AGENTS_SECTION_FILE = "agents-section.md"
+AGENTS_FILE = "AGENTS.md"
+CLAUDE_FILE = "CLAUDE.md"
+#: What a notes file says once it sends an agent to the manual.
+MANUAL_COMMAND = f"{COMMAND} manual"
+#: The line of a CLAUDE.md that reads AGENTS.md in.
+CLAUDE_IMPORT = f"@{AGENTS_FILE}"
 DOT_PREFIX = "dot-"
 WINDOWS_LAUNCHER = "Open ETL viewer.cmd"
 MAC_LAUNCHER = "Open ETL viewer.command"
@@ -93,8 +104,9 @@ def write_project(folder: Path | str) -> list[Path]:
 def init_project(folder: Path | str) -> InitReport:
     """Add the viewer's settings and launchers to a repo that already has its own layout.
 
-    Writes each file that is missing, adds a ``viewer`` target to the Makefile and the runs folder to
-    ``.gitignore`` when they lack them, and never overwrites anything. A second run changes nothing.
+    Writes each file that is missing. Adds a ``viewer`` target to the Makefile, the runs folder to
+    ``.gitignore``, and the agents' section to ``AGENTS.md`` and ``CLAUDE.md`` when they lack them.
+    Never overwrites anything. A second run changes nothing.
     """
     folder = Path(folder)
     if not folder.exists():
@@ -131,6 +143,7 @@ def init_project(folder: Path | str) -> InitReport:
             report.written.append(target)
 
     _add_viewer_target(folder, scaffold[("Makefile",)], report)
+    _send_agents_to_the_manual(folder, scaffold, report)
     # The env file the settings name, or a .env that is there even when they name none: it holds passwords.
     to_ignore = env_file if env_file is not None else ENV_FILE_NAME if env_there else None
     _keep_out_of_git(folder, runs_folder, to_ignore, scaffold[(GITIGNORE,)], report)
@@ -143,9 +156,36 @@ def viewer_target() -> str:
     return _filled((resources.files(__package__) / INIT_TEMPLATES / VIEWER_TARGET_FILE).read_text(encoding="utf-8"), "")
 
 
+def agents_section() -> str:
+    """The agents' section of ``AGENTS.md``, filled in, ending in a newline."""
+    return _filled((resources.files(__package__) / INIT_TEMPLATES / AGENTS_SECTION_FILE).read_text(encoding="utf-8"), "")
+
+
 # ---------------------------------------------------------------------------
 # What init adds to files a repo already has
 # ---------------------------------------------------------------------------
+
+
+def _send_agents_to_the_manual(folder: Path, scaffold: Mapping[tuple[str, ...], Traversable], report: InitReport) -> None:
+    """Write AGENTS.md and CLAUDE.md, or add the agents' section to the ones a repo has, unless they
+    already send an agent to the manual. A CLAUDE.md that reads AGENTS.md in already does."""
+    for name, markers in ((AGENTS_FILE, (MANUAL_COMMAND,)), (CLAUDE_FILE, (MANUAL_COMMAND, CLAUDE_IMPORT))):
+        path = folder / name
+        if not _there(path):
+            _write(path, scaffold[(name,)].read_text(encoding="utf-8"))
+            report.written.append(path)
+            continue
+        if not path.is_file():
+            # A link to nothing, or a folder: writing there could land outside the repo. Leave it.
+            report.skipped.append(path)
+            continue
+        text = path.read_bytes().decode("utf-8", errors="replace")
+        if any(marker in text for marker in markers):
+            report.skipped.append(path)
+            continue
+        lead = "" if not text or text.endswith("\n") else "\n"
+        _append(path, f"{lead}\n<!-- Added by {COMMAND} init. -->\n{agents_section()}")
+        report.added.append(path)
 
 
 def _add_viewer_target(folder: Path, template: Traversable, report: InitReport) -> None:
@@ -352,6 +392,9 @@ def _filled(text: str, name: str) -> str:
     if "@@viewer_target@@" in text:
         block = (resources.files(__package__) / INIT_TEMPLATES / VIEWER_TARGET_FILE).read_text(encoding="utf-8")
         text = text.replace("@@viewer_target@@\n", block).replace("@@viewer_target@@", block)
+    if "@@agents_section@@" in text:
+        block = (resources.files(__package__) / INIT_TEMPLATES / AGENTS_SECTION_FILE).read_text(encoding="utf-8")
+        text = text.replace("@@agents_section@@\n", block).replace("@@agents_section@@", block)
     return text.replace("@@command@@", COMMAND).replace("@@package@@", PACKAGE)
 
 
