@@ -7,9 +7,20 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-08
+
+0.31.0 was tagged but not published to PyPI: a test failed on Windows. Install 0.31.1, which
+holds everything 0.31.0 lists below, and this fix.
+
+### Fixed
+
+- **`dantron-etl manual` on a Windows terminal that cannot show every character** now ends each line
+  the Windows way, as it does everywhere else, instead of with a bare line feed.
+
 ## [0.31.0] - 2026-12-08
 
-AI agents are sent to the manual, and the README says first why the library exists.
+AI agents are sent to the manual, and the README says first why the library exists. Not published
+to PyPI; see 0.31.1.
 
 ### Added
 
@@ -1743,7 +1754,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.31.1...HEAD
+[0.31.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.1...v0.29.0
