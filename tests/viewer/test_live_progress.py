@@ -368,6 +368,36 @@ class TestWritesAreThrottled:
         wait_for(lambda: json.loads(file.path.read_bytes())["n"] == 2, "the held-back state being written")
         assert file.writes == 2
 
+    def test_a_timer_left_over_from_a_write_made_at_once_waits_out_the_gap(self, tmp_path: Path) -> None:
+        """A state held back starts a timer. When a later state is written at once because the gap has
+        passed, that timer is still waiting. When it fires it must not write again inside the gap."""
+        now = [0.0]
+        moments: list[float] = []
+        file = LiveFile(tmp_path / "pipeline.x.1.json", gap=0.2, clock=lambda: now[0])
+        original = live._write
+
+        def keep(path: Path, data: Any) -> None:
+            moments.append(now[0])
+            original(path, data)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(live, "_write", keep)
+            file.put({"format": 1, "n": 1})  # written at 0
+            now[0] = 0.05
+            file.put({"format": 1, "n": 2})  # held back: a timer starts, firing in 0.15 s
+            first = file._timer
+            assert first is not None
+            now[0] = 0.2
+            file.put({"format": 1, "n": 3})  # the gap has passed: written at once, at 0.2
+            now[0] = 0.21
+            file.put({"format": 1, "n": 4})  # held back again
+            wait_for(lambda: file._timer is not first, "the first timer firing")
+            assert moments == [0.0, 0.2], "the timer wrote again inside the gap"
+            now[0] = 0.5
+            wait_for(lambda: len(moments) == 3, "the held-back state being written once the gap has passed")
+            assert moments[2] >= 0.2 + 0.2
+            assert json.loads(file.path.read_bytes())["n"] == 4
+
     def test_the_last_state_is_written_at_once_and_nothing_after_it(self, tmp_path: Path) -> None:
         file = LiveFile(tmp_path / "pipeline.x.1.json", gap=60.0)
         file.put({"format": 1, "n": 1})
