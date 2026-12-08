@@ -7,6 +7,10 @@ things; each such release says how to upgrade.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-08
+
+AI agents are sent to the manual, and the README says first why the library exists.
+
 ### Added
 
 - **`dantron-etl manual` prints the manual for AI agents.** It is the copy that ships with the version
@@ -1739,7 +1743,8 @@ refused until they are migrated; one command does it. See [docs/upgrading.md](do
 
 The first version: the tools, the pipeline file, the expression language and the run trace.
 
-[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/dantron-oss/dantron-etl-tools/compare/v0.28.0...v0.28.1
